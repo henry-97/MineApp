@@ -87,6 +87,8 @@ SHIM = r"""
     else if (url.indexOf('/api/relayset') === 0) p = call('relayset', String((body.pkg || '') + '|' + (body.on ? '1' : '0')));
     else if (url.indexOf('/api/update') === 0) p = call('update', '');
     else if (url.indexOf('/api/notice') === 0) p = call('notice', '');
+    else if (url.indexOf('/api/aotkeep') === 0) p = call('aotkeep', body.on ? '1' : '0');
+    else if (url.indexOf('/api/aotstate') === 0) p = call('aotstate', '');
     else if (url.indexOf('/api/design') === 0) p = call('design', String(body.mah || 0));
     else if (url.indexOf('/api/opensetting') === 0) p = call('opensetting', String(body.k || ''));
     else if (url.indexOf('/api/battsettings') === 0) p = call('battSettings', '');

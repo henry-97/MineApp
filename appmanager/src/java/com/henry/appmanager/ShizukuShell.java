@@ -79,7 +79,52 @@ final class ShizukuShell {
 
     /** 现在这条命令该不该走 Shizuku */
     static boolean active() {
-        return enabled && granted();
+        return enabled && usable();
+    }
+
+    /**
+     * 真实性探针：授权登记 \(\ne\) 真能执行。
+     *
+     * 🔴 实测（2026-12-02）：用户在 Shizuku 里撤销授权后，
+     *    `checkSelfPermission()` 仍可能返回 GRANTED —— 界面于是显示「已授权」，
+     *    但 `newProcess` 根本起不来，列表刷新全部失败、整页空白。
+     *    所以这里真起一个 `true` 进程验证，结果缓存 5 秒，避免每条命令都探一次。
+     */
+    private static volatile long probeAt = 0;
+    private static volatile boolean probeOk = false;
+
+    static boolean usable() {
+        if (!granted()) {
+            probeOk = false;
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (now - probeAt < 5000) return probeOk;
+        probeAt = now;
+        Process p = null;
+        try {
+            p = newProcess(new String[]{"sh", "-c", "true"}, null, null);
+            long end = System.currentTimeMillis() + 1500;
+            while (System.currentTimeMillis() < end) {
+                try {
+                    p.exitValue();
+                    probeOk = true;
+                    break;
+                } catch (IllegalThreadStateException running) {
+                    Thread.sleep(30);
+                } catch (IllegalArgumentException notYet) {
+                    // ShizukuRemoteProcess 的「还没退出」是 IllegalArgumentException
+                    Thread.sleep(30);
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("ShizukuShell", "授权探针失败: " + t);
+            probeOk = false;
+        } finally {
+            if (p != null) { try { p.destroy(); } catch (Throwable ignored) { } }
+        }
+        if (!probeOk) android.util.Log.w("ShizukuShell", "Shizuku 授权登记在、但无法执行");
+        return probeOk;
     }
 
     /**

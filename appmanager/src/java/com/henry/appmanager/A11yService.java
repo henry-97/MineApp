@@ -36,20 +36,33 @@ public class A11yService extends AccessibilityService {
     @Override public void onServiceConnected() {
         super.onServiceConnected();
         inst = this;
+        // 自动配对（AutoPair）需要一个 Service 实例做手势点击与回切
+        AutoPair.SvcHolder.svc = this;
     }
 
-    /** 不订阅事件内容：只在被调用时读一次当前窗口。 */
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) { }
+    /**
+     * 不订阅事件内容：只在被调用时读一次当前窗口。
+     * 唯一的例外是自动配对 —— 它需要窗口变化来推进状态机；
+     * 未运行时直接跳过，避免每条事件都白跑一遍树遍历。
+     */
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (AutoPair.running()) {
+            AutoPair.onEvent(this, getRootInActiveWindow(),
+                    e == null ? null : e.getPackageName());
+        }
+    }
 
     @Override public void onInterrupt() { }
 
     @Override public boolean onUnbind(android.content.Intent intent) {
         inst = null;
+        AutoPair.SvcHolder.svc = null;
         return super.onUnbind(intent);
     }
 
     @Override public void onDestroy() {
         inst = null;
+        AutoPair.SvcHolder.svc = null;
         super.onDestroy();
     }
 

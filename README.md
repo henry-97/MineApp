@@ -363,6 +363,18 @@ bash build.sh                      # 产物在 out/app-manager.apk
 > 自己编译出来的 APK 签名和官方 Release 不同，**不能覆盖安装**官方版，需要先卸载。
 > 反过来说，官方版也不可能被第三方用别的密钥覆盖——这正是发布密钥的意义。
 
+### 包名策略（自 2026-12-02 起）
+
+只有两个包名，**不再新增、不再改名**：
+
+| 版次 | 包名 | 产物 |
+|---|---|---|
+| 经典版 | `com.henry.appmanager` | `out/app-manager.apk` |
+| 多通道版 | `com.henry.appmanager.multi` | `out/app-manager-multi.apk` |
+
+换包名会被系统视为全新应用：覆盖安装失败，偏好设置、无障碍/ADB 授权、AOT 预编译产物全部丢失。
+版本推进只靠 `versionCode` / `versionName`；`build.sh` 已对旧的 `next` / `mig1` / `mig2` 直接报错退出。
+
 ## 项目结构
 
 ```

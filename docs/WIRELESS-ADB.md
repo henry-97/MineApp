@@ -1,0 +1,391 @@
+# 无线 ADB 连接（`_adb-tls-connect`）第二意见汇总
+
+- 日期：2026-12-01
+- 来源：Gemini 4 Neon（高思考强度）、IMA KIMI K3.1 PRO（含 IMA 个人知识库检索）
+- 性质：**两方均只做源码 / 仓库元数据 / 发布产物元数据核查；未构建 APK、未实机连接、未跑对照矩阵。** 下列「体积」均为估算，不是构建结果。
+
+---
+
+## 一、两方一致的结论
+
+1. **必须撤回「Java Conscrypt 与 adbd 的 BoringSSL 写方向不兼容」这个判断。**
+   - 平台 Conscrypt 本身就用 BoringSSL；
+   - 既然已经收到 **TLS 通道内**的 `CNXN`，说明客户端证书已被接受、`adbd` 已执行 `handle_online()`；
+   - 因此问题在 **ADB 状态机 / 帧格式**，不在加密层。
+
+2. **根因是协议层，按优先级**（两方高度重合）：
+   1. TLS 成功后**误发了第二个 host `CNXN`** → `adbd` 再次 `handle_new_connection()` → transport 置 `offline` → 后续 `OPEN` 被静默丢弃；
+   2. `OPEN.arg0 == 0`，或 `arg1 != 0`（AOSP：`if (!t->online || p->msg.arg0 == 0) break;`）；
+   3. `data_length` 与实际 payload 长度不一致 → `adbd` 的 `ReadFully` 死等，表现为零响应；
+   4. 漏读 `OKAY` / `CLSE` / 第二个 `STLS`；
+   5. 帧解析错误：必须是 `readFully(24)` 再按 `data_length` 读满 payload，不能假设一次 `read()` 等于一个包；
+   6. 误用 adb server 的 `host:*` 服务名，直连 adbd 应该用 `shell:id\0` 之类。
+
+3. **路线：源码级裁剪一个 AdbClient，TLS 用平台公开 JSSE（`SSLContext.getInstance("TLSv1.3")`）**，
+   不打包 `conscrypt-android`（AAR 3.58 MiB）、BoringSSL（7.21 MiB）、Bouncy Castle、SPAKE2。
+   参考实现优先级：`libadb-android`（连接子集）→ `Shizuku AdbClient`（交叉核对）→ `Kadb`（协议细节）。
+
+4. **`_adb-tls-connect` 只对 Android 11+（API 30）成立。**
+   Android 10 无 `A_STLS`，只能走传统明文 TCP 5555 + RSA `AUTH`（补这条分支约 +3~5KB）。
+
+5. **被排除的两条路，两方都否定**：
+   - 裁剪 AOSP adb + 最小 BoringSSL 压到 200KB：不可行（BoringSSL 自身就 220–350KB；native 产物合理区间 0.5–1.5 MiB）；
+   - `/system/bin` 复用 adb 客户端：不存在（`adb` 是 host 工具，设备端只有 `adbd`；sepolicy 有 `neverallow appdomain adbd_socket:sock_file write`）；
+   - loopback / 系统 API / `PeerInfo` / `reverse` 绕开 TLS：都不行（loopback 只改目的地址，transport 仍是 `use_tls=true`；`AdbManager` 需 `MANAGE_DEBUGGING`）。
+
+---
+
+## 二、两方的分歧（唯一一处）
+
+对 **46B / 72B** 两个抓包数字的解读：
+
+| | Gemini | IMA |
+|---|---|---|
+| 解读 | 46B = 22B TLS 开销 + 24B `amessage` 头（**payload 为 0**），说明官方是 `write(header); flush(); write(payload)` 分两段；你的 72B = 22 + 50，说明**你把头和 payload 合并成了一条记录** | 如果两条都是完整 TLS 记录且各承载一个 ADB 包，则 46B→24B 明文（0 payload）、72B→50B（26B payload），说明**两者不是同一个 OPEN**，不能直接对照 |
+| 强度 | 断言「分两段写」是差异点 | 指出「若 46B 不是完整记录长度，该计算不适用」，需明文帧日志才能定性 |
+
+**共同结论**：都必须先把**解密后的 ADB 明文帧**打出来逐字段核对，不能靠密文长度猜。
+
+---
+
+## 三、可执行方案
+
+### 路径 1（首选）：平台 JSSE + 裁剪连接子集
+
+保留：`NsdManager` 发现 `_adb-tls-connect._tcp`、`CNXN`/`STLS` 交换、平台 `SSLContext("TLSv1.3")`、`OPEN`/`OKAY`/`WRTE`/`CLSE`、最小 shell stream、`KeyManager`/`TrustManager`。
+
+复用现有配对阶段的 RSA 私钥 + 自签 X.509（`KeyFactory` / `CertificateFactory` / `X509ExtendedKeyManager`）。
+
+体积估算：
+
+| 来源 | 估算 |
+|---|---|
+| Gemini | +15 ~ 35 KB（纯 DEX，R8 后） |
+| IMA | +50 ~ 150 KB（含 mDNS、异常处理余量） |
+| **综合判断** | **按 50–150 KB 规划，内部预算控在 180 KB 以内，用 release APK 实测验收** |
+
+### 路径 2（备选）：复用已有 wolfSSL 做全栈
+
+只排查 TLS 1.3 读循环（`WANT_READ`、`NewSessionTicket`）与证书一致性，体积 +5~15 KB，但要自己维护流控与 NDK，长期成本高。
+
+### 路径 3（Gemini 独有，架构级）：一次无线连接引导常驻 shell 守护
+
+连上后执行
+`CLASSPATH=$(pm path <pkg> | cut -d: -f2) setsid /system/bin/app_process /system/bin com.<pkg>.ShellDaemon &`
+以 `uid=2000` 常驻，通过抽象 Unix socket 与主 App 通信。增量 +5~10 KB，收益是断 Wi-Fi / 关无线调试后仍可用直到重启。
+
+风险：国产 ROM 会清理后台 `shell` 进程；仍需保留路径 1 作为重连通道。**这条不建议作为第一步**，先把路径 1 打通。
+
+---
+
+## 四、验收步骤（按序，约 10 分钟可定性）
+
+1. **打印 50 字节明文**，逐字段核对：
+   `command(4B LE) | arg0(非0) | arg1(必须0) | data_length(必须 26) | data_check | magic(command^0xFFFFFFFF) | payload(含末尾 \0)`
+2. **拆成两次写**：`write(header24); flush(); write(payload); flush();`，抓包看是否立即回 `OKAY`。
+3. **记录全部明文帧**：初始 `CNXN`、`STLS`×2、TLS 内 `CNXN`、`OPEN`、`OKAY`/`CLSE`。重点确认**TLS 后没有第二个 host `CNXN`**。
+4. 首个确定性请求用 `OPEN(arg0=1, arg1=0, "shell:id\0")`，`data_length=9`，`magic=0xb1baafb0`。
+
+---
+
+## 五、未验证项（不要当成已结论）
+
+- 根因尚未实锤：上述 6 条都是高优先级假设，需明文帧日志确认；
+- 体积全部是估算，未做双 APK 对比构建；
+- Android 11–15 各版本 / OEM 的行为未跑矩阵；
+- 密钥集成：JSSE 必须拿到与配对白名单**完全相同**的 RSA 身份，若当前私钥不可导出需改方案。
+
+---
+
+## 六、一句话总结
+
+**TLS 层没问题，问题在 `OPEN` 帧；把现有 Java Conscrypt 代码的 `OPEN` 改对（分两段写 + `arg0≠0` + `arg1=0` + `data_length` 只算 payload），200KB 预算内就能收工，不需要换库、不需要打包 BoringSSL。**
+
+---
+
+## 七、实机结论（2026-12-01 深夜补充，已全部实测）
+
+### 7.1 真因不是「分两段写」，而是命令码字节序
+
+三份实现（`AdbTls.java` / `AdbTlsEngine.java` / `AdbTlsJava.java`）把 4 个命令码按大端书写：
+
+| 常量 | 错误值（线上字节） | 正确值（AOSP `adb.h`） |
+|---|---|---|
+| `A_OPEN` | `0x4f50454e` → `4e 45 50 4f` = **"NEPO"** | `0x4e45504f` → "OPEN" |
+| `A_OKAY` | `0x4f4b4159` → "YA KO" | `0x59414b4f` |
+| `A_CLSE` | `0x434c5345` → "ESLC" | `0x45534c43` |
+| `A_WRTE` | `0x57525445` → "ETRW" | `0x45545257` |
+
+adbd 的 `switch (p->msg.command)` 落进 `default:` 分支静默丢弃（日志级别 D，`logcat` 看不到），表现就是「握手成功、收到 CNXN、发 OPEN 后零响应」。
+
+**验证**：改正后 Android 14 模拟器与 Android 15 retail 真机均一次通过，`OKAY → WRTE → CLSE`，`getprop ro.product.model` 返回 `23049RAD8C`。
+
+### 7.2 连接效率实测
+
+| 方式 | 单条命令 | 说明 |
+|---|---|---|
+| 每条命令新建连接 | 75 ms | 另有大坑：快速连发约 50% 被 adbd 直接 EOF，需 ≥50 ms 间隔或重试 |
+| 单连接 + 每命令开流 | 13 ms | adbd 为每个流 fork 一个 `sh` |
+| 单连接 + 并发开流 | 4.8 ms | 适合批量 |
+| **单连接 + 常驻 PTY** | **7.3 ms** | 串行，但不用每次 fork |
+
+握手本身约 61 ms（TCP + STLS + TLS1.3 + CNXN），所以「每条重连」的成本主要是它。
+
+### 7.3 常驻 PTY 的四个硬约束（全部踩过）
+
+1. **不能省略命令**：`shell,v2,pty:` 会起登录 shell，个别 ROM 起始即报 `/system/bin/sh: /0: inaccessible or not found`。
+   必须显式写 `shell,v2,pty:/system/bin/sh -i`。
+2. **必须回 `OKAY` 做流控**：设备每发来一帧 WRTE，我方要回 `OKAY(local, remote)`；不回则 adbd 不再处理后续 stdin，表现为「命令发进去没反应」。
+3. **id 方向**：我方发出的包，`arg0 = 我方 local-id`，`arg1 = 设备 remote-id`（adbd 用 `find_local_socket(arg1, arg0)` 查找）。
+4. **`SSLSocket` 读超时不能落在 TLS 记录中间**：用 500 ms 轮询超时读帧，会在记录中途触发 `SocketTimeoutException`，
+   之后流错位、**静默丢一帧**（表现为「输出缺一段但提示符正常」）。
+   正确做法：读 24 字节头用短超时，读到头之后立刻把超时放宽（≥3 s）再读载荷。
+
+### 7.3.1 标记切分
+
+命令行里直接写 `echo __M1__$?` 时，PTY 会把命令**原样回显**，回显里同样含 `__M1__`，会在命令真正执行前就命中。
+判据要用「**标记 + 数字**」：回显里是字面 `$?`，真实输出里是数字（`__M1__0`）。
+早期用 `printf '__M%s__%s\n' 1 $?` 规避，实测在该 pty 上只吐出首字符，不可用。
+
+### 7.3.2 App 内实测（模拟器，Android 14）
+
+| 指标 | 数值 |
+|---|---|
+| 建立常驻会话（TCP+STLS+TLS+OPEN pty） | **31 ms** |
+| 常驻 PTY 单条命令 | **2 ms** |
+| 每条重连（同设备同端口） | **32 ms** |
+
+即常驻 PTY 比「每条重连」快约 **14 倍**，且没有快速连发被 adbd 拒绝的问题。
+
+### 7.4 输出解析
+
+- shell v2 帧：`[stream_id 1B][length 4B][payload]`，`stdout=1`、`stderr=2`、`stdin=0`。
+- PTY 输出含**命令回显**与**提示符**，必须用唯一标记切分，例如 `cmd; echo __M<seq>__$?`。
+- 只跳过首字节的写法在短输出下「看着对」，长输出或多包必然错位。
+
+### 7.5 落地策略
+
+```
+连接：全局唯一，握手一次；断线指数退避（≥50 ms 起）
+单条命令：常驻 PTY（7 ms）
+批量/并发：同一连接多流（4.8 ms/条）
+调优以后可选：PTY + stdin 批处理，理论可再降，但收益 <2 ms，暂不做
+```
+
+### 7.6 自动配对的两个硬约束（2026-12-02 实机踩到）
+
+`AutoPair` 用无障碍代点「开发者选项 → 无线调试 → 使用配对码配对设备」。实测两个坑都会让配对**静默失败**：
+
+**① 必须先检查总开关，再找配对入口**
+
+无线调试**关闭**时，「使用配对码配对设备」这一项**仍然显示在页面上**（只是功能不可用）。若代码先 `find("使用配对码配对设备")` 再找 Switch，就永远走不到开关那一步：点开对话框只有标签、没有码，白耗三次重试。
+
+```
+开关 = 0 时的实测：连续 4 次点开配对对话框，配对码全部为空
+开关 = 1 后：第 1 次点击就拿到 6 位码
+```
+
+正确顺序：**先 `findSwitch` → 未勾选则点它 → 下一轮再找配对入口**。
+
+**② 关闭空码对话框不能用返回键，否则会退过头**
+
+点「取消」失败时若退化为 `GLOBAL_ACTION_BACK`，实测会**同时关掉对话框和无线调试子页**，回到「开发者选项」主页面。此时 `find("使用配对码配对设备")` 为 null、`findSwitch` 也为 null，状态机就原地空转到超时。
+
+兜底：关闭动作之后一律把状态置回 `OPEN_DEV`，由它按当前页面自动选下一步（已在无线调试页 → 直接找入口；还在开发者选项主页 → 重新点「无线调试」进去）。
+
+**③ 空码是 ROM 的偶发行为，必须重试**
+
+同一次会话里，第一次点开可能是空码，关掉重开就有。判据与做法：
+
+```
+进入 PAIRING 时记 pairingAt
+4 秒后 code 仍为 null → 判为空码 → 关闭对话框 → 重开
+最多 3 次；仍为空则明确提示用户手动点一次再重试
+```
+
+`readPairInfo` 另有一个隐蔽陷阱：`code` 与 `port` 必须**一起赋值**。若只拿到码而没拿到端口就先写了 `code`，下一轮 `if (code == null)` 不再重读，会一直卡住。
+
+### 7.7 端口缓存会因开关变化失效（待修）
+
+`_adb-tls-connect` 的端口**每次开关无线调试都会变**。实测：配对成功后缓存 39115，关掉再打开开关，实际端口变成 42917，缓存值直接失效。
+
+当前 `AdbService.conn()` 只用缓存端口、失败即抛异常，**没有重新发现逻辑** → 一旦端口变化，无线通道就永久不可用，直到用户重新配对。
+
+正确做法：TLS 连接失败时用 `Mdns` 重新发现一次（6~8 s 超时），拿到新端口就更新缓存并重试，仍失败才报错。
+
+**验证时必须注意通道优先级**：`sh()` 的顺序是 **Shizuku → Root → ADB**。只要 Shizuku 在跑（`shizuku_server` 进程存在），ADB 路径**完全不会被执行**，日志里也看不到任何连接记录——这不是改动没生效，而是根本轮不到它。
+
+要单独验证 ADB，用经典版：`bash build.sh main`。它的 `ShizukuShell` 是 `src/java-stub/` 里的 stub，`active()` 恒返回 `false`，会强制走 ADB。
+
+### 7.8 客户端证书：必须自定义 KeyManager（2026-12-02 真机实测）
+
+零售真机（`ro.adb.secure=1`）上第一次跑 App 自己的 TLS 连接，adbd 直接回：
+
+```
+javax.net.ssl.SSLProtocolException
+error:1000045c:SSL routines:OPENSSL_internal:TLSV1_ALERT_CERTIFICATE_REQUIRED
+```
+
+注意这个 alert 的含义是**「没收到客户端证书」**，不是「证书被拒」。根因：
+
+- `KeyManagerFactory.getInstance("X509")` 的默认实现，`chooseClientAlias` 会按
+  `keyType` / issuers 匹配，匹配不到就返回 `null` → **客户端根本不发证书**；
+- 模拟器上之所以能连，是因为 `ro.adb.secure=0`，压根不要求客户端证书，
+  所以这个缺陷在模拟器上永远不会暴露。
+
+正确做法（与 Shizuku 一致）：自定义 `X509ExtendedKeyManager`，`chooseClientAlias`
+**无条件返回唯一别名**，`getCertificateChain` / `getPrivateKey` 直接给证书与私钥。
+
+### 7.9 mDNS 会返回过期端口，必须做可用性过滤（2026-12-02 实测）
+
+无线调试关开一次端口就变，但 mDNS 里可能还留着上一条记录。实测出现过：
+
+```
+mDNS 返回 39115（早已不存在） → 连接 ECONNREFUSED
+实际端口是 40445
+```
+
+后果是 App 一直连旧端口，且每次失败重查 mDNS 又立刻拿回同一个旧值，
+形成约 40ms 一轮的重试风暴。
+
+两层防护（都已实现）：
+
+1. `Mdns.onServiceResolved` 里先做 `tcpAlive(port)` 探测（`connect` 超时 800ms），
+   连不通就忽略该条，继续等下一个候选；
+2. `AdbService.conn()` 里加退避：同一端口 10 秒内只重发现一次，避免风暴。
+
+### 7.10 实测结果（经典版，Android 15 retail）
+
+```
+配对           码=496263，2.3 秒完成
+端口重发现     39115（失效）→ 40445（实际），1.1 秒
+命令执行       补做限制 63 个 / 最严档迁移 112 个 allOk=true
+```
+
+遗留：大量串行命令时出现 `Long monitor contention`（最长 20s），
+原因是 `sh()` 的 `synchronized (lock)` 全串行；正确性无影响，属后续性能优化项。
+
+### 7.11 PTY 长命令「超时」的真因：命令尾分号拼出 `;;`（2026-12-02 定案）
+
+之前把「59 条命令约 2.6KB 走 PTY 必然超时」归因为分包写入不够，**这个判断是错的**。
+
+现场日志（`readUntilMarker` 超时时会把已收字节打出来）：
+
+```
+marble:/ $ am ctm.miui.i\rterserver restricted;am set-standby-bucket com.androi  <...
+/system/bin/sh: syntax error: unexpected ';;'
+```
+
+真正原因有两层，第一层是致命的：
+
+1. **命令拼接**。上层是按 `sb.append("... restricted;")` 循环拼的（`reassertRestrictions`、
+   清任务 `am stack remove`、`strictBucket` 迁移三处都是这个写法），拼完**必然以 `;` 结尾**。
+   `AdbPty.exec()` 又会追加 `"; echo __M" + seq + "__$?"`，于是得到：
+
+   ```
+   ...restricted;; echo __M5__$?
+   ```
+
+   mksh 在**交互模式**下把顶层 `;;` 判为语法错误（`;;` 只能出现在 `case` 里），
+   整行一条都不执行、`echo` 也不执行 → 标记永不出现 → 表现为「等待标记超时」。
+
+   普通连接走的是 `sh -c "<原命令>"`，结尾单个 `;` 合法，所以**同一个 bug 只在 PTY 路径暴露**，
+   这也是它一直被误判成传输问题的原因。
+
+2. **输出里那些 `<` 和 `\r` 是障眼法**。它们是 mksh 在终端能力未知时的**重绘**输出
+   （`<` 是光标左移的替代字符），不是输入被搅乱。看到这类回显不要直接下「字节被打乱」的结论。
+
+修复（`AdbPty.exec`，唯一汇聚点，一次覆盖三处调用方）：
+
+```java
+String c = cmd.trim();
+while (c.endsWith(";")) c = c.substring(0, c.length() - 1).trim();
+if (c.length() == 0) c = ":";   // 全剥空时占位，避免又拼出 "; echo"
+```
+
+修复后实测（经典版 / 真机 Android 15 retail，全程走 PTY 常驻会话）：
+
+```
+59 条 am set-standby-bucket  2887ms   ✅ 一次成功
+52 条（约 2.3KB）            2479ms   ✅
+15 条                         605ms   ✅
+```
+
+结论：**512B 分包写入是够的**，3800 字符的 PTY 长度上限可以保留，不需要降回 512。
+另外记录一条排查教训：验证「PTY 行为」时用宿主机 `adb shell -t` 并不可靠 ——
+stdin 是管道时 adbd 不会真的分配 pty（`stty` 会报
+`tcgetattr standard input: Inappropriate ioctl for device`），
+这种对照实验得出的「通过」是假通过，必须用真机 App 内实测。
+
+### 7.12 连接与锁的分区（2026-12-02 收尾）
+
+**结论先说：`lock`（普通连接）和 `ptyLock`（PTY 会话）本来就是两把锁**，
+`sh()` 的 PTY 分支在进入 `synchronized (lock)` 之前就返回了，两者不存在互相阻塞。
+之前看到的 `Long monitor contention 15.5s` 是**另一回事**：
+
+```
+Long monitor contention ... AdbService.execPty(AdbService.java:398) ... for 15.488s
+```
+
+`execPty` 在 `ptyLock` 内调用 `pty.exec()`，**整条命令期间都持锁**。
+所以这 15.5 秒的真相是「前面那条命令自己跑了 15 秒」，而不是锁设计有问题。
+谁跑得久：`reassertRestrictions` 里那句
+
+```
+printf '%s\n' <112 个包> | xargs -P 4 -n 1 sh -c '... am get-standby-bucket ...'
+```
+
+实测单条 6~15 秒。它放 PTY 就堵住所有小命令，放普通连接就堵住
+`dumpsys` / `pm list` 这些刷新主命令（实测改到普通连接后立刻出现
+`Long monitor contention ... sh() for 6.017s`，比原来更糟）。
+
+最终按「隔离」而不是「合锁」来解，共四个互不阻塞的执行域：
+
+| 域 | 锁 | 连接 | 用途 |
+|---|---|---|---|
+| 普通 | `lock` | `conn` | 刷新主命令（dumpsys / pm list 等大输出） |
+| PTY | `ptyLock` | `pty` | 小命令常驻会话（单条约 2ms） |
+| 长任务 | `longLock` | `longConn` | AOT 编译、`input tap/swipe` 触摸监听 |
+| 重查询 | `slowLock` | `slowConn` | `xargs` 批量查询（6~15s） |
+
+不复用 `longLock` 跑重查询：那条连接给触摸监听用，让点击排在批量查询后面 15 秒不可接受。
+
+同时修掉一个由「两把锁」引出的竞态：
+
+```java
+// 旧：drop() 的调用方都持有 lock，却在这里直接改 pty
+private void drop() { ...; closePtyQuiet(); }
+
+// 新：关 pty 必须拿 ptyLock
+private void drop() {
+    ...
+    synchronized (ptyLock) { closePtyQuiet(); }
+    synchronized (slowLock) { ... }
+}
+```
+
+旧写法下，持 `lock` 的线程可以在另一个线程 `pty.exec()` 中途把会话掐断：
+命令可能已经执行却被判失败，而按设计写命令**不重试** → 等于静默漏执行。
+锁序固定为 `lock → ptyLock`、`lock → slowLock`；`execPty` / `shSlow` 全程不碰 `lock`，不会成环。
+
+实测（真机 Android 15，健康窗口内）：
+
+```
+PTY 会话建立      port=40339
+重查询连接建立    port=40339
+补做限制          15 个 / 653ms
+PTY 排队 >500ms   0 次
+PTY 慢命令 >1s    0 次
+lock 最长等待     1.84s（启动期自检命令正常串行，不再是 9~15s）
+```
+
+另外给 PTY 加了两个测量点（`PTY 排队 Nms` / `PTY 慢命令 Nms`）：
+以后再遇到卡顿，能直接区分「这条命令自己慢」还是「被前一条堵住」，
+不必再靠 `Long monitor contention` 猜。
+
+排障中发现的环境坑：**MIUI 在 Wi-Fi 抖动/换网时会自己把无线调试关掉**
+（`adb_wifi_enabled` 变回 0、TLS 监听消失），表现为跑一半突然 `ECONNREFUSED`。
+应用侧不能改系统开关，只能靠端口重发现 + 下一次重试恢复。
+
+
+

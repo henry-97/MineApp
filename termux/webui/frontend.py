@@ -485,6 +485,8 @@ padding-top:10px;border-top:0.5px solid var(--line)}
     <button class="seg" data-sort="mem" data-t="sortMem">运存</button>
     <button class="seg" data-sort="idle" data-t="sortIdle">闲置</button>
     <button class="seg" data-sort="name" data-t="sortName">名称</button>
+    <button class="seg" data-sort="cpu" data-t="sortCpu">CPU</button>
+    <button class="seg" data-sort="wake" data-t="sortWake">唤醒</button>
   </div>
 </header>
 <div class="idxhint" id="idxHint" style="display:none"></div>
@@ -519,6 +521,8 @@ padding-top:10px;border-top:0.5px solid var(--line)}
     <button class="seg" data-msort="mem" data-t="sortMem">运存</button>
     <button class="seg" data-msort="idle" data-t="sortIdle">闲置</button>
     <button class="seg" data-msort="name" data-t="sortName">名称</button>
+    <button class="seg" data-msort="cpu" data-t="sortCpu">CPU</button>
+    <button class="seg" data-msort="wake" data-t="sortWake">唤醒</button>
     <button class="seg" data-msort="picked" data-t="picked">已选</button>
   </div>
   <ul id="milletList" style="flex:1;overflow-y:auto;margin:8px 0 0"></ul>
@@ -582,20 +586,30 @@ padding-top:10px;border-top:0.5px solid var(--line)}
     <div class="info-note" style="border-top:0;padding-top:0;margin-top:2px">
       <span data-t="battDesignNote" data-html="1">部分机型无法读取，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写，默认值 5000。</span>
     </div>
-    <div class="setrow" style="margin-bottom:0;gap:8px">
-      <span class="setrow-lb" data-t="keepCard">显示后台卡片</span>
-      <label class="switch">
-        <input type="checkbox" id="showCardChk"><span class="slider"></span>
-      </label>
-      <span class="setrow-lb" style="width:auto;margin-left:auto;white-space:nowrap">
-        <span data-t="secTip">显示界面提示</span><i class="i-dot" id="tipHelp" role="button">(ⓘ)</i>
-      </span>
-      <label class="switch">
-        <input type="checkbox" id="tipChk"><span class="slider"></span>
-      </label>
+    <div class="setrow" style="margin-bottom:0;gap:0">
+      <div style="flex:1;min-width:0;display:flex;align-items:center;gap:6px">
+        <span class="setrow-lb" data-t="keepCard" style="width:auto;flex:none;white-space:nowrap">后台卡片</span>
+        <label class="switch">
+          <input type="checkbox" id="showCardChk"><span class="slider"></span>
+        </label>
+      </div>
+      <div style="flex:1;min-width:0;display:flex;align-items:center;gap:6px">
+        <span class="setrow-lb" style="width:auto;flex:none;white-space:nowrap">
+          <span data-t="secTip">界面提示</span><i class="i-dot" id="tipHelp" role="button">(ⓘ)</i>
+        </span>
+        <label class="switch">
+          <input type="checkbox" id="tipChk"><span class="slider"></span>
+        </label>
+      </div>
+      <div style="flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:6px">
+        <span class="setrow-lb" data-t="aotKeep" style="width:auto;flex:none;white-space:nowrap">保持AOT</span>
+        <label class="switch">
+          <input type="checkbox" id="aotChk"><span class="slider"></span>
+        </label>
+      </div>
     </div>
     <div class="info-note" style="border-top:0;padding-top:0;margin-top:4px;margin-bottom:12px">
-      <span data-t="keepNote" data-html="1">显示后台卡片易导致被误杀，默认不显示，可按需开启。后台只做少量 shell 查询，能耗极低，可放心常驻。建议手动允许本 App 的&nbsp;&nbsp;<a href="#" id="lnkNotif">通知</a>&nbsp;&nbsp;和&nbsp;&nbsp;<a href="#" id="lnkAuto">自启动</a>&nbsp;&nbsp;，及&nbsp;&nbsp;<a href="#" id="lnkPower">电源管理设置无限制</a>&nbsp;&nbsp;，可进一步防止被误杀。</span>
+      <span id="aotState" style="font-size:11.5px;color:var(--ink3);margin-right:6px;display:none"></span><span data-t="keepNote" data-html="1">本App实测后台能耗低到测不出，而显示卡片易被误杀，按需开启。建议允许&nbsp;&nbsp;<a href="#" id="lnkNotif">通知</a>&nbsp;&nbsp;和&nbsp;&nbsp;<a href="#" id="lnkAuto">自启动</a>&nbsp;&nbsp;，并将&nbsp;&nbsp;<a href="#" id="lnkPower">电源管理设为无限制</a>&nbsp;&nbsp;，以免被杀。</span>
     </div>
 
     <div class="setrow" style="gap:12px;margin:12px 0 0;align-items:center">
@@ -609,8 +623,9 @@ padding-top:10px;border-top:0.5px solid var(--line)}
       <div class="setrow-lb" data-t="chanTitle" style="width:auto;flex:none;white-space:nowrap;line-height:1.4">执行通道</div>
       <span id="chanState" style="flex:none;font-size:13px;color:var(--ink3)">—</span>
       <!-- Shizuku 授权状态并到本行右端：已授权绿、未授权灰，未授权时才出现「授权」按钮 -->
+      <!-- 右侧状态与动作跟着当前通道走：无线 ADB → 未配对/已配对 + 配对；Shizuku → 未授权/已授权 + 授权 -->
       <span id="szState" style="margin-left:auto;flex:none;font-size:12.5px;color:var(--ink3);white-space:nowrap"></span>
-      <button class="edit" id="szBtn" data-t="szAsk" style="padding:0 12px;flex:none;margin-left:6px;display:none">授权</button>
+      <button class="edit" id="chanAct" style="padding:0 12px;flex:none;margin-left:6px;display:none">配对</button>
     </div>
     <div id="chanBtns" style="display:none;gap:8px;margin:8px 0 0;flex-wrap:wrap"></div>
 
@@ -733,15 +748,27 @@ function syncAot(){
     .then(function(r){ return r.json(); })
     .then(function(m){
       if (!m || typeof m !== 'object') return;
-      var changed = false;
+      // 🔴 以设备状态为准「重建」，不再只增不删：
+      //    OTA / 系统清理 / 手动 verify 都会把 speed 降回 speed-profile，
+      //    只增的话界面会长期显示「已编译」，与实际不符（2026-12-01 修）。
+      var fresh = new Set();
+      var seen = {};
       for (var i = 0; i < apps.length; i++){
         var a = apps[i];
-        if (m[a.pkg] === 'speed'){            // speed = 全量 AOT；speed-profile 只是按 profile
-          var k = aotKey(a);
-          if (!aotDone.has(k)){ aotDone.add(k); changed = true; }
-        }
+        var k = aotKey(a);
+        seen[a.pkg] = true;
+        var st = m[a.pkg];
+        if (st === 'speed') fresh.add(k);                 // speed = 全量 AOT
+        else if (st === undefined && aotDone.has(k)) fresh.add(k);  // 设备未报告 → 保留旧值，避免误清
       }
-      if (changed){ saveAot(); render(); }
+      // 当前列表里没有的包（被过滤/未加载）保留原记录
+      aotDone.forEach(function(k){
+        var pkg = k.split('@')[0];
+        if (!seen[pkg]) fresh.add(k);
+      });
+      var changed = fresh.size !== aotDone.size;
+      if (!changed){ aotDone.forEach(function(k){ if (!fresh.has(k)) changed = true; }); }
+      if (changed){ aotDone = fresh; saveAot(); render(); }
     })
     .catch(function(){});
 }
@@ -766,7 +793,7 @@ function flushPendingLoc(){
 }
 var sortMode = (function(){
   var s = localStorage.getItem('sortMode');
-  return (s === 'mem' || s === 'idle' || s === 'name') ? s : 'default';
+  return (s === 'mem' || s === 'idle' || s === 'name' || s === 'cpu' || s === 'wake') ? s : 'default';
 })();
 var hasPss = false;
 var memTotal = 0;
@@ -781,6 +808,7 @@ var I18N = {
     perf: '性能模式',
     searchPh: '搜索应用名或包名，点下方按钮切换排序',
     sortDefault: '默认', sortMem: '运存', sortIdle: '闲置', sortName: '名称',
+    sortCpu: 'CPU', sortWake: '唤醒',
     archive: '归档', release: '还原', restrict: '限制', unrestrict: '解限',
     empty: '没有匹配的应用', adbOff: '调试未连接', loading: '加载中…', connFail: '连接失败',
     battery: '电池', health: '健康', temp: '℃',
@@ -822,7 +850,7 @@ var I18N = {
     ok: '知道了', cancel: '取消', confirm: '确定',
     battTitle: '电池健康度 {p}',
     battLevel: '当前电量', battSys: '系统状态',
-    battMax: '历史最高', battLast: '最近一次学习', battMin: '历史最低（采用值）',
+    battMax: '历史最高', battLast: '最近一次学习', battMin: '历史最低（换电池则重置）',
     battDesign: '电池设计容量',
     battDesignNote: '部分机型无法读取，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写，默认值 5000。',
     battDesignSaved: '已保存：{n} mAh',
@@ -836,7 +864,7 @@ var I18N = {
     battDesignDefault: '系统读不到，估算',
     battDesignDevice: '按机型表匹配',
     battDesignUser: '手动设置',
-    battNote: '系统在每次完整充电后，会用实际充入的电量反推电池当时的真实满电容量，记为一个学习值。<br>健康度 = 学习容量 ÷ 设计容量。<br>因为电池健康只会下降不会回升，这里取<b>历史最低值 Min</b> 作为依据，避免个别偏高的学习值把结果拉高。<br>这个口径偏保守，结果可能略低于实际值，但偏差在可控范围内。'
+    battNote: '系统在每次完整充电后，会用实际充入的电量反推电池当时的真实满电容量，记为一个学习值。<br>健康度 = 学习容量 ÷ 设计容量。<br>因为电池健康只会下降不会回升，这里取<b>历史最低值</b> 作为依据，避免个别偏高的学习值把结果拉高。<br>若学习值比历史最低高出 5% 以上，视为更换电池或重新校准，自动重置为新的学习值。<br>这个口径偏保守，结果可能略低于实际值，但偏差在可控范围内。'
       + '<br><br><b>关于数值波动</b>：首次检测结果可能滞后或有波动，这是系统的学习机制决定的 —— 它需要若干个完整的充放电周期才能收敛。'
       + '<b>日常使用一周左右</b>即可得到比较稳定的值；刚装好时看到的数字仅供参考，不必在意一两天的跳动。',
     tSaved: '已保存 {n} 个应用', tCompiling: '正在编译，请稍候',
@@ -882,8 +910,10 @@ var I18N = {
     langAuto: '自动', langZh: '中文', langEn: 'English',
     perfTip: '性能模式',
     perfNote: '「性能模式」不是费电开关 —— 它只是<b>解除主频上限</b>，并不会让 CPU 一直满血跑。前台活干得快，几秒就回落到低频，比被压着主频慢慢磨更省。<br>真正吃待机的是后台偷偷唤醒、联网、刷新。「省电 / 均衡」压主频，前台同样的事要跑更久、后台该醒还是醒，反而<b>又卡又费电</b>。<br>推荐组合：<b>性能模式 + 限制用不着的应用</b>。前台快、后台静，两头都省。',
-    secTip: '显示界面提示', tipHelp: '控制界面上那些 ⓘ 提示要不要显示。', tipShow: '显示', tipHide: '隐藏',
-    keepCard: '显示后台卡片',
+    secTip: '界面提示', tipHelp: '控制界面上那些 ⓘ 提示要不要显示。', tipShow: '显示', tipHide: '隐藏',
+    keepCard: '后台卡片',
+    aotKeep: '保持AOT', aotOn: '已开启 AOT 保持', aotOff: '已关闭 AOT 保持',
+    aotPending: '待补做 ', aotDone: '已保持 ',
     keepNote: '本App实测后台能耗低到测不出，而显示卡片易被误杀，按需开启。建议允许&nbsp;&nbsp;<a href="#" id="lnkNotif">通知</a>&nbsp;&nbsp;和&nbsp;&nbsp;<a href="#" id="lnkAuto">自启动</a>&nbsp;&nbsp;，并将&nbsp;&nbsp;<a href="#" id="lnkPower">电源管理设为无限制</a>&nbsp;&nbsp;，以免被杀。',
     keepHidden: '已隐藏后台卡片', keepShown: '已显示后台卡片',
     keepFail: '系统没接受这个设置',
@@ -918,10 +948,10 @@ var I18N = {
     idxHintNone: '还没有建立应用索引 —— 查找应用会很慢。<b>点此构建</b>',
     idxHintOff: '不再提示',
     idxUnsupported: '检测到应用查找暂不支持本系统，建议反馈 issue，以便持续更新',
-    idxNeedA11y: '请先开启无障碍：设置 → 已下载的应用 → MineApp应用查找（即将带你过去）',
+    idxNeedA11y: '无障碍没能自动开启（当前没有可用的调试通道）：请到系统设置里手动打开「MineApp应用查找」',
     idxBridgeErr: '接口未注册：{m}（应用装的是旧版或构建异常，请反馈 issue）',
-    idxA11yTitle: '未开启无障碍读取',
-    idxA11yBody: '无障碍是最快的查找方式：直接读取屏幕控件，一次读取从 3 秒降到 0.3 秒。也可以先用经典方式（模拟操作 + 截图解析）建索引，速度会慢不少。',
+    idxA11yTitle: '无障碍没能自动开启',
+    idxA11yBody: '有调试通道时本应用会自己把无障碍服务绑上，无需手动操作。这一次没成功，通常是三条通道（ADB / 无线 ADB / Root）都还没接通——请先在设置页把通道连上，再回来重试；也可以先走经典方式（模拟操作 + 截图解析），速度会慢不少。',
     idxClassic: '经典查找',
     idxOpenA11y: '去开启无障碍',
     idxClassicOff: '经典查找不可用：当前系统不允许模拟点击',
@@ -966,6 +996,7 @@ var I18N = {
     perf: 'Performance',
     searchPh: 'Search app or package, tap below to sort',
     sortDefault: 'Default', sortMem: 'RAM', sortIdle: 'Idle', sortName: 'Name',
+    sortCpu: 'CPU', sortWake: 'Wakeups',
     archive: 'Archive', release: 'Restore', restrict: 'Restrict', unrestrict: 'Unrestrict',
     empty: 'No matching apps', adbOff: 'ADB off', loading: 'Loading…', connFail: 'Failed',
     battery: 'Battery', health: 'Health ', temp: '℃',
@@ -1007,7 +1038,7 @@ var I18N = {
     ok: 'Got it', cancel: 'Cancel', confirm: 'OK',
     battTitle: 'Battery health {p}',
     battLevel: 'Level', battSys: 'System status',
-    battMax: 'All-time high', battLast: 'Latest learned', battMin: 'All-time low (used)',
+    battMax: 'All-time high', battLast: 'Latest learned', battMin: 'All-time low (resets on battery swap)',
     battDesign: 'Design capacity',
     battDesignNote: 'Some models cannot read it — <a href="#" id="lnkBattSet">check here</a> and enter it manually; default 5000.',
     battDesignSaved: 'Saved: {n} mAh',
@@ -1018,7 +1049,7 @@ var I18N = {
     battDesignDefault: 'unreadable, estimated',
     battDesignDevice: 'matched by model',
     battDesignUser: 'manual',
-    battNote: 'After each full charge the system infers the real full capacity from the charge actually delivered, and records it as a learned value.<br>Health = learned capacity ÷ design capacity.<br>Battery health only decreases, so the <b>all-time low (Min)</b> is used to keep occasional high readings from inflating the result.<br>This is deliberately conservative: the figure may sit slightly below the true capacity, but the deviation stays within a small, predictable range.'
+    battNote: 'After each full charge the system infers the real full capacity from the charge actually delivered, and records it as a learned value.<br>Health = learned capacity ÷ design capacity.<br>Battery health only decreases, so the <b>all-time low</b> is used to keep occasional high readings from inflating the result.<br>If a learned value exceeds the all-time low by more than 5%, it is treated as a battery replacement or recalibration and the baseline resets.<br>This is deliberately conservative: the figure may sit slightly below the true capacity, but the deviation stays within a small, predictable range.'
       + '<br><br><b>About fluctuations</b>: the first reading may lag or bounce around. That is how the system learns — it needs a few complete charge cycles to converge. '
       + 'Expect a stable figure after <b>about a week of normal use</b>; right after installing, treat the number as a rough reference and do not worry about day-to-day jitter.',
     tSaved: 'Saved {n} apps', tCompiling: 'Compiling, please wait',
@@ -1064,8 +1095,10 @@ var I18N = {
     langAuto: 'Auto', langZh: '中文', langEn: 'English',
     perfTip: 'Performance',
     perfNote: "'Performance' sounds like a battery hog, but it isn't — it only <b>lifts the CPU's peak-frequency cap</b>; it does not pin the CPU at full tilt. Foreground work finishes in seconds and the CPU drops back down, which costs less than grinding along under a cap.<br>What actually drains a phone on standby is background apps waking, going online and refreshing. Battery-saver / balanced modes cap the CPU, so the foreground takes longer while the background keeps waking — <b>slower and just as thirsty</b>.<br>Our recommendation: <b>Performance + restrict the apps you don't need</b>. Fast foreground, quiet background — you save on both ends.",
-    secTip: 'Show hints', tipHelp: 'Controls whether the little ⓘ hints are shown in the UI.', tipShow: 'Show', tipHide: 'Hide',
-    keepCard: 'Recents card',
+    secTip: 'Hints', tipHelp: 'Controls whether the little ⓘ hints are shown in the UI.', tipShow: 'Show', tipHide: 'Hide',
+    keepCard: 'Card',
+    aotKeep: 'Keep AOT', aotOn: 'AOT keep enabled', aotOff: 'AOT keep disabled',
+    aotPending: 'Pending ', aotDone: 'Kept ',
     keepNote: 'Measured background power use is too low to register, while the recents card makes the app easier to kill — enable it only if needed. We recommend allowing <a href="#" id="lnkNotif">notifications</a> and <a href="#" id="lnkAuto">autostart</a>, and setting <a href="#" id="lnkPower">battery saver to "no restrictions"</a> so the app is not killed.',
     keepHidden: 'Recents card hidden', keepShown: 'Recents card shown',
     keepFail: 'The system refused this setting',
@@ -1101,10 +1134,10 @@ var I18N = {
     idxHintNone: 'No app index yet — lookups will be slow. <b>Tap to build</b>',
     idxHintOff: 'Don\'t show again',
     idxUnsupported: 'App lookup is not supported on this launcher yet — please open an issue so we can add it',
-    idxNeedA11y: 'Enable accessibility first: Settings → Downloaded apps → MineApp应用查找 (taking you there)',
+    idxNeedA11y: 'Accessibility could not be auto-enabled (no working debug channel): open Settings and enable "MineApp应用查找" manually',
     idxBridgeErr: 'Bridge method not exposed: {m} (stale or broken build — please open an issue)',
-    idxA11yTitle: 'Accessibility is off',
-    idxA11yBody: 'Accessibility is the fast path: it reads the view tree directly, cutting each read from ~3 s to 0.3 s. You can also build the index the classic way (synthetic input + dump parsing), which is much slower.',
+    idxA11yTitle: 'Accessibility could not be auto-enabled',
+    idxA11yBody: 'The app binds the accessibility service itself whenever a debug channel is available — no manual step. This attempt failed, which usually means none of the channels (ADB / wireless ADB / Root) is connected yet. Connect one in Settings and retry, or use the classic path (synthetic input + dump parsing), which is much slower.',
     idxClassic: 'Classic mode',
     idxOpenA11y: 'Enable accessibility',
     idxClassicOff: 'Classic mode unavailable: this system blocks synthetic input',
@@ -1322,25 +1355,100 @@ if (_mqDark) {
 }
 
 /* 无障碍读取通道：只显示状态 + 一个跳转按钮，开关本身必须用户去系统设置里打开 */
+/* 通道行的「状态文案 + 动作按钮」统一由 paintChanRow 画：
+   无线 ADB 未配对 → 「无线 ADB 未配对」+「配对」；Shizuku 未授权 → 「Shizuku 未授权」+「授权」。
+   两个按钮指向同一件事：把当前通道真正接通。 */
+var lastChan = null;   // 最近一次 /api/chanstate
+var lastSz = null;     // 最近一次 /api/shizukustate
+
+function paintChanRow(){
+  if (!lastChan) return;
+  var cur = lastChan.chan || 'adb';
+  var name = {root: 'Root', shizuku: 'Shizuku', adb: 'ADB', wifi: '无线 ADB'};
+  var lb = document.getElementById('chanState');
+  if (lb) lb.textContent = name[cur] || cur;
+
+  var text = '', color = 'var(--ink3)', actText = '', actFn = null;
+  if (cur === 'wifi'){
+    if (!lastChan.paired){
+      text = '无线 ADB 未配对'; actText = '配对'; actFn = startPairing;
+    } else if (!lastChan.connected){
+      // 配过对但当前没连上（无线调试被关、端口变了、换了网）：仍然给「配对」，
+      // 它会把系统设置里的开关和配对码重走一遍，比让用户自己找原因省事。
+      text = '无线 ADB 未连接'; actText = '配对'; actFn = startPairing;
+    } else {
+      text = '无线 ADB 已连接'; color = 'var(--green)';
+    }
+  } else if (cur === 'shizuku'){
+    var g = !!(lastSz && lastSz.granted);
+    var u = !!(lastSz && lastSz.usable);
+    if (g && !u){
+      // 授权登记还在、但命令起不来（撤销后 checkSelfPermission 仍可能回 GRANTED）
+      text = 'Shizuku 授权失效'; actText = T('szAsk'); actFn = askShizuku;
+    } else {
+      text = g ? T('szOk') : T('szNoPerm');
+      color = g ? 'var(--green)' : 'var(--ink3)';
+      if (!g){ actText = T('szAsk'); actFn = askShizuku; }
+    }
+  }
+
+  var sp = document.getElementById('szState');
+  if (sp){ sp.textContent = text; sp.style.color = color; }
+  var act = document.getElementById('chanAct');
+  if (act){
+    if (actText){ act.style.display = ''; act.textContent = actText; act.onclick = actFn; }
+    else { act.style.display = 'none'; act.onclick = null; }
+  }
+}
+
+/* 启动无线 ADB 配对：代点系统设置 → 读 6 位码 → SPAKE2 → 发现连接端口 → 切 TLS。
+   成功与否由 AutoPair 在后台推进，这里只负责发起 + 轮询刷新状态。 */
+function startPairing(){
+  var ok = false, err = '';
+  try {
+    var r = (window.Bridge && window.Bridge.wirelessPair)
+        ? window.Bridge.wirelessPair() : '';
+    var j = r ? JSON.parse(r) : {ok: false};
+    ok = !!j.ok; err = j.error || '';
+  } catch (e) { err = '' + e; }
+  if (!ok){
+    toast(err === 'a11y_off'
+      ? '没有可用的调试通道，无法自动开启无障碍：请先在系统设置里手动开启本应用的无障碍服务'
+      : ('启动配对失败：' + err));
+    return false;
+  }
+  toast('已开始配对，请按屏幕提示完成');
+  switchChan('wifi');
+  // 配对是异步的（要点系统弹窗、读码、SPAKE2、再发现端口）：
+  // 每 4 秒重查一次通道状态，最多 1 分钟；已配对或超时就停。
+  var n = 0;
+  var t = setInterval(function(){
+    n++;
+    renderChan();
+    if (n >= 15 || (lastChan && lastChan.paired)) clearInterval(t);
+  }, 4000);
+  return true;
+}
+
 function renderChan(){
   var row = document.getElementById('chanRow');
-  if (!row) return;
-  fetch('/api/chanstate', {method:'POST'})
+  if (!row) return Promise.resolve(null);
+  return fetch('/api/chanstate', {method:'POST'})
     .then(function(r){ return r.json(); })
     .then(function(d){
-      if (!d || !d.multi) { row.style.display = 'none'; return; }
+      if (!d) { row.style.display = 'none'; return null; }
       row.style.display = 'flex';
       var box = document.getElementById('chanBtns');
-      if (!box) return;
+      if (!box) return null;
       box.style.display = 'flex';
       box.innerHTML = '';
-      // 去掉「自动」：它的语义含糊（到底走哪条？），而且默认值让人以为已经能用了。
-      // 改成默认 ADB，想用 Shizuku 自己选，界面上一眼就清楚当前走的是什么。
+      lastChan = d;
+      // 经典版只有「ADB / 无线 ADB」两条通道；多通道版再加 Shizuku / Root。
+      // 「无线 ADB」= TLS（_adb-tls-connect），不需要 USB；「ADB」= 本机 5555 明文。
       var cur = d.chan || 'adb';
-      var name = {root: 'Root', shizuku: 'Shizuku', adb: 'ADB'};
-      var label = document.getElementById('chanState');
-      if (label) label.textContent = name[cur] || cur;
-      ['adb', 'shizuku', 'root'].forEach(function(k){
+      var name = {root: 'Root', shizuku: 'Shizuku', adb: 'ADB', wifi: '无线 ADB'};
+      var keys = d.multi ? ['adb', 'wifi', 'shizuku', 'root'] : ['adb', 'wifi'];
+      keys.forEach(function(k){
         var b = document.createElement('button');
         b.className = 'edit';
         b.textContent = name[k];
@@ -1351,45 +1459,47 @@ function renderChan(){
           b.style.borderColor = '#0f6e56';
         }
         b.onclick = function(){
-          fetch('/api/setchan', {method:'POST', headers:{'Content-Type':'application/json'},
-                                 body: JSON.stringify({chan: k})})
-            .then(function(r){ return r.json(); })
-            .then(function(){
-              renderChan();
-              // 切完通道主界面的「调试未连接」必须立刻重判 —— 不然要杀进程重启
-              // App 才会变成已连接（用户反馈过这个坑）
-              load(true);
-            });
+          // 无线 ADB 必须先配对（否则端口未知、必然连不上）：当场引导配对
+          if (k === 'wifi' && !d.paired) {
+            startPairing();
+            return;
+          }
+          switchChan(k);
         };
         box.appendChild(b);
       });
-      renderShizuku();
+      // 拉一次 Shizuku 授权状态，再由 paintChanRow 统一决定右侧显示什么
+      return renderShizuku();
     })
-    .catch(function(){});
+    .catch(function(){ return null; });
+}
+
+/* 切换执行通道并立刻重判连接状态 */
+function switchChan(k){
+  fetch('/api/setchan', {method:'POST', headers:{'Content-Type':'application/json'},
+                         body: JSON.stringify({chan: k})})
+    .then(function(r){ return r.json(); })
+    .then(function(){
+      renderChan();
+      // 切完通道主界面的「调试未连接」必须立刻重判 —— 不然要杀进程重启
+      // App 才会变成已连接（用户反馈过这个坑）
+      load(true);
+    });
 }
 
 /* Shizuku 状态：仅多通道版显示。服务未运行 / 未授权 / 已授权 三态。
    返回 Promise，授权轮询链靠它判断「是不是已经拿到了」。 */
 function renderShizuku(){
-  var st = document.getElementById('szState');
-  var btn = document.getElementById('szBtn');
-  if (!st) return Promise.resolve(null);
+  if (!document.getElementById('szState')) return Promise.resolve(null);
   return fetch('/api/shizukustate', {method:'POST'})
     .then(function(r){ return r.json(); })
     .then(function(d){
-      // 标准版没有 Shizuku 通道：清空状态、藏掉按钮即可，不再单独占一行
-      if (!d || !d.ok || d.multi === false){
-        st.textContent = '';
-        if (btn) btn.style.display = 'none';
-        return null;
-      }
-      var granted = !!d.granted;
-      st.textContent = granted ? T('szOk') : T('szNoPerm');
-      st.style.color = granted ? 'var(--green)' : 'var(--ink3)';
-      if (btn) btn.style.display = granted ? 'none' : '';
+      // 只有多通道版才有 Shizuku 通道；其余情况当它不存在，交给 paintChanRow 决定显示
+      lastSz = (d && d.ok && d.multi !== false) ? d : null;
+      paintChanRow();
       return d;
     })
-    .catch(function(){});
+    .catch(function(){ lastSz = null; paintChanRow(); return null; });
 }
 
 function askShizuku(){
@@ -1416,7 +1526,7 @@ function shizukuCheckChain(times, i){
   var delay = (i === 0) ? times[0] : (times[i] - times[i - 1]);
   setTimeout(function(){
     renderShizuku().then(function(d){
-      if (d && d.granted){
+      if (d && d.usable){      // 只认「真能执行」，不看授权登记
         load(true);          // 已授权：撤横幅 + 重拉列表，链条到此结束
         return;
       }
@@ -1465,6 +1575,9 @@ function openSettings(){
   updateIdxAt();                // 先用缓存值填上，别等列表刷新
   iconExpanded = false;         // 图标网格每次进来都是收起的
   renderSettings();
+  // 🔴 通道行必须每次进来都重查：以前只在页面加载时渲染一次，
+  //    用户在 Shizuku 里撤销授权后再进设置，仍显示上一次的「已授权」。
+  renderChan();
   document.getElementById('settings').classList.add('show');
 }
 
@@ -1754,6 +1867,12 @@ function applySort(arr, mode){
     });
   } else if (mode === 'name') {
     arr.sort(function(a, b){ return a.label.localeCompare(b.label, 'zh'); });
+  } else if (mode === 'cpu') {
+    // 累计 CPU 时间（毫秒），大的排前面
+    arr.sort(function(a, b){ return (b.cpu_ms || 0) - (a.cpu_ms || 0); });
+  } else if (mode === 'wake') {
+    // alarm 唤醒次数，大的排前面
+    arr.sort(function(a, b){ return (b.wakeups || 0) - (a.wakeups || 0); });
   }
 }
 
@@ -2195,7 +2314,7 @@ function applyData(d){
       openSettings();
     }
   }
-  if (!aotSynced){ aotSynced = true; syncAot(); }
+  // AOT 状态同步已挪到 load()：手动刷新也要重新对一次设备状态
   // 系统反复取消性能模式 → 后台已暂停维持，这里说明一次（同一个时间点只弹一次）
   if (d.perf_paused){
     var sig = 'perfPausedShown:' + (d.perf_reverts || '');
@@ -2337,6 +2456,9 @@ function load(force){
     clearTimeout(authTimer);
     saveCache(d);
     applyData(d);
+    // 手动刷新（force）与首次加载都重新对一次设备 AOT 状态；
+    // 3 秒轮询走 force=false，不会每次都跑全量 dexopt dump。
+    if (force || !aotSynced){ aotSynced = true; syncAot(); }
     // Shizuku 通道下，冷启动时 binder 可能晚到几百毫秒 → 首屏会被判成「未连接」。
     // 这里自动重试两次，避免用户看到一片空白还要手动刷新。
     if (d && d.adb_ok === false && loadRetry < 2){
@@ -3314,6 +3436,39 @@ function loadNotice(){
   });
 })();
 
+/* AOT 编译保持：息屏 + 充电 + 电量>80% 时自动补做丢失的预编译 */
+(function(){
+  var c = document.getElementById('aotChk');
+  if (!c) return;
+  function renderAot(d){
+    if (!d || !d.ok) return;
+    c.checked = !!d.on;
+    var el = document.getElementById('aotState');
+    if (el) {
+      if (d.pending > 0) { el.textContent = T('aotPending') + d.pending; el.style.display = ''; }
+      else if (d.done > 0) { el.textContent = T('aotDone') + d.done; el.style.display = ''; }
+      else { el.textContent = ''; el.style.display = 'none'; }
+    }
+  }
+  fetch('/api/aotstate', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(renderAot)
+    .catch(function(){});
+  c.addEventListener('change', function(){
+    var on = c.checked;
+    fetch('/api/aotkeep', {method:'POST', headers:{'Content-Type':'application/json'},
+                           body: JSON.stringify({on: on})})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok){ toast(T('keepFail')); c.checked = !c.checked; return; }
+        toast(on ? T('aotOn') : T('aotOff'));
+        fetch('/api/aotstate', {method:'POST'})
+          .then(function(r){ return r.json(); }).then(renderAot).catch(function(){});
+      })
+      .catch(function(){ toast(T('tFail')); c.checked = !c.checked; });
+  });
+})();
+
 /* 「界面提示」这个词本身看不出指什么，点 ⓘ 给一句解释 */
 (function(){
   var i = document.getElementById('tipHelp');
@@ -3540,11 +3695,13 @@ function fallbackDownload(){
   if (updUrl) openExtUrl(updUrl);
 }
 
-document.getElementById('szBtn').addEventListener('click', askShizuku);
+/* 「授权 / 配对」是同一个按钮，按当前通道决定文案与动作（见 paintChanRow），
+   不再在这里单独绑定 —— 以前写死 szBtn，改成无线 ADB 后该元素不存在会抛错，
+   后面的初始化整段都不执行。 */
 
-/* 从 Shizuku 授权页返回时刷新一次状态（WebView 恢复可见即触发） */
+/* 从 Shizuku 授权页 / 系统设置返回时刷新一次状态（WebView 恢复可见即触发） */
 document.addEventListener('visibilitychange', function(){
-  if (!document.hidden && typeof renderShizuku === 'function') renderShizuku();
+  if (!document.hidden && typeof renderChan === 'function') renderChan();
 });
 
 document.getElementById('updBtn').addEventListener('click', function(){

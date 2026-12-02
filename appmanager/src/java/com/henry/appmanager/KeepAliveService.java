@@ -94,6 +94,7 @@ public class KeepAliveService extends Service {
                     if (sForceFull) sForceFull = false;
                     refresh(full);
                     if (full) lastFullAt = now;
+                    checkAot(full);
                     tickCount++;
                     // 便于验证刷新频率：亮屏应约 3 秒一条，熄屏约 60 秒一条
                     android.util.Log.d("KeepAlive", "tick full=" + full
@@ -103,6 +104,112 @@ public class KeepAliveService extends Service {
             }, "keepalive-refresh").start();
         }
     };
+
+    /** AOT 上次编译时间（毫秒），用于强制 30 秒间隔 */
+    private volatile long lastAotCompileAt = 0;
+
+    /**
+     * AOT 编译保持：跟随 full 刷新，在「息屏 + 充电 + 电量 >= 98%」时工作。
+     *
+     * 两阶段，每轮只做一件事，严禁并发编译：
+     *  ① 预设（aot_scan_index >= 0）：逐个扫描第三方应用，记录 status=speed 的进 aot_done；
+     *  ② 补做（aot_pending 非空）：取一个编译，成功后移入 aot_done；
+     *     每个应用编译完成后至少间隔 30 秒才会开始下一个。
+     *
+     * 失败 2 次（aot_fail_<pkg> >= 2）放弃；用户关闭开关清空队列并停止。
+     */
+    private void checkAot(boolean full) {
+        if (!full) return;
+        try {
+            SharedPreferences sp = getSharedPreferences("app", 0);
+            if (!sp.getBoolean("aot_keep", false)) return;
+            if (sp.getBoolean("aot_cancel", false)) return;
+            if (screenOn()) return;
+            if (service == null) return;
+
+            Intent b = registerReceiver(null, new android.content.IntentFilter(
+                    Intent.ACTION_BATTERY_CHANGED));
+            if (b == null) return;
+            int st = b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+            boolean charging = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                    || st == android.os.BatteryManager.BATTERY_STATUS_FULL;
+            int lv = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 0);
+            if (!charging || lv < 98) return;
+
+            // 两次编译之间至少 30 秒，严禁并发/连发
+            long now = System.currentTimeMillis();
+            if (now - lastAotCompileAt < 30_000L) return;
+
+            java.util.Set<String> done = splitSet(sp.getString("aot_done", ""));
+            java.util.Set<String> pending = splitSet(sp.getString("aot_pending", ""));
+
+            // ① 补做优先：一次只编译一个
+            if (!pending.isEmpty()) {
+                String pkg = pending.iterator().next();
+                pending.remove(pkg);
+                int fail = sp.getInt("aot_fail_" + pkg, 0);
+                String r = service.shellLong("cmd package compile -m speed -f " + pkg);
+                boolean ok = r != null && r.indexOf("Success") >= 0;
+                if (ok) {
+                    done.add(pkg);
+                } else {
+                    fail++;
+                    sp.edit().putInt("aot_fail_" + pkg, fail).apply();
+                    if (fail < 2) pending.add(pkg);   // 还能再试一次
+                }
+                lastAotCompileAt = System.currentTimeMillis();
+                saveAot(sp, done, pending);
+                Log.i("KeepAlive", "aot compile " + pkg + " ok=" + ok + " fail=" + fail);
+                return;
+            }
+
+            // ② 预设：逐个扫描，一次只扫一个
+            int idx = sp.getInt("aot_scan_index", -1);
+            if (idx >= 0) {
+                String list = service.shellLong("pm list packages -3");
+                if (list == null) return;
+                String[] lines = list.split("\n");
+                if (idx >= lines.length) {
+                    sp.edit().putInt("aot_scan_index", -1).apply();
+                    Log.i("KeepAlive", "aot scan finished done=" + done.size());
+                    return;
+                }
+                String pkg = lines[idx].trim().replace("package:", "");
+                sp.edit().putInt("aot_scan_index", idx + 1).apply();
+                if (pkg.isEmpty() || pkg.indexOf('.') < 0) return;
+                String dump = service.shellLong("dumpsys package " + pkg);
+                if (dump == null) return;
+                if (dump.indexOf("status=speed") >= 0) {
+                    done.add(pkg);
+                    saveAot(sp, done, pending);
+                } else if (done.contains(pkg)) {
+                    // 曾经编译过、现在回退了 → 排进待补
+                    pending.add(pkg);
+                    saveAot(sp, done, pending);
+                    Log.i("KeepAlive", "aot regressed " + pkg);
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private java.util.Set<String> splitSet(String s) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        if (s == null || s.isEmpty()) return out;
+        for (String x : s.split(",")) if (!x.isEmpty()) out.add(x);
+        return out;
+    }
+
+    private void saveAot(SharedPreferences sp, java.util.Set<String> done,
+                         java.util.Set<String> pending) {
+        StringBuilder d = new StringBuilder();
+        for (String p : done) { if (d.length() > 0) d.append(','); d.append(p); }
+        StringBuilder q = new StringBuilder();
+        for (String p : pending) { if (q.length() > 0) q.append(','); q.append(p); }
+        sp.edit().putString("aot_done", d.toString())
+                .putString("aot_pending", q.toString())
+                .putInt("aot_done_count", done.size())
+                .putInt("aot_pending_count", pending.size()).apply();
+    }
 
     private boolean screenOn() {
         try {

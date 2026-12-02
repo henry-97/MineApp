@@ -103,10 +103,31 @@ public class AdbService {
             } catch (Exception e) {
                 Log.w(TAG, "密钥初始化失败: " + e);
             }
-            // 读回用户自定义的端口；没设过就是 5555（老用户行为完全不变）
+            // 读回通道配置。明文端口存 adb_port，无线（TLS）端口单独存 wifi_port，
+            // 两者不能混用——无线端口是 mDNS 发现的，和 5555 语义完全不同。
             try {
-                int saved = appCtx.getSharedPreferences("app", 0).getInt("adb_port", 5555);
-                if (saved >= PORT_MIN && saved <= PORT_MAX) s.port = saved;
+                android.content.SharedPreferences sp =
+                        appCtx.getSharedPreferences("app", 0);
+                s.tlsMode = sp.getBoolean("adb_tls", false);
+                s.tlsDir = new java.io.File(appCtx.getFilesDir(), "pair");
+                if (s.tlsMode) {
+                    // 0 表示还没发现过：conn() 会现做一次 mDNS
+                    int wp = sp.getInt("wifi_port", 0);
+                    if (wp < PORT_MIN) {
+                        // 旧版本把无线端口混存在 adb_port 里（当时没有独立的 wifi_port），
+                        // 升级后做一次迁移，否则会读到 0、白等一轮 mDNS 超时。
+                        int legacy = sp.getInt("adb_port", 0);
+                        if (legacy >= PORT_MIN && legacy != 5555) {
+                            wp = legacy;
+                            try { sp.edit().putInt("wifi_port", wp).commit(); }
+                            catch (Throwable ignored) { }
+                        }
+                    }
+                    s.port = wp;
+                } else {
+                    int saved = sp.getInt("adb_port", 5555);
+                    if (saved >= PORT_MIN && saved <= PORT_MAX) s.port = saved;
+                }
             } catch (Throwable ignored) { }
             shared = s;
         }
@@ -135,15 +156,212 @@ public class AdbService {
     private AdbClient conn;
     private final Object lock = new Object();
 
+    /** 无线调试（_adb-tls-connect）模式：走 TLS + 客户端证书，不再走 5555 明文 */
+    private volatile boolean tlsMode;
+    /** 配对与 TLS 用的密钥目录（files/pair） */
+    private java.io.File tlsDir;
+    /** 端口重发现的退避：同一端口 10 秒内只查一次，避免失败即重查的重试风暴 */
+    private long lastRediscoverAt;
+    private int lastRediscoverPort = -1;
+
+    /** 常驻 PTY 会话（无线模式下的小命令专用，单条约 2ms，省掉每条一次完整往返） */
+    private AdbPty pty;
+    private final Object ptyLock = new Object();
+    /** 只打一次「为什么没走 PTY」，避免刷屏 */
+    private boolean ptySkipLogged;
+
+    /** 建连失败（命令尚未发出）才允许回退普通连接；exec 失败绝不重试，避免写命令执行两遍 */
+    private static final class PtyUnavailableException extends Exception {
+        PtyUnavailableException(Throwable cause) { super(cause); }
+    }
+
+    /**
+     * 大输出命令不能走 PTY：本端若提前放弃读取，设备子进程会永久卡在
+     * n_tty_write，攒几条后 adbd 就不再回应新的 OPEN（历史踩过）。
+     */
+    private static final String[] PTY_BLOCK = {
+            "dumpsys", "logcat", "ps -a", "ps -e", "pm list", "cat /proc",
+            "df ", "du ", "ls -l", "cmd package compile", "pm compile"
+    };
+
+    private static boolean ptySuitable(String cmd) {
+        if (cmd == null || cmd.length() == 0) return false;
+        // 长命令留在普通连接：终端行缓冲上限 4096，超过必被截断。
+        // AdbPty 内部已按 512B 分包写 stdin，3800 以下是安全的。
+        if (cmd.length() > 3800) return false;
+        String c = cmd.toLowerCase(java.util.Locale.ROOT);
+        for (String k : PTY_BLOCK) {
+            if (c.contains(k)) return false;
+        }
+        return true;
+    }
+
     private AdbClient conn() throws Exception {
         if (conn != null && conn.isConnected()) return conn;
         if (conn != null) { conn.close(); conn = null; }
         AdbClient c = new AdbClient(log);
-        c.applyKey(key);
-        c.connect(HOST, port);
+        if (tlsMode) {
+            java.io.File dir = tlsDir != null
+                    ? tlsDir : new java.io.File(appCtx.getFilesDir(), "pair");
+            // 端口未知（刚切到无线通道、或缓存被清）时先发现一次
+            if (port < PORT_MIN) {
+                Log.i(TAG, "无线通道但端口未知，先做 mDNS 发现");
+                int p = rediscoverConnectPort();
+                if (p >= PORT_MIN) {
+                    port = p;
+                    try {
+                        appCtx.getSharedPreferences("app", 0).edit()
+                                .putInt("wifi_port", p).commit();
+                    } catch (Throwable ignored) { }
+                } else {
+                    throw new java.io.IOException(
+                            "无线调试端口未知：请先在设置里点「配对」建立无线连接");
+                }
+            }
+            Log.i(TAG, "TLS 连接尝试 port=" + port + " dir=" + dir);
+            try {
+                c.connectTls(dir, HOST, port);
+                markPairOk(true);          // 真的连上了 = 设备侧确实信任这把密钥
+            } catch (Exception first) {
+                // _adb-tls-connect 的端口每次开关无线调试 / 换网都会变
+                // （2026-12-02 实测：缓存的 39115 失效，实际变成 42917）。
+                // 缓存值连不上时重新用 mDNS 发现一次；拿不到新端口就抛原异常。
+                Log.w(TAG, "TLS 连接 " + port + " 失败: " + first);
+                // 端口没人监听 ≠ 配对失效（多半是无线调试被关/端口变了），不要误判；
+                // 其余（TLS 握手被拒、握手后被立刻断开）才是设备不认这把密钥 ——
+                // 典型场景：用户在系统里「清除配对的设备」后，本地密钥文件还在。
+                if (!(first instanceof java.net.ConnectException)) markPairOk(false);
+                // 同一端口 10 秒内只重发现一次：mDNS 命中同一端口只需约 40ms，
+                // 不设退避的话，每次连接失败都会触发一轮发现，形成重试风暴。
+                long nowMs = System.currentTimeMillis();
+                if (lastRediscoverPort == port && nowMs - lastRediscoverAt < 10000) {
+                    throw first;
+                }
+                lastRediscoverAt = nowMs;
+                lastRediscoverPort = port;
+                int fresh = rediscoverConnectPort();
+                Log.i(TAG, "重发现端口结果: " + fresh + "（原 " + port + "）");
+                if (fresh <= 0 || fresh == port) throw first;
+                Log.i(TAG, "端口 " + port + " 连不上，重新发现为 " + fresh);
+                try { c.close(); } catch (Throwable ignored) { }
+                port = fresh;
+                try {
+                    appCtx.getSharedPreferences("app", 0).edit()
+                            .putInt("adb_port", fresh).commit();
+                } catch (Throwable ignored) { }
+                c = new AdbClient(log);
+                c.connectTls(dir, HOST, fresh);
+            }
+        } else {
+            Log.i(TAG, "明文连接尝试 port=" + port);
+            c.applyKey(key);
+            c.connect(HOST, port);
+        }
         conn = c;
         if (DEBUG) Log.i(TAG, "新建 adbd 连接，后续命令复用这条 transport");
         return c;
+    }
+
+    /**
+     * 重新用 mDNS 找 _adb-tls-connect 端口；找不到返回 0。
+     *
+     * 只能在 worker 线程调用：NsdManager 的服务回调投递在主线程，
+     * 这里阻塞等待时主线程仍能处理回调，因此不会死锁；反过来就会。
+     */
+    private int rediscoverConnectPort() {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            Log.w(TAG, "主线程不做端口重新发现（会死锁）");
+            return 0;
+        }
+        final java.util.concurrent.CountDownLatch latch =
+                new java.util.concurrent.CountDownLatch(1);
+        final int[] found = {0};
+        Mdns mdns = new Mdns(appCtx, PairClient.TYPE_CONNECT, new Mdns.OnPort() {
+            @Override public void onPort(int p, String host) {
+                found[0] = p;
+                latch.countDown();
+            }
+            @Override public void onFail(String why) {
+                Log.w(TAG, "重新发现端口失败: " + why);
+                latch.countDown();
+            }
+        });
+        try {
+            mdns.start(6000);
+            latch.await(8, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable t) {
+            Log.w(TAG, "重新发现端口异常: " + t);
+        } finally {
+            try { mdns.stop(); } catch (Throwable ignored) { }
+        }
+        return found[0];
+    }
+
+    /** 配对成功后调用：切到无线调试端口，并断开旧的明文连接。 */
+    public static void enableWireless(android.content.Context ctx, int connectPort) {
+        android.content.Context c = ctx.getApplicationContext() != null
+                ? ctx.getApplicationContext() : ctx;
+        try {
+            c.getSharedPreferences("app", 0).edit()
+                    .putInt("wifi_port", connectPort)
+                    .putBoolean("adb_tls", true)
+                    .commit();
+        } catch (Throwable ignored) { }
+        AdbService s = shared;
+        if (s != null) {
+            s.port = connectPort;
+            s.tlsMode = true;
+            s.tlsDir = new java.io.File(c.getFilesDir(), "pair");
+            synchronized (s.lock) { s.drop(); }
+            Log.i(TAG, "已切换到无线调试端口 " + connectPort);
+        }
+    }
+
+    /**
+     * 切到「无线 ADB」通道（TLS）。端口用缓存的 wifi_port；
+     * 没缓存就留 0，由 conn() 首次连接时现做一次 mDNS 发现。
+     */
+    public static void enableWirelessMode(android.content.Context ctx) {
+        android.content.Context c = ctx.getApplicationContext() != null
+                ? ctx.getApplicationContext() : ctx;
+        int saved = 0;
+        try {
+            android.content.SharedPreferences sp = c.getSharedPreferences("app", 0);
+            saved = sp.getInt("wifi_port", 0);
+            if (saved < PORT_MIN) {
+                // 兼容旧版本：无线端口当时混存在 adb_port 里
+                int legacy = sp.getInt("adb_port", 0);
+                if (legacy >= PORT_MIN && legacy != 5555) {
+                    saved = legacy;
+                    sp.edit().putInt("wifi_port", saved).commit();
+                }
+            }
+            sp.edit().putBoolean("adb_tls", true).commit();
+        } catch (Throwable ignored) { }
+        AdbService s = shared;
+        if (s != null) {
+            s.tlsMode = true;
+            s.tlsDir = new java.io.File(c.getFilesDir(), "pair");
+            s.port = saved;          // 0 表示待发现
+            synchronized (s.lock) { s.drop(); }
+            Log.i(TAG, "已切到无线 ADB 通道，缓存端口=" + saved);
+        }
+    }
+
+    /** 关掉无线调试模式，回到 5555 明文（USB tcpip）。 */
+    public static void disableWireless(android.content.Context ctx) {
+        android.content.Context c = ctx.getApplicationContext() != null
+                ? ctx.getApplicationContext() : ctx;
+        try {
+            c.getSharedPreferences("app", 0).edit().putBoolean("adb_tls", false).commit();
+        } catch (Throwable ignored) { }
+        AdbService s = shared;
+        if (s != null) {
+            s.tlsMode = false;
+            synchronized (s.lock) { s.drop(); }
+        }
     }
 
     private void drop() {
@@ -151,11 +369,108 @@ public class AdbService {
             conn.close();
             conn = null;
         }
+        // 🔴 pty 属于另一把锁：持 lock 无条件关会在别的线程 pty.exec() 中途掐断会话，
+        //    命令可能已经执行却被判失败，而按设计写命令不重试 —— 等于静默漏执行。
+        //    锁序固定为 lock → ptyLock（execPty 全程不碰 lock），不会死锁。
+        synchronized (ptyLock) { closePtyQuiet(); }
+        // 换端口/切通道后重查询连接同样要断，否则会继续连在旧端口上
+        synchronized (slowLock) {
+            if (slowConn != null) {
+                try { slowConn.close(); } catch (Throwable ignored) { }
+                slowConn = null;
+            }
+        }
+    }
+
+    private void closePtyQuiet() {
+        if (pty != null) {
+            try { pty.close(); } catch (Throwable ignored) { }
+            pty = null;
+        }
+    }
+
+    /**
+     * 走常驻 PTY 执行一条小命令。
+     *
+     * 只有「建连失败」抛 PtyUnavailableException —— 此时命令还没发出去，
+     * 调用方回退到普通连接是安全的。一旦进入 exec，失败就直接往外抛：
+     * 命令可能已经执行，再重试会让写命令跑两遍。
+     */
+    private String execPty(String cmd, int timeoutMs) throws Exception {
+        long tEnter = System.currentTimeMillis();
+        synchronized (ptyLock) {
+            // 排队时长单独打：用来区分「这条命令自己慢」和「被前面某条命令堵住」。
+            // 只看 Long monitor contention 是分不出来的（它只说等了多久，不说谁占着）。
+            long waited = System.currentTimeMillis() - tEnter;
+            if (waited > 500) Log.i(TAG, "PTY 排队 " + waited + "ms: " + brief(cmd));
+            if (pty == null || !pty.alive()) {
+                closePtyQuiet();
+                java.io.File dir = tlsDir != null
+                        ? tlsDir : new java.io.File(appCtx.getFilesDir(), "pair");
+                try {
+                    pty = AdbPty.open(dir, HOST, port);
+                    Log.i(TAG, "PTY 会话建立 port=" + port);
+                } catch (Exception e) {
+                    throw new PtyUnavailableException(e);
+                }
+            }
+            long t0 = System.currentTimeMillis();
+            try {
+                String r = pty.exec(cmd, timeoutMs);
+                long dt = System.currentTimeMillis() - t0;
+                if (dt > 1000) Log.i(TAG, "PTY 慢命令 " + dt + "ms: " + brief(cmd));
+                return r;
+            } catch (Exception e) {
+                // 超时/断连后这条会话不可再信：丢弃，下次重建。
+                // 不在这里重试 —— 命令可能已经执行过，重试会让写命令跑两遍。
+                Log.w(TAG, "PTY 执行失败（" + (System.currentTimeMillis() - t0) + "ms），丢弃会话: " + e);
+                closePtyQuiet();
+                throw e;
+            }
+        }
+    }
+
+    /** 日志用：截断长命令，避免一条日志几百字符。 */
+    private static String brief(String cmd) {
+        if (cmd == null) return "null";
+        String one = cmd.replace('\n', ' ').replace('\r', ' ');
+        return one.length() > 70 ? one.substring(0, 70) + "…(" + cmd.length() + ")" : one;
     }
 
     /** 当前使用的 adbd 端口（默认 5555）。 */
     public int getPort() {
         return port;
+    }
+
+    /**
+     * 当前是否有一条可用的普通连接（只读状态，不发起连接）。
+     *
+     * 给设置页判断「无线 ADB 已连接 / 未连接」用。不能用 state()：那会真的去连，
+     * 断网时一次阻塞 5 秒，设置页就卡住了。
+     */
+    public boolean isLive() {
+        try {
+            return conn != null && conn.isConnected();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 记录「设备侧是否认这把密钥」。
+     *
+     * 🔴 不能只看本地 `pair/adb_key.der` 在不在：用户在系统里清除配对设备后，
+     *    本地密钥文件仍然存在，界面会显示「已配对」，实际每次连接都被 adbd 拒掉。
+     *    所以 true 只在 TLS 连接成功后写，false 在握手被拒/被断开时写。
+     */
+    private void markPairOk(boolean ok) {
+        try {
+            if (appCtx == null) return;
+            android.content.SharedPreferences sp = appCtx.getSharedPreferences("app", 0);
+            if (sp.getBoolean("adb_pair_ok", true) == ok) return;
+            sp.edit().putBoolean("adb_pair_ok", ok).apply();
+            Log.i(TAG, "配对状态更新: " + ok);
+        } catch (Throwable ignored) { }
     }
 
     /**
@@ -216,6 +531,22 @@ public class AdbService {
         if (RootShell.active()) {
             return RootShell.run(cmd, timeoutMs);
         }
+        // 无线模式：小命令走常驻 PTY（单条约 2ms，省掉每条一次完整 TLS 往返）。
+        // 大输出命令（dumpsys / ps / pm list…）留在下面的普通连接，
+        // 否则本端提前放弃读取会把设备子进程卡在 n_tty_write。
+        if (tlsMode && ptySuitable(cmd)) {
+            try {
+                return execPty(cmd, timeoutMs);
+            } catch (PtyUnavailableException e) {
+                Log.w(TAG, "PTY 不可用，回退普通连接: " + e.getCause());
+            }
+        } else if (!ptySkipLogged) {
+            ptySkipLogged = true;
+            Log.i(TAG, "PTY 跳过: tlsMode=" + tlsMode
+                    + " suitable=" + ptySuitable(cmd)
+                    + " len=" + (cmd == null ? 0 : cmd.length())
+                    + " cmd=" + (cmd == null ? "null" : cmd.substring(0, Math.min(60, cmd.length()))));
+        }
         synchronized (lock) {
             try {
                 return exec(cmd, timeoutMs, false);
@@ -266,6 +597,52 @@ public class AdbService {
     private AdbClient longConn;
     private final Object longLock = new Object();
 
+    /**
+     * 重查询专用连接。
+     *
+     * 🔴 为什么必须单独一条：`reassertRestrictions` 里那句
+     *    `printf … | xargs -P 4 … am get-standby-bucket …` 要跑 112 个包，
+     *    实测单条 6~15 秒。它放普通连接会堵住 dumpsys / pm list 这些刷新主命令
+     *    （实测 `Long monitor contention … sh() for 6.017s`），
+     *    放 PTY 会堵住所有小命令（实测 ptyLock 被占 15.5 秒）。
+     *    两条路都是用户可感知的卡顿，所以单开一条 transport + 一把锁。
+     *
+     * 不复用 `longLock`：那条连接给 `input tap/swipe` 触摸监听用，
+     * 让点击排在批量查询后面 15 秒是不可接受的。
+     */
+    private AdbClient slowConn;
+    private final Object slowLock = new Object();
+
+    private String shSlow(String cmd, int timeoutMs) throws Exception {
+        synchronized (slowLock) {
+            if (slowConn == null || !slowConn.isConnected()) {
+                if (slowConn != null) {
+                    try { slowConn.close(); } catch (Throwable ignored) { }
+                    slowConn = null;
+                }
+                AdbClient c = new AdbClient(log);
+                if (tlsMode) {
+                    java.io.File dir = tlsDir != null
+                            ? tlsDir : new java.io.File(appCtx.getFilesDir(), "pair");
+                    c.connectTls(dir, HOST, port);
+                } else {
+                    c.applyKey(key);
+                    c.connect(HOST, port);
+                }
+                slowConn = c;
+                Log.i(TAG, "重查询连接建立 port=" + port);
+            }
+            try {
+                return slowConn.shell(cmd, timeoutMs, false);
+            } catch (Exception e) {
+                // 乱了就丢掉，下次重建；不重试（查询幂等，但重试会拖更久）
+                try { slowConn.close(); } catch (Throwable ignored) { }
+                slowConn = null;
+                throw e;
+            }
+        }
+    }
+
     /** 给外部（自更新流程）用的长命令入口，走同一套连接和超时。 */
     public String shellLong(String cmd) {
         try {
@@ -309,7 +686,7 @@ public class AdbService {
             // binder 可能还没送达（冷启动瞬间），给它 1.5 秒，别一上来就判死。
             // 只等一次：没装 Shizuku 的用户也在「自动」通道里，不能每次刷新都卡 1.5 秒。
             boolean ready = ShizukuShell.waitBinderOnce(1500);
-            if (ready && ShizukuShell.granted()) return "ok";
+            if (ready && ShizukuShell.usable()) return "ok";
         }
         // Root 通道同样不依赖 ADB：su 存在即可用（首次调用会弹 Magisk 授权框）
         if (RootShell.active()) return "ok";
@@ -361,11 +738,13 @@ public class AdbService {
     }
 
     /** 解析 dumpsys meminfo 的 Total PSS by process；同一应用的子进程累加。 */
-    /** getPss 的结果：每个包的 PSS，以及「是否还有非缓存进程」 */
+    /** getPss 的结果：每个包的 PSS、活动标记、累计 CPU 时间 */
     static final class PssInfo {
         final Map<String, Long> pss = new HashMap<String, Long>();
         /** 存在 cached / empty 之外进程的包 —— 即真正还在活动 */
         final Set<String> active = new HashSet<String>();
+        /** 累计 CPU 时间（毫秒）= 该包所有进程 utime + stime 之和 */
+        final Map<String, Long> cpuMs = new HashMap<String, Long>();
     }
 
     private PssInfo getPss() throws Exception {
@@ -422,6 +801,76 @@ public class AdbService {
             out.pss.put(base, (old == null ? 0 : old) + e.getValue());
             if (Boolean.TRUE.equals(liveByPid.get(e.getKey()))) out.active.add(base);
         }
+
+        // 累计 CPU 时间：一次 shell 读全部 /proc/<pid>/stat，按上面已有的 pid→包名 映射累加。
+        // 🔴 用 for 循环而不是 cat 通配符：cat 多文件会插 "==> 文件 <==" 头，破坏解析。
+        try {
+            String allStat = shR("for f in /proc/[0-9]*/stat; do cat $f; done");
+            for (String line : allStat.split("\n")) {
+                int rp = line.lastIndexOf(')');
+                int sp = line.indexOf(' ');
+                if (rp < 0 || sp < 0 || sp > rp) continue;
+                int pid;
+                try {
+                    pid = Integer.parseInt(line.substring(0, sp));
+                } catch (Exception e) {
+                    continue;
+                }
+                String base = pkgByPid.get(pid);
+                if (base == null) continue;
+                String[] rest = line.substring(rp + 1).trim().split("\\s+");
+                // rest[0]=state ... rest[11]=utime rest[12]=stime（jiffies，Android 用户态 100Hz）
+                if (rest.length < 13) continue;
+                long u, st2;
+                try {
+                    u = Long.parseLong(rest[11]);
+                    st2 = Long.parseLong(rest[12]);
+                } catch (Exception e) {
+                    continue;
+                }
+                long ms = (u + st2) * 10L;
+                Long oldC = out.cpuMs.get(base);
+                out.cpuMs.put(base, (oldC == null ? 0 : oldC) + ms);
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    /**
+     * 每个包的 alarm 唤醒次数。
+     *
+     * 数据来自 `dumpsys alarm` 的 Alarm Stats 区：
+     *   1000:com.android.settings +1s99ms running, 48 wakeups:
+     * 只统计走过 AlarmManager 的唤醒，不是 wakelock 总数 —— 但对「谁在偷偷定时醒来」
+     * 这个用途足够了，而且无需 root。
+     */
+    private Map<String, Integer> getWakeups() {
+        Map<String, Integer> out = new HashMap<String, Integer>();
+        try {
+            String dump = shR("dumpsys alarm");
+            int i = dump.indexOf("Alarm Stats:");
+            if (i < 0) return out;
+            for (String raw : dump.substring(i).split("\n")) {
+                String t = raw.trim();
+                int c1 = t.indexOf(':');
+                if (c1 <= 0) continue;
+                String uid = t.substring(0, c1);
+                if (!uid.matches("\\d+")) continue;
+                int sp = t.indexOf(' ', c1 + 1);
+                if (sp < 0) continue;
+                String pkg = t.substring(c1 + 1, sp);
+                if (pkg.indexOf('.') < 0) continue;
+                int w = t.indexOf(" wakeups");
+                if (w < 0) continue;
+                int comma = t.lastIndexOf(',', w);
+                if (comma < 0 || comma > w) continue;
+                try {
+                    int n = Integer.parseInt(t.substring(comma + 1, w).trim());
+                    Integer oldW = out.get(pkg);
+                    out.put(pkg, oldW == null ? n : oldW + n);
+                } catch (Exception ignored) { }
+            }
+        } catch (Throwable ignored) { }
         return out;
     }
 
@@ -624,42 +1073,51 @@ public class AdbService {
         int charge = (int) num(info, "Charge counter", 1.0);
         int[] cap = getLearnedCapacity();
         int learnedLast = cap[0], learnedMin = cap[1], learnedMax = cap[2];
-        // 健康度只降不升 —— 全局只认历史最低学习值 Min，没有任何回退分支：
-        //   · 不用 Last：单次偏高的学习值会把结果拉高，且充满电后 Last 会刷新成当前容量
-        //   · 不用 charge counter：它反映的也是「这一次」的满电容量，同样可能偏高
-        // Min 不存在（新机 / 从未完整充放过）时返回 0，界面显示「—」而不是一个假数字。
-        // 系统给的 Min 自己也会变：充满一次电或重启后 batterystats 会重新学习容量，
-        // Min 可能被刷新成更大的值 —— 于是健康度会「涨回去」（实测 87% → 90%）。
-        // 这里自己记一份历史最低，只在「明显变高」时认为换了电池/重新校准才重置。
-        int capMin = learnedMin;
-        if (learnedMin > 0 && appCtx != null) {
-            try {
-                android.content.SharedPreferences sp =
-                        appCtx.getSharedPreferences("app", 0);
-                int stored = sp.getInt("cap_min", 0);
-                if (stored <= 0) {
-                    capMin = learnedMin;
-                    sp.edit().putInt("cap_min", capMin).apply();
-                } else if (learnedMin < stored) {
-                    capMin = learnedMin;            // 更低 → 采纳，健康度只降不升
-                    sp.edit().putInt("cap_min", capMin).apply();
-                } else if (learnedMin > stored * 1.07) {
-                    capMin = learnedMin;            // 高出 7% 以上 → 换电池或重新校准
-                    sp.edit().putInt("cap_min", capMin).apply();
-                } else {
-                    capMin = stored;                // 正常波动 → 沿用历史最低
-                }
-            } catch (Throwable ignored) { }
-        }
-
+        // 健康度：Last + EMA 平滑（α=0.3）。
+        // 规则：默认只降不升（老化）；唯一例外是「平滑值比基线高 ≥5%」→ 视为换电池/重校准，
+        // 重设基线并进入 24h 校准期，允许继续上升直到稳定，之后恢复只降。
+        //   · 不用 Min：它是历史最低，换电池后不会上升（实测 4310 一直不变）
+        //   · 不用 Max 直接当显示值：单次过读会永久抬高（实测 Max=4786）
+        int capBase = 0;
+        int capSmooth = 0;
         int designMah = designMah();
-        int rawPct = 0;
-        if (capMin > 0 && designMah > 0) {
-            rawPct = (int) Math.round(capMin * 100.0 / designMah);
+        if (learnedLast > 0 && designMah > 0 && appCtx != null) {
+            boolean plausible = learnedLast <= designMah * 1.10;   // 过滤异常过读
+            if (plausible) {
+                try {
+                    android.content.SharedPreferences sp =
+                            appCtx.getSharedPreferences("app", 0);
+                    int smooth = sp.getInt("cap_smooth", 0);
+                    int base = sp.getInt("cap_base", 0);
+                    long baseMs = sp.getLong("cap_base_ms", 0L);
+                    if (smooth <= 0) smooth = sp.getInt("cap_min", learnedLast);  // 兼容旧口径
+                    if (smooth <= 0) smooth = learnedLast;
+                    smooth = (int) Math.round(smooth * 0.7 + learnedLast * 0.3);
+                    if (base <= 0) base = smooth;
+                    long now = System.currentTimeMillis();
+                    boolean calibrating = baseMs > 0 && (now - baseMs) < 24L * 3600L * 1000L;
+                    if (smooth > base * 1.05) {
+                        base = smooth;                 // 升高 ≥5% → 换电池，重设基线
+                        baseMs = now;
+                        calibrating = true;
+                    } else if (calibrating && smooth > base) {
+                        base = smooth;                 // 校准期内允许继续上升
+                    } else if (smooth < base) {
+                        base = smooth;                 // 正常老化：只降
+                    }
+                    sp.edit().putInt("cap_smooth", smooth).putInt("cap_base", base)
+                            .putLong("cap_base_ms", baseMs).apply();
+                    capSmooth = smooth;
+                    capBase = base;
+                } catch (Throwable ignored) { }
+            }
         }
+        // 没有上下文（极少数调用路径）时退回 Last，保证仍能出数
+        if (capBase <= 0 && learnedLast > 0) capBase = learnedLast;
+        int rawPct = (capBase > 0 && designMah > 0)
+                ? (int) Math.round(capBase * 100.0 / designMah) : 0;
         // 🔴 必须封顶 100：设计容量是用户手填的（允许 1000~30000），
         //    填成 1000 而学习容量是 4270 时会算出 427%（实测确认）。
-        //    新电池实测容量略高于标称、算出 101~103% 属正常，也一并按 100% 显示。
         int healthPct = Math.min(100, rawPct);
         // 明显超过 100% 说明「设计容量填小了」，界面要提示用户核对而不是假装正常
         boolean designLow = rawPct > 103;
@@ -671,8 +1129,10 @@ public class AdbService {
             o.put("temp", temp);
             o.put("charge", charge);
             o.put("learned_last", learnedLast);
-            o.put("learned_min", capMin);
+            o.put("learned_min", learnedMin);
             o.put("learned_max", learnedMax);
+            o.put("cap_base", capBase);
+            o.put("cap_smooth", capSmooth);
             o.put("design_mah", designMah);
             o.put("design_src", designSrc);
             o.put("design_low", designLow);
@@ -1088,6 +1548,24 @@ public class AdbService {
         try {
             if ("perf".equals(key)) {
                 setPerf(on);              // 走互斥逻辑
+            } else if (on && ("save".equals(key) || "balanced".equals(key))) {
+                // 🔴 与 setPerf 对称：省电 / 均衡 / 性能三者互斥。
+                // 以前这里只写自己那一个键，会和性能模式同时为 1，
+                // 表现是省电图标与性能标志叠加（实测）。打开任一模式时清掉另外两个。
+                String keep = "save".equals(key)
+                        ? "POWER_SAVE_MODE_OPEN" : "POWER_BALANCED_MODE_OPEN";
+                StringBuilder sb = new StringBuilder();
+                for (String k : new String[]{"POWER_SAVE_MODE_OPEN",
+                        "POWER_BALANCED_MODE_OPEN", "POWER_PERFORMANCE_MODE_OPEN"}) {
+                    if (!k.equals(keep)) sb.append("settings put system ").append(k).append(" 0;");
+                }
+                sb.append("settings put system ").append(keep).append(" 1");
+                sh(sb.toString());
+                // 用户主动切走性能模式 → 撤销「常驻守护」的意图，否则 KeepAlive 会写回来
+                if (appCtx != null) {
+                    appCtx.getSharedPreferences("app", 0).edit()
+                            .putBoolean("perfWanted", false).apply();
+                }
             } else {
                 for (String[] t : TUNABLE) {
                     if (t[0].equals(key)) {
@@ -1386,7 +1864,12 @@ public class AdbService {
                 + " system=" + system.size() + " restricted=" + getRestricted().size());
         PssInfo pssInfo = withPss ? getPss() : new PssInfo();
         Map<String, Long> pss = pssInfo.pss;
-        if (DEBUG) Log.i(TAG, "pss 条目数=" + pss.size());
+        // alarm 唤醒次数：只有需要完整数据时才查（一次 dumpsys alarm 约 0.3-0.6 秒）
+        Map<String, Integer> wakeups = withPss
+                ? getWakeups() : new HashMap<String, Integer>();
+        if (DEBUG) Log.i(TAG, "pss 条目数=" + pss.size()
+                + " cpu 条目数=" + pssInfo.cpuMs.size()
+                + " wakeups 条目数=" + wakeups.size());
         Set<String> restricted = getRestricted();
         Map<String, String> labels = labelMap(all.size());
 
@@ -1441,6 +1924,10 @@ public class AdbService {
                 a.put("system", system.contains(pkg));
                 Long v = pss.get(pkg);
                 a.put("pss", v == null ? 0 : v);
+                Long cpu = pssInfo.cpuMs.get(pkg);
+                a.put("cpu_ms", cpu == null ? 0 : cpu.longValue());
+                Integer wk = wakeups.get(pkg);
+                a.put("wakeups", wk == null ? 0 : wk.intValue());
                 a.put("active", pssInfo.active.contains(pkg));
                 a.put("restricted", restricted.contains(pkg));
                 // 有进程就带这个字段：1 个进程也显示，用户点开能看是哪条、占多少
@@ -1493,6 +1980,7 @@ public class AdbService {
             out.put("adb_state", "ok");
             out.put("adb_msg", "");
             out.put("adb_port", port);
+            out.put("adb_tls", tlsMode);
             out.put("idx_at", locIndexAt);
             out.put("idx_partial", locIndexPage > 1);
             out.put("perf", getPerfMode());
@@ -1534,6 +2022,7 @@ public class AdbService {
             out.put("adb_state", st);
             out.put("adb_msg", "");
             out.put("adb_port", port);
+            out.put("adb_tls", tlsMode);
         } catch (Exception ignored) { }
         return out.toString();
     }
@@ -1559,6 +2048,7 @@ public class AdbService {
                 out.put("adb_state", st);
                 out.put("adb_msg", "");
                 out.put("adb_port", port);
+            out.put("adb_tls", tlsMode);
             } catch (Exception ignored) { }
             return out.toString();
         }
@@ -1589,6 +2079,7 @@ public class AdbService {
             out.put("adb_state", "ok");
             out.put("adb_msg", "");
             out.put("adb_port", port);
+            out.put("adb_tls", tlsMode);
         } catch (Exception ignored) { }
         return out.toString();
     }
@@ -1826,6 +2317,12 @@ public class AdbService {
      * 全做要 5.2 秒，而当前有进程的通常只有 40 个左右，做 40 个约 2.2 秒。
      * 全部拼成一条 shell 批量执行，比逐条快 3 倍（实测 10 个：895ms vs 3251ms）。
      *
+     * 🔴 5.0.9 起改为「名单内所有 bucket ≠ 45 的包」都补，不再只补有进程的：
+     *    空闲包重启后会被系统降档到 RARE(40)，而界面仍显示「已限制」，
+     *    显示与生效脱节（2026-12-01 实测 4 个包 bucket=40、appops 仍 ignore）。
+     *    代价：先批量查一遍 bucket。串行 112 个要 6.6 秒，改用
+     *    `xargs -P 4` 并行后 1.9 秒，整体从 ~2.2 秒升到 ~4 秒。
+     *
      * 🔴 调用时机跟着**全量刷新**走，不在这里定义间隔 ——
      *    以后调整 full 频率时这里自动同步，不会出现两处周期不一致。
      */
@@ -1839,26 +2336,36 @@ public class AdbService {
             }
             if (restr == null || restr.isEmpty()) return;
 
-            Set<String> running = new HashSet<String>();
-            for (String line : sh("ps -A -o NAME 2>/dev/null").split("\n")) {
-                String n = line.trim();
-                if (n.isEmpty() || "NAME".equals(n)) continue;    // 表头
-                int c = n.indexOf(':');                            // 多进程：pkg:sub
-                running.add(c > 0 ? n.substring(0, c) : n);
+            // 批量查一遍当前 bucket，只挑出「还不是 45」的包。
+            // 串行 112 个实测 6.6 秒；xargs -P4 降到 1.9 秒（-P8 约 1.0 秒），
+            // 老版 toybox 若不支持 -P 则回退串行。
+            int ep = restrictEpoch;
+            StringBuilder q = new StringBuilder("printf '%s\\n'");
+            for (String p : restr) q.append(' ').append(p);
+            q.append(" | xargs -P 4 -n 1 sh -c '[ \"$(am get-standby-bucket $0 2>/dev/null)\" != \"45\" ] && echo $0' 2>&1");
+            // 走重查询专用连接：这条 6~15 秒，不能占普通连接、也不能占 PTY
+            String out = shSlow(q.toString(), 30000);
+            if (out.contains("xargs:") || out.contains("unknown option")) {
+                StringBuilder q2 = new StringBuilder("for p in");
+                for (String p : restr) q2.append(' ').append(p);
+                q2.append("; do [ \"$(am get-standby-bucket $p 2>/dev/null)\" != \"45\" ] && echo $p; done");
+                out = shSlow(q2.toString(), 30000);
             }
-            if (running.isEmpty()) return;
+            Set<String> need = new HashSet<String>();
+            for (String line : out.split("\n")) {
+                String n = line.trim();
+                // 只接受包名形态，过滤掉命令报错等杂文本
+                if (!n.isEmpty() && n.indexOf('.') > 0 && n.indexOf(' ') < 0) need.add(n);
+            }
+            // 查询期间用户可能刚点了解限：名单已变就放弃本次，等下一轮 full
+            if (ep != restrictEpoch) return;
+            if (need.isEmpty()) return;
 
             StringBuilder sb = new StringBuilder();
-            int n = 0;
-            for (String p : restr) {
-                if (!running.contains(p)) continue;
-                sb.append("am set-standby-bucket ").append(p).append(" restricted;");
-                n++;
-            }
-            if (n == 0) return;
+            for (String p : need) sb.append("am set-standby-bucket ").append(p).append(" restricted;");
             long t0 = System.currentTimeMillis();
             sh(sb.toString());
-            Log.i(TAG, "补做限制: " + n + " 个, 耗时 " + (System.currentTimeMillis() - t0) + "ms");
+            Log.i(TAG, "补做限制: " + need.size() + " 个, 耗时 " + (System.currentTimeMillis() - t0) + "ms");
         } catch (Throwable e) {
             Log.w(TAG, "补做限制失败: " + e);
         }

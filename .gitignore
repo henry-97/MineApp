@@ -26,3 +26,6 @@ __pycache__/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 一次性迁移产物（设备包名清单、apply 日志），不属于源码
+tools/migration/

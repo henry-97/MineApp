@@ -21,6 +21,8 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
 
 import javax.crypto.Cipher;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
 
 /**
  * 最小 ADB 客户端：不依赖 adb 二进制，纯 Java 实现 host 侧协议。
@@ -52,6 +54,7 @@ public class AdbClient {
     // 命令字：ASCII 小端读作 int
     static final int A_CNXN = 0x4e584e43; // "CNXN"
     static final int A_AUTH = 0x48545541; // "AUTH"
+    static final int A_STLS = 0x534c5453; // "STLS"
     static final int A_OPEN = 0x4e45504f; // "OPEN"
     static final int A_OKAY = 0x59414b4f; // "OKAY"
     static final int A_CLSE = 0x45534c43; // "CLSE"
@@ -62,6 +65,8 @@ public class AdbClient {
     static final int AUTH_RSAPUBLICKEY = 3;
 
     static final int VERSION = 0x01000000;
+    /** 无线调试要求的最低版本位：带 0x01 才会收到设备回 STLS */
+    static final int VERSION_TLS = 0x01000001;
     static final int MAXDATA = 1024 * 1024;   // 与真实 adb 一致
     static final byte[] EMPTY = new byte[0];
 
@@ -202,6 +207,63 @@ public class AdbClient {
             }
             log.line("未预期的包: " + cmdName(m.cmd));
         }
+    }
+
+    /**
+     * 无线调试（{@code _adb-tls-connect}）连接。
+     *
+     * 与 {@link #connect} 的三处差别：
+     *   1. 明文 CNXN 用 {@link #VERSION_TLS}（0x01000001），adbd 才会回 STLS；
+     *   2. 认证靠 TLS 客户端证书（配对时公钥已写入 adbd 白名单），不再走 A_AUTH；
+     *   3. 握手完成后还要等设备在 TLS 内再发一个 CNXN，才算就绪。
+     *
+     * 握手包必须逐字段正确，尤其是 command 的字节序 —— 写反会把 "OPEN" 发成 "NEPO"，
+     * adbd 的 switch 落进 default 分支静默丢弃，表现为「TLS 成功、发命令毫无响应」。
+     */
+    public void connectTls(File keyDir, String host, int port) throws Exception {
+        nextLocalId = 1;
+        AdbKey.ensureKey(keyDir);                       // 确保密钥/证书已就绪
+        SSLContext ctx = AdbKey.clientContext(keyDir);
+
+        socket = new Socket();
+        socket.connect(new InetSocketAddress(host, port), 5000);
+        socket.setTcpNoDelay(true);
+        in = socket.getInputStream();
+        out = socket.getOutputStream();
+        log.line("无线调试 TCP 已连接 " + host + ":" + port);
+
+        send(A_CNXN, VERSION_TLS, MAXDATA, "host::\0".getBytes("UTF-8"));
+        socket.setSoTimeout(15000);
+        Msg m;
+        try {
+            m = read();
+        } catch (java.net.SocketTimeoutException e) {
+            throw new IOException("无线调试握手超时：未收到 STLS（端口可能不是 TLS 端口）");
+        }
+        if (m.cmd != A_STLS) {
+            throw new IOException("无线调试握手异常：期待 STLS，收到 " + cmdName(m.cmd));
+        }
+        send(A_STLS, 0x01000000, 0, EMPTY);
+        log.line("已回复 STLS，开始 TLS 握手");
+
+        SSLSocket ssl = (SSLSocket) ctx.getSocketFactory()
+                .createSocket(socket, host, port, true);
+        ssl.setUseClientMode(true);
+        ssl.startHandshake();
+        socket = ssl;
+        in = ssl.getInputStream();
+        out = ssl.getOutputStream();
+        log.line("TLS 握手完成: " + ssl.getSession().getProtocol());
+
+        // adbd 会在握手后校验客户端证书；证书不在白名单时直接关连接，
+        // 所以这里读到的第一个包若既不是 CNXN 也不是超时，通常意味着配对已失效。
+        ssl.setSoTimeout(20000);
+        m = read();
+        if (m.cmd != A_CNXN) {
+            throw new IOException("TLS 后期待 CNXN，收到 " + cmdName(m.cmd));
+        }
+        log.line("无线调试就绪，设备 banner: " + new String(m.data, "UTF-8").trim());
+        connected = true;
     }
 
     /**

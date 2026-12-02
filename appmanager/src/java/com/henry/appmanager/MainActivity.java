@@ -167,6 +167,25 @@ public class MainActivity extends Activity {
         // 覆盖安装后 manifest 里的 alias 会重置成默认，这里把用户选过的名称/图标重新落回去
         bridge.restoreAlias();
 
+        // 无线调试自动配对：设置页按钮走 Bridge.wirelessPair()，
+        // 调试期间也可以用 am start --ez wl_pair true 直接触发（不影响正常启动）。
+        android.content.Intent it = getIntent();
+        if (it != null && it.getBooleanExtra("wl_pair", false)) {
+            it.removeExtra("wl_pair");
+            if (A11yService.ready()) {
+                AutoPair.start(this);
+            } else {
+                android.widget.Toast.makeText(this, "请先开启无障碍服务",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        }
+        // 配对结束后 AutoPair 会带着结果回到这里
+        final String pairResult = it == null ? null : it.getStringExtra("pairResult");
+        if (pairResult != null) {
+            it.removeExtra("pairResult");
+            android.util.Log.i("MineApp", "配对结果: " + pairResult);
+        }
+
         setContentView(web, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // decorView 已挂载，此时才能安全设置系统栏外观。

@@ -47,6 +47,11 @@ public class Bridge {
         LIVE_WEB = new java.lang.ref.WeakReference<WebView>(web);
         initChannelOnce();      // 仅首次安装时自动判定，之后尊重用户选择
         syncChannel();
+        // 有 shell 通道时静默自愈无障碍：覆盖安装/系统清理会把它解绑，
+        // 用户不该为此再跑一遍「设置 → 无障碍」。
+        new Thread(new Runnable() {
+            @Override public void run() { fixA11y(2500); }
+        }, "a11y-heal").start();
         reuseChannelAfterMigrate();   // 跨包名升级后把旧通道接回来（见方法注释）
         uninstallOldAfterMigrate();   // 迁移成功后由新包把旧包删掉
         migrateIfNeeded();            // 迁移包：自动把自己换成 .next
@@ -207,6 +212,86 @@ public class Bridge {
     }
 
     /**
+     * 无障碍自愈：有 shell 通道时直接改系统设置，把本应用的无障碍服务绑上。
+     *
+     * 🔴 为什么可以这么做：无障碍的启用状态就是 Secure 设置里的两行
+     *    （`enabled_accessibility_services` 与 `accessibility_enabled`），
+     *    而 ADB / Root / Shizuku 三条通道执行命令的身份都是 shell uid，
+     *    本来就持有 WRITE_SECURE_SETTINGS。既然能写，就不该再让用户手动点一趟。
+     *
+     * 🔴 必须在工作线程调用（内部会等系统把服务绑上）。没有可用通道时它会很快失败，
+     *    调用方再回退到「让用户手动开启」的旧提示。
+     *
+     * @param waitMs 写完之后等 service 连接的最长时间
+     */
+    private boolean fixA11y(long waitMs) {
+        if (A11yService.ready()) return true;
+        long now = System.currentTimeMillis();
+        if (now - lastA11yFixAt < 3000) return A11yService.ready();   // 防抖，别每条命令都试
+        lastA11yFixAt = now;
+        try {
+            android.content.Context ctx = web.getContext();
+            String comp = ctx.getPackageName() + "/" + A11yService.class.getName();
+            String cur = service.shellQuick(
+                    "settings get secure enabled_accessibility_services", 5000).trim();
+            if ("null".equals(cur)) cur = "";
+            if (!cur.contains(comp)) {
+                // 追加而不是覆盖：用户可能还开着别的无障碍服务（输入法、手势等）
+                String merged = cur.isEmpty() ? comp : cur + ":" + comp;
+                service.shellQuick("settings put secure enabled_accessibility_services '"
+                        + merged + "'", 5000);
+                // 🔴 必须回读确认：没有可用通道时 shellQuick 会静默返回空串，
+                //    照着「执行完就打日志」会得出「已写入」的假结论（实际系统里没变）。
+                String after = service.shellQuick(
+                        "settings get secure enabled_accessibility_services", 5000).trim();
+                if (after.contains(comp)) {
+                    android.util.Log.i("Bridge", "无障碍已写入启用列表: " + comp);
+                } else {
+                    android.util.Log.w("Bridge", "无障碍写入未生效（可能没有可用通道）");
+                }
+            }
+            service.shellQuick("settings put secure accessibility_enabled 1", 5000);
+            long end = System.currentTimeMillis() + Math.max(300, waitMs);
+            while (System.currentTimeMillis() < end) {
+                if (A11yService.ready()) {
+                    android.util.Log.i("Bridge", "无障碍已自动修复");
+                    return true;
+                }
+                try { Thread.sleep(80); } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("Bridge", "无障碍自愈失败: " + t);
+        }
+        return A11yService.ready();
+    }
+
+    private volatile long lastA11yFixAt;
+
+    /**
+     * 启动「无线调试」自动配对：代点系统设置 → 读配对码 → SPAKE2 配对 → 切到 TLS 连接。
+     *
+     * 无障碍不再是「前提」而是「可自愈项」：有 ADB/Root/Shizuku 任一条通道时
+     * 直接写系统设置把服务绑上；只有三条通道全不可用（比如刚重装、还没连过）
+     * 才需要用户去系统设置里手动开一次。
+     */
+    @JavascriptInterface
+    public String wirelessPair() {
+        android.content.Context ctx = web.getContext();
+        if (!fixA11y(2500)) {
+            return "{\"ok\":false,\"error\":\"a11y_off\"}";
+        }
+        try {
+            AutoPair.start(ctx);
+            return "{\"ok\":true}";
+        } catch (Throwable t) {
+            return "{\"ok\":false,\"error\":\"" + t.getMessage() + "\"}";
+        }
+    }
+
+    /**
      * 检查 GitHub 上的最新 Release。
      *
      * 只在两种情况下发请求：用户主动点「检查更新」，或开了自动检查且距上次超过 24 小时。
@@ -281,6 +366,63 @@ public class Bridge {
                             .putBoolean("hide_recents", hide).apply();
                 } catch (Throwable ignored) { }
                 return "{\"ok\":" + applied + ",\"hide_recents\":" + hide + "}";
+            }
+        });
+    }
+
+    /**
+     * AOT 编译保持开关。
+     *
+     * 开启后，后台在「息屏 + 充电 + 电量 > 80%」时检查曾经 AOT 编译过的应用，
+     * 发现因重装/升级丢失预编译状态就补做。关闭即视为用户取消，不再补做。
+     */
+    @JavascriptInterface
+    public void aotkeep(int id, String arg) {
+        final boolean on = "1".equals(arg);
+        dispatch(id, new Task() {
+            @Override
+            public String run() {
+                try {
+                    android.content.SharedPreferences sp = web.getContext()
+                            .getSharedPreferences("app", 0);
+                    android.content.SharedPreferences.Editor e = sp.edit()
+                            .putBoolean("aot_keep", on)
+                            .putBoolean("aot_cancel", !on);
+                    if (on) {
+                        // 开启即开始「预设」：从头扫描一遍，把已经 AOT 编译过的应用记进 aot_done
+                        e.putInt("aot_scan_index", 0);
+                    } else {
+                        // 关闭 = 用户主动取消：停止扫描与补做，清空待补队列
+                        e.putInt("aot_scan_index", -1)
+                                .putString("aot_pending", "");
+                    }
+                    e.apply();
+                    return "{\"ok\":true,\"on\":" + on + "}";
+                } catch (Throwable t) {
+                    return "{\"ok\":false}";
+                }
+            }
+        });
+    }
+
+    /** 读 AOT 保持状态：开关、已记录数、待补数、失败数。 */
+    @JavascriptInterface
+    public void aotstate(int id, String arg) {
+        dispatch(id, new Task() {
+            @Override
+            public String run() {
+                try {
+                    android.content.SharedPreferences sp = web.getContext()
+                            .getSharedPreferences("app", 0);
+                    boolean on = sp.getBoolean("aot_keep", false);
+                    int done = sp.getInt("aot_done_count", 0);
+                    int pending = sp.getInt("aot_pending_count", 0);
+                    int fail = sp.getInt("aot_fail_count", 0);
+                    return "{\"ok\":true,\"on\":" + on + ",\"done\":" + done
+                            + ",\"pending\":" + pending + ",\"fail\":" + fail + "}";
+                } catch (Throwable t) {
+                    return "{\"ok\":false}";
+                }
             }
         });
     }
@@ -1532,9 +1674,9 @@ public class Bridge {
                 // 注入被系统拒绝时，后面每一步（HOME / 滑动 / 点击）都做不了。
                 // 以前这种情况会在 1 秒后报「已停止（你切换了应用）」，把系统限制
                 // 说成了用户操作（issue #3）。入口处先拦一道，让前端弹可操作的提示。
-                // 无障碍是首选通道；没有时仍走旧的注入 + uiautomator 路径做兼容。
-                // 只有两条路都不通，才提示用户去开无障碍。
-                boolean a11y = A11yService.ready();
+                // 无障碍是首选通道；没开时先尝试自愈（有 shell 通道就静默绑上），
+                // 自愈不成才走注入 + uiautomator，两条都不通再提示用户手动开。
+                boolean a11y = A11yService.ready() || fixA11y(1500);
                 Boolean canInject = a11y ? Boolean.TRUE : injectAllowed();
                 if (canInject != null && !canInject) {
                     dbg("无障碍与注入都不可用：中止（needA11y）");
@@ -2047,6 +2189,7 @@ public class Bridge {
                 // 多通道版若已拿到 root，上面 rootIndex() 已经返回，走不到这里。
                 boolean forceClassic = "classic".equals(arg == null ? "" : arg.trim());
                 boolean a11y = A11yService.ready();
+                if (!a11y && !forceClassic) a11y = fixA11y(1500);   // 有通道就静默自愈
                 if (!a11y && !forceClassic) {
                     // 顺便探测注入，告诉前端「经典」这条路是否真的可行
                     boolean canClassic = !Boolean.FALSE.equals(injectAllowed());
@@ -3208,7 +3351,7 @@ public class Bridge {
             c = web.getContext().getSharedPreferences("app", 0)
                     .getString("execChannel", "adb");
         } catch (Throwable ignored) { }
-        return ("root".equals(c) || "shizuku".equals(c)) ? c : "adb";
+        return ("root".equals(c) || "shizuku".equals(c) || "wifi".equals(c)) ? c : "adb";
     }
 
     /** 把「执行通道」偏好同步给各 Shell：Shizuku 与 Root 互斥，二者都不依赖 ADB */
@@ -3217,6 +3360,13 @@ public class Bridge {
             String c = execChannel();
             ShizukuShell.enabled = isMulti() && "shizuku".equals(c);
             RootShell.enabled = isMulti() && "root".equals(c);
+            // 本地 ADB 与无线 ADB 用的是同一套 AdbClient，区别只在 tlsMode
+            android.content.Context ctx = web.getContext();
+            if ("wifi".equals(c)) {
+                AdbService.enableWirelessMode(ctx);
+            } else if ("adb".equals(c)) {
+                AdbService.disableWireless(ctx);
+            }
         } catch (Throwable e) {
             ShizukuShell.enabled = false;
             RootShell.enabled = false;
@@ -3269,7 +3419,9 @@ public class Bridge {
                         o.put("ok", false); o.put("msg", "not-running");
                         return o.toString();
                     }
-                    if (ShizukuShell.granted()) {
+                    // 用 usable 而不是 granted：撤销后 checkSelfPermission 仍可能回 GRANTED，
+                    // 那样点「授权」会直接返回「已授权」，用户永远修不好。
+                    if (ShizukuShell.usable()) {
                         o.put("ok", true); o.put("granted", true);
                         return o.toString();
                     }
@@ -3366,7 +3518,7 @@ public class Bridge {
             sp.edit().putBoolean("channel_need_grant", false).apply();
             if (!isMulti()) return;
             if (!"shizuku".equals(execChannel())) return;   // root 由 su 自己弹
-            if (ShizukuShell.granted()) return;             // 已经授权过（用户手快点了）
+            if (ShizukuShell.usable()) return;              // 真能执行才算授权过
             if (!ShizukuShell.alive() && !ShizukuShell.waitAlive(600)) return;
             requestShizukuPermission();
         } catch (Throwable ignored) { }
@@ -3395,6 +3547,17 @@ public class Bridge {
             o.put("ok", true);
             o.put("multi", isMulti());
             o.put("chan", execChannel());
+            // 「已配对」= 本地有密钥 **且** 设备侧认它。只看密钥文件会在用户
+            // 「清除配对的设备」后误报已配对（连接一直被拒），所以以 adb_pair_ok 为准。
+            android.content.Context ctx = web.getContext();
+            boolean keyExists = new java.io.File(ctx.getFilesDir(), "pair/adb_key.der").exists();
+            boolean pairOk = ctx.getSharedPreferences("app", 0)
+                    .getBoolean("adb_pair_ok", true);
+            o.put("paired", keyExists && pairOk);
+            // 已连接 = 现在真有一条活着的 transport。设置页据此决定显示
+            // 「已连接 / 未连接」以及要不要给「配对」按钮。
+            o.put("connected", service != null && service.isLive());
+            o.put("wifiPort", ctx.getSharedPreferences("app", 0).getInt("wifi_port", 0));
         } catch (Exception ignored) { }
         replyNow(id, o.toString());
     }
@@ -3405,9 +3568,11 @@ public class Bridge {
         final String v = arg == null ? "" : arg.trim();
         JSONObject o = new JSONObject();
         try {
-            String c = ("root".equals(v) || "shizuku".equals(v)) ? v : "adb";
+            String c = ("root".equals(v) || "shizuku".equals(v) || "wifi".equals(v)) ? v : "adb";
+            // 经典版只有「ADB / 无线 ADB」两条通道，不允许落到 root/shizuku
+            if (!isMulti() && ("root".equals(c) || "shizuku".equals(c))) c = "adb";
             web.getContext().getSharedPreferences("app", 0)
-                    .edit().putString("execChannel", c).apply();
+                    .edit().putString("execChannel", c).commit();
             syncChannel();          // 立即生效，不用重启 App
             o.put("ok", true);
             o.put("chan", c);
@@ -3422,15 +3587,19 @@ public class Bridge {
         // 同 chanstate：只查 binder 和权限，毫秒级，不跟列表抢单线程
         JSONObject o = new JSONObject();
         try {
-            boolean alive = false, granted = false;
+            boolean alive = false, granted = false, usable = false;
             try {
                 alive = rikka.shizuku.Shizuku.pingBinder();
                 granted = alive && rikka.shizuku.Shizuku.checkSelfPermission()
                         == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                // 🔴 只看 granted 会误报：撤销后它仍可能返回 GRANTED。
+                //    usable 才代表「真能起进程执行命令」，界面按它显示。
+                usable = alive && ShizukuShell.usable();
             } catch (Throwable ignored) { }
             o.put("ok", true);
             o.put("alive", alive);
             o.put("granted", granted);
+            o.put("usable", usable);
             o.put("multi", isMulti());
             o.put("chan", execChannel());
         } catch (Exception ignored) { }

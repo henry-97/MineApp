@@ -25,6 +25,11 @@ final class ShizukuShell {
         return false;
     }
 
+    /** 真实可用性探针（经典版没有 Shizuku，恒为 false） */
+    static boolean usable() {
+        return false;
+    }
+
     static boolean waitAlive(long maxMs) {
         return false;
     }

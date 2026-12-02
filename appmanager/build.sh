@@ -13,19 +13,22 @@
 set -euo pipefail
 
 # 发行版本
-#   main  → com.henry.appmanager        普通版
+#   main  → com.henry.appmanager        经典版
 #   multi → com.henry.appmanager.multi  多通道版
-#   next  → com.henry.appmanager.next   6.0 起的统一版（落地包 / 正式版）
-#   mig1  → com.henry.appmanager        **迁移包**：包名同普通版，多一个自动迁移开关
-#   mig2  → com.henry.appmanager.multi  **迁移包**：包名同多通道版
+#
+# 🔴 2026-12-02 起不再支持“换包名”的发布方式（原 next / mig1 / mig2）。
+#    换包名会被系统当成全新应用：覆盖安装失败、偏好设置/授权/预编译产物全部丢失，
+#    用户侧表现为“更新装不上、数据没了”。6.0 起只在两个固定包名上迭代，
+#    版本推进只靠 versionCode / versionName。
 EDITION="${1:-${EDITION:-main}}"
 case "$EDITION" in
   main)  RENAME_PKG=""                           ; APK_NAME="app-manager.apk" ;;
   multi) RENAME_PKG="com.henry.appmanager.multi" ; APK_NAME="app-manager-multi.apk" ;;
-  next)  RENAME_PKG="com.henry.appmanager.next"  ; APK_NAME="app-manager-next.apk" ;;
-  mig1)  RENAME_PKG=""                           ; APK_NAME="app-manager-mig.apk" ;;
-  mig2)  RENAME_PKG="com.henry.appmanager.multi" ; APK_NAME="app-manager-mig-multi.apk" ;;
-  *) echo "未知版本：$EDITION（可用 main / multi / next / mig1 / mig2）"; exit 1 ;;
+  next|mig1|mig2)
+    echo "错误：$EDITION 属于已停用的“换包名”发布方式。" >&2
+    echo "      请用 main（经典版）或 multi（多通道版），只递增 versionCode。" >&2
+    exit 2 ;;
+  *) echo "未知版本：$EDITION（可用 main / multi）" >&2; exit 1 ;;
 esac
 
 BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -133,6 +136,19 @@ find "$BUILD/classes" -name "*.class" > "$BUILD/classlist.txt"
 echo "== 5. package =="
 cp "$BUILD/base.apk" "$BUILD/unsigned.apk"
 ( cd "$BUILD/dex" && zip -q -u "$BUILD/unsigned.apk" classes.dex )
+
+# 原生库：无线调试的配对需要 libpairtls.so（wolfSSL 裁剪版，导出 TLS keying material）。
+# 默认只打 arm64-v8a（真机）；模拟器测试时用 NATIVE_ABIS="arm64-v8a x86_64" 指定。
+# 没有 prebuilt/ 时整段跳过，普通构建不受影响。
+if [ -d "$BASE/prebuilt/lib" ]; then
+  NATIVE_ABIS="${NATIVE_ABIS:-arm64-v8a}"
+  for abi in $NATIVE_ABIS; do
+    if [ -f "$BASE/prebuilt/lib/$abi/libpairtls.so" ]; then
+      ( cd "$BASE/prebuilt" && zip -q -u "$BUILD/unsigned.apk" "lib/$abi/libpairtls.so" )
+      echo "   native: lib/$abi/libpairtls.so"
+    fi
+  done
+fi
 
 echo "== 6. zipalign =="
 "$BT/zipalign" -f -p 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
