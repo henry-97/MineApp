@@ -841,6 +841,10 @@ var I18N = {
     bannerFirstHint: '推荐开启无障碍，手机内即可自动完成无线 ADB 配对。只需连接任意 WLAN 或热点，无需外网。',
     bannerLegacy: '此系统不支持无线调试',
     bannerLegacyHint: 'Android 11 起才提供无线调试。请用数据线连接电脑，执行下面的 adb tcpip 命令。',
+    bannerWifiOff: '请先连接任意 WLAN 或外部热点（无需外网）',
+    bannerWifiOffHint: '系统无线调试需要已连接 WLAN；单机自带热点无法触发。可连接任意路由器，或用另一台手机/电脑开无外网热点后再回来配对。',
+    bannerOpenWifi: '打开 WLAN 设置',
+    bannerWifiOffToast: '尚未连接 WLAN：请先连接任意外部 WLAN 或无外网热点，再开始无线配对',
     bannerA11y: '开启无障碍并自动配对',
     bannerAuto: '无线 ADB 自动配对',
     bannerA11yPending: '等待无障碍连接…',
@@ -1039,6 +1043,10 @@ var I18N = {
     bannerFirstHint: 'Recommended: enable accessibility to pair ADB over Wi-Fi entirely on the phone. Any WLAN or hotspot is enough; internet access is not required.',
     bannerLegacy: 'Wireless debugging is not available on this Android version',
     bannerLegacyHint: 'Wireless debugging requires Android 11 or newer. Connect a PC with a cable and run the adb tcpip command below.',
+    bannerWifiOff: 'Connect to any WLAN or external hotspot first (no internet needed)',
+    bannerWifiOffHint: 'Android Wireless debugging requires an active Wi-Fi connection; a phone cannot connect to its own hotspot. Join any router or another device’s offline hotspot, then return to pair.',
+    bannerOpenWifi: 'Open WLAN settings',
+    bannerWifiOffToast: 'Not connected to Wi-Fi: join any external WLAN or offline hotspot before pairing.',
     bannerA11y: 'Enable accessibility and pair',
     bannerAuto: 'Pair ADB over Wi-Fi',
     bannerA11yPending: 'Waiting for accessibility…',
@@ -1438,6 +1446,11 @@ function startPairing(){
     ok = !!j.ok; err = j.error || '';
   } catch (e) { err = '' + e; }
   if (!ok){
+    if (err === 'wifi_off'){
+      toast(T('bannerWifiOffToast'), 6000);
+      fetch('/api/wifisettings', {method:'POST'});
+      return false;
+    }
     toast(err === 'a11y_off'
       ? '没有可用的调试通道，无法自动开启无障碍：请先在系统设置里手动开启本应用的无障碍服务'
       : ('启动配对失败：' + err));
@@ -2259,12 +2272,18 @@ function updateBanner(d){
   var a11yReady = !!d.a11y_ready;
   var a11yEnabled = !!d.a11y_enabled;
   var wirelessSupported = wirelessPairSupported(d);
+  var wifiConnected = d.wifi_connected !== false;
   var title = T('bannerFirst');
   var hint = T('bannerFirstHint');
   var primary = '';
   if (!wirelessSupported){
     title = T('bannerLegacy');
     hint = T('bannerLegacyHint');
+    pairAfterA11y = false;
+  } else if (!wifiConnected){
+    title = T('bannerWifiOff');
+    hint = T('bannerWifiOffHint');
+    primary = T('bannerOpenWifi');
     pairAfterA11y = false;
   } else {
     primary = a11yReady ? T('bannerAuto')
@@ -2284,6 +2303,11 @@ function updateBanner(d){
   el.style.display = 'flex';
   var primaryBtn = document.getElementById('bannerPrimary');
   if (primaryBtn) primaryBtn.onclick = function(){
+    if (!wifiConnected){
+      toast(T('bannerWifiOffToast'), 5000);
+      fetch('/api/wifisettings', {method:'POST'});
+      return;
+    }
     if (a11yReady){ startPairing(); return; }
     waitA11yThenPair(12);
   };

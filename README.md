@@ -9,8 +9,8 @@
 <h1 align="center">Mine App · 应用管理器</h1>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-5.5.1-0F6E56">
-  <img alt="APK" src="https://img.shields.io/badge/APK-710%20KB-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-5.5.2-0F6E56">
+  <img alt="APK" src="https://img.shields.io/badge/APK-714%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-0F6E56">
@@ -199,7 +199,7 @@ adbd 就会在本机 `127.0.0.1:5555` 上开一个入口。App 内置了一个�
 
 ## 安装
 
-1. 到 [官网](https://www.mineapp.download/) 或 [Releases](https://github.com/henry-97/MineApp/releases) 下载对应的 APK（约 710 KB）：
+1. 到 [官网](https://www.mineapp.download/) 或 [Releases](https://github.com/henry-97/MineApp/releases) 下载对应的 APK（约 714 KB）：
    经典版 `MineApp-X.Y.apk`、多通道版 `MineApp-X.Y-multi.apk`，两者的区别见下文「扩展版本」
 2. 或者自己编译（见下文「从源码构建」）
 
@@ -211,13 +211,13 @@ App 连的是**本机 5555 端口的 adbd**（同时也支持自定义其他端�
 新安装后首屏红框会给出两条首次授权路径：
 
 1. **推荐：开启无障碍**。在系统设置中启用「MineApp无障碍」，返回 App 后即可在手机内自动完成无线调试配对。
-   只需连接任意 WLAN 或热点，**不需要外网**；协议只使用本机回环和局域网 mDNS。
+   只需连接任意 WLAN 或外部热点，**不需要外网**；协议只使用本机回环和局域网 mDNS。
 2. **电脑授权：`adb tcpip 5555`**。不方便开启无障碍时，用数据线连接电脑执行首屏给出的命令。
 
-Wi-Fi 总开关只打开但尚未连上任何 AP 时，Android 不会启用无线调试；必须至少关联一个 WLAN/热点。
+Wi-Fi 总开关只打开但尚未连上任何 AP（或仅开启本机个人热点）时，Android 系统不会启用无线调试；未连入 WLAN 时首屏会直接提示并提供一键跳转「打开 WLAN 设置」。
 
 若某些厂商的 Settings 页面无法自动定位，App 会停止代点并提示手动进入「无线调试 → 使用配对码配对设备」；
-用户打开配对码页面后，App 仍会自动读取配对码并完成后续配对。配对期间会持续显示 Toast，提醒不要退出当前页面。
+用户打开配对码页面后，App 仍会自动读取配对码并完成后续配对。配对期间会低频显示 Toast，提醒不要退出当前页面。
 
 **一次配置，永久生效**：之后在 App 里做的每一次归档和限制，都写进系统状态，**重启手机也不会失效**。
 重启只是暂时读不到列表、不能新设应用限制，已经限制/归档的应用其限制/归档依然有效。

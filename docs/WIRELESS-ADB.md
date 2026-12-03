@@ -503,5 +503,21 @@ Java 状态字段增加 `wireless_supported`；前端在
 
 手动接力提示和中文 / 英文文案都已覆盖；其他语言的 OEM 页面也可以通过手动接力完成。
 
+### 7.19 5.5.2 跨 ROM 配对修复、Wi-Fi 预检与回切提速
 
+在无 Root 零售机（HyperOS OS3.0 / Android 15）与类原生（crDroid 13.1 / Android 17）双机实测中，补齐了四类系统级兼容与性能问题：
 
+1. **AOSP 无线调试三重 Wi-Fi 闸门核验与非 Root 预检**：
+   - 反编译 AOSP 17 `services.jar` 与 `Settings.apk` 确认系统侧三重硬门槛：`AdbWirelessDebuggingPreferenceController.isWifiConnected()`（校验 `TRANSPORT_WIFI`）、`AdbDebuggingManager.getCurrentWifiApInfo()`（校验 STA `networkId != -1` + 非空 `BSSID`/`SSID`）以及 `AdbWifiNetworkMonitor`（要求 `TRANSPORT_WIFI + NET_CAPABILITY_INTERNET`，不要求 `NET_CAPABILITY_VALIDATED`）。
+   - 结论：任意离线外部热点均可无 Root 完成配对，但单射频自开热点（SoftAP / LocalOnlyHotspot）在未 Root 系统中无法被本机 STA 扫描关联，无法满足系统闸门。
+   - 落地：新增 `ACCESS_NETWORK_STATE` 权限与 `/api/wifisettings` 桥接，配对前通过 `ConnectivityManager` 检查 `TRANSPORT_WIFI`，未连入 WLAN 时首屏直接提示并提供一键「打开 WLAN 设置」。
+2. **Android 17 Material 3 与文案适配**：
+   - 补充「输入配对码配对设备」「启用无线调试」「开启开发者选项」等标签；不再把刚弹出的配对码对话框误杀为旧弹窗，先切入 `PAIRING` 等待读码；
+   - `findBestScrollable` 后序优先选中最内层 `RecyclerView/ListView`，并用 `screenSignature` 判定滚动未生效时自动切换手势滑动；
+   - `findClickableRow` 过滤 Material 3 折叠大标题；`backToApp()` 在主线程超时失败时切后台线程调用 `bringSelfToFront()`，避免 `NetworkOnMainThreadException`。
+3. **HyperOS 15 开发者选项竞态与悬浮窗兜底**：
+   - 修复 `AutoPair.start()` 中 `startPolling(+500ms)` 因 `lastOpenDevAt == 0` 抢在 `openDevSettings(+600ms)` 前发第二次 `FLAG_ACTIVITY_CLEAR_TASK` 导致过渡动画中止与 `AccessibilityManagerService: wait for adding window timeout` 的竞态；
+   - 新增 `resolveRoot()`，当 `getRootInActiveWindow()` 为空或被系统悬浮窗/灵动岛/第三方辅助遮挡时遍历 `getWindows()` 定位顶层 `com.android.settings` 窗口；将 120s/30s 超时前移到空根分支之前；
+   - Toast 改为 10 秒间隔、每阶段最多 3 次，避免触发 Android 14–17 / HyperOS 的 Toast 配额拦截。
+4. **首屏与回切提速（`/proc/<pid>/stat` 批量读取）**：
+   - 将 `AdbService` 中旧的 `for f in /proc/[0-9]*/stat; do cat $f; done`（对全机数百进程逐个 fork `cat`，耗时 18~25 秒且绕过 `PTY_BLOCK("cat /proc")` 堵死 `ptyLock`，拖慢配对后的 `am start` 拉回前台）改为按 `pkgByPid` 每 150 个 PID 单次 `cat /proc/<pid>/stat ... 2>/dev/null; true`，直接命中 `PTY_BLOCK` 走普通连接，回切前台耗时在 MI 8 Lite / Android 17 上从 41.5s 降至 6.3s。

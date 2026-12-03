@@ -297,6 +297,9 @@ public class Bridge {
         if (android.os.Build.VERSION.SDK_INT < 30) {
             return "{\"ok\":false,\"error\":\"wireless_unsupported\"}";
         }
+        if (!AdbService.isWifiConnected(ctx)) {
+            return "{\"ok\":false,\"error\":\"wifi_off\"}";
+        }
         boolean ready = fixA11y(2500);
         boolean enabled = A11yService.configured(ctx);
         android.util.Log.i("Bridge", "wirelessPair a11y ready=" + ready
@@ -4021,6 +4024,27 @@ public class Bridge {
                 }
             }
         });
+    }
+
+    /** 跳到系统 WLAN 设置页，引导连接任意外部 WLAN 或无外网热点。 */
+    @JavascriptInterface
+    public void wifisettings(int id, String arg) {
+        main.post(new Runnable() {
+            @Override public void run() {
+                android.content.Context ctx = web.getContext();
+                try {
+                    android.content.Intent it = new android.content.Intent(
+                            android.provider.Settings.ACTION_WIFI_SETTINGS);
+                    if (!(ctx instanceof android.app.Activity)) {
+                        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
+                    ctx.startActivity(it);
+                } catch (Throwable e) {
+                    dbg("打开 WLAN 设置失败: " + e);
+                }
+            }
+        });
+        replyNow(id, "{\"ok\":true}");
     }
 
     /**

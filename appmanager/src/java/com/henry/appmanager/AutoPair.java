@@ -26,12 +26,37 @@ final class AutoPair {
     private static final String TAG = "MineAppPair";
     private static final Pattern CODE = Pattern.compile("(?<!\\d)(\\d{6})(?!\\d)");
     private static final Pattern ADDR = Pattern.compile("(\\d{1,3}(?:\\.\\d{1,3}){3}):(\\d+)");
+    private static final String[] WIRELESS_ROW_LABELS = {
+            "无线调试", "無線偵錯", "Wireless debugging", "Wireless Debugging"
+    };
+    private static final String[] WIRELESS_SWITCH_LABELS = {
+            "启用无线调试", "使用无线调试", "啟用無線偵錯", "使用無線偵錯",
+            "Use wireless debugging", "无线调试", "無線偵錯",
+            "Wireless debugging", "Wireless Debugging"
+    };
+    private static final String[] PAIR_ENTRY_LABELS = {
+            "使用配对码配对设备", "输入配对码配对设备",
+            "使用配對碼配對裝置", "輸入配對碼配對裝置",
+            "Pair device with pairing code"
+    };
+    private static final String[] WIRELESS_SUBPAGE_HINTS = {
+            "启用无线调试", "使用无线调试", "Use wireless debugging",
+            "扫描二维码配对设备", "使用二维码配对设备", "Pair device with QR code",
+            "已配对的设备", "已配對的裝置", "Paired devices",
+            "IP 地址和端口", "IP 位址和連接埠", "IP address & Port"
+    };
+    private static final String[] PAIR_DIALOG_HINTS = {
+            "WLAN 配对码", "Wi-Fi 配对码", "Wi-Fi 配對碼",
+            "Wi-Fi pairing code", "Wi\u2011Fi pairing code"
+    };
 
     private enum State { IDLE, OPEN_DEV, DEV_SCAN, WIRELESS_CLICKED, PAIRING, MANUAL, DONE }
 
     private static State state = State.IDLE;
     private static long lastActionAt, deadline;
     private static int scrollTries;
+    private static String lastScrollSig;
+    private static boolean forceGestureScroll;
     private static String code, host;
     private static int port;
     private static long startedAt;
@@ -40,6 +65,9 @@ final class AutoPair {
     private static Runnable pairingToastTick;
     private static boolean pairingToastsActive;
     private static String pairingToastText;
+    private static int pairingToastCount;
+    private static android.widget.Toast activeToast;
+    private static long lastNullRootLogAt;
 
     /** 进入 PAIRING 的时刻；空码检测用它计时 */
     private static long pairingAt;
@@ -71,8 +99,10 @@ final class AutoPair {
                     return;
                 }
                 try {
-                    onEvent(s, s.getRootInActiveWindow(), "poll");
-                } catch (Throwable ignored) { }
+                    onEvent(s, resolveRoot(s), "poll");
+                } catch (Throwable t) {
+                    Log.w(TAG, "poll 异常: " + t);
+                }
                 H.postDelayed(this, 700);
             }
         };
@@ -90,28 +120,36 @@ final class AutoPair {
         lastActionAt = 0;
         deadline = System.currentTimeMillis() + 120000;
         scrollTries = 0;
+        lastScrollSig = "";
+        forceGestureScroll = false;
         code = null;
         host = null;
         port = 0;
         pairingAt = 0;
         pairRetries = 0;
         openDevTries = 0;
-        lastOpenDevAt = 0;
+        lastOpenDevAt = startedAt;
+        lastNullRootLogAt = 0;
         Log.i(TAG, "开始自动配对");
         startPolling();
         startPairingToasts();
         // 延迟 600ms 再拉起设置页：MainActivity 自己的启动任务还没稳定时立刻
         // startActivity，会被任务栈顶回前台（2026-12-02 经典版冷启动实测）。
+        // lastOpenDevAt 初始化为 startedAt，避免 500ms 首轮 poll 抢发第二次 CLEAR_TASK
+        // 导致 HyperOS 15 过渡动画中止与无障碍窗口注册超时。
         final Context c = ctx;
         H.postDelayed(new Runnable() {
-            @Override public void run() { openDevSettings(c); }
+            @Override public void run() {
+                if (state == State.OPEN_DEV) openDevSettings(c);
+            }
         }, 600);
     }
 
-    /** 配对期间反复显示 Toast；Settings 全屏时用户仍能看到流程没有停。 */
+    /** 配对期间低频显示 Toast（10s 间隔 + 每阶段最多 3 次，避开 HyperOS/AOSP Toast 配额限制）。 */
     private static void startPairingToasts() {
         stopPairingToasts();
         pairingToastsActive = true;
+        pairingToastCount = 0;
         pairingToastText = "MineApp 正在配对，请保持当前页面，不要退出或打断";
         pairingToastTick = new Runnable() {
             @Override public void run() {
@@ -119,15 +157,25 @@ final class AutoPair {
                     pairingToastTick = null;
                     return;
                 }
-                try {
-                    android.widget.Toast.makeText(
-                            SvcHolder.svc, pairingToastText,
-                            android.widget.Toast.LENGTH_SHORT).show();
-                } catch (Throwable ignored) { }
-                H.postDelayed(this, 2600);
+                if (pairingToastCount < 3) {
+                    pairingToastCount++;
+                    showToastSafe(pairingToastText, android.widget.Toast.LENGTH_LONG);
+                }
+                H.postDelayed(this, 10000);
             }
         };
         H.postDelayed(pairingToastTick, 500);
+    }
+
+    private static void showToastSafe(String text, int duration) {
+        try {
+            if (SvcHolder.svc == null) return;
+            if (activeToast != null) {
+                try { activeToast.cancel(); } catch (Throwable ignored) { }
+            }
+            activeToast = android.widget.Toast.makeText(SvcHolder.svc, text, duration);
+            activeToast.show();
+        } catch (Throwable ignored) { }
     }
 
     private static void stopPairingToasts() {
@@ -136,11 +184,16 @@ final class AutoPair {
             H.removeCallbacks(pairingToastTick);
             pairingToastTick = null;
         }
+        if (activeToast != null) {
+            try { activeToast.cancel(); } catch (Throwable ignored) { }
+            activeToast = null;
+        }
     }
 
     /** 拉起开发者选项。失败只记日志，由 OPEN_DEV 状态按间隔重试。 */
     private static void openDevSettings(Context ctx) {
         try {
+            lastOpenDevAt = System.currentTimeMillis();
             Intent i = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
             // 独立 Settings 任务在 HyperOS 上更可靠：跨进程页面会被无障碍事件
             // 正常识别；配对完成后由 shell `am start` 把 App 拉回前台。
@@ -152,21 +205,87 @@ final class AutoPair {
         }
     }
 
+    /**
+     * 获取最适合配对状态机读取的窗口根节点：
+     * 优先 active window（若是系统设置或权限弹窗则直接返回），
+     * 若被 HyperOS 悬浮窗/过渡瞬间抢占或返回 null，则遍历交互窗口兜底定位 com.android.settings。
+     */
+    private static AccessibilityNodeInfo resolveRoot(AccessibilityService svc) {
+        if (svc == null) return null;
+        AccessibilityNodeInfo active = null;
+        try {
+            active = svc.getRootInActiveWindow();
+        } catch (Throwable ignored) { }
+        if (active != null) {
+            CharSequence p = active.getPackageName();
+            String ps = p == null ? "" : p.toString();
+            if ("com.android.settings".equals(ps) || ps.contains("permissioncontroller")) {
+                return active;
+            }
+        }
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> wins = svc.getWindows();
+            if (wins != null) {
+                AccessibilityNodeInfo bestSettings = null;
+                int bestLayer = Integer.MIN_VALUE;
+                boolean bestFocused = false;
+                for (android.view.accessibility.AccessibilityWindowInfo w : wins) {
+                    if (w == null) continue;
+                    AccessibilityNodeInfo r = null;
+                    try { r = w.getRoot(); } catch (Throwable ignored) { }
+                    if (r == null) continue;
+                    CharSequence p = r.getPackageName();
+                    if (p != null && "com.android.settings".equals(p.toString())) {
+                        boolean foc = w.isFocused() || w.isActive();
+                        int layer = w.getLayer();
+                        if (bestSettings == null
+                                || (foc && !bestFocused)
+                                || (foc == bestFocused && layer > bestLayer)) {
+                            bestSettings = r;
+                            bestFocused = foc;
+                            bestLayer = layer;
+                        }
+                    }
+                }
+                if (bestSettings != null) return bestSettings;
+            }
+        } catch (Throwable ignored) { }
+        return active;
+    }
+
     /** 无障碍事件入口；每个窗口变化调用一次 */
     static void onEvent(AccessibilityService svc, AccessibilityNodeInfo root, CharSequence pkg) {
-        if (root == null || pkg == null) return;
         if (state == State.IDLE || state == State.DONE) return;
         long now = System.currentTimeMillis();
+        if (now > deadline) { fail(svc, "超过 120 秒未完成"); return; }
+        if (root == null) {
+            root = resolveRoot(svc);
+        } else {
+            CharSequence rp = root.getPackageName();
+            if (rp == null || !"com.android.settings".equals(rp.toString())) {
+                AccessibilityNodeInfo alt = resolveRoot(svc);
+                if (alt != null) root = alt;
+            }
+        }
+        if (root == null) {
+            if (now - lastNullRootLogAt > 5000) {
+                lastNullRootLogAt = now;
+                Log.w(TAG, "当前无障碍窗口为空 (state=" + state + ")");
+            }
+            if (state != State.PAIRING && now - startedAt > MANUAL_AFTER_MS
+                    && !manualNotified) {
+                enterManual(svc, "自动定位超时（无障碍暂未读取到设置窗口）");
+            }
+            return;
+        }
         // 用户手动进入配对对话框时，也要能从任意状态读取码和地址。
         if (code == null) {
             readPairInfo(root);
             if (state == State.DONE) return;
         }
         if (state == State.MANUAL) {
-            if (now > deadline) fail(svc, "超过 120 秒未完成");
             return;
         }
-        if (now > deadline) { fail(svc, "超过 120 秒未完成"); return; }
         // 自动导航在部分 OEM 上可能永远等不到预期节点；到时间后停止代点，
         // 让用户自己翻到配对页，状态机继续只读取配对码。
         if (state != State.PAIRING && now - startedAt > MANUAL_AFTER_MS
@@ -179,14 +298,17 @@ final class AutoPair {
         try {
             switch (state) {
                 case OPEN_DEV:
-                    if (findAny(root, "使用配对码配对设备",
-                            "Pair device with pairing code") != null) { // 已经停在无线调试页
+                    if (findAny(root, PAIR_ENTRY_LABELS) != null
+                            || hasAny(root, WIRELESS_SUBPAGE_HINTS)) { // 已经停在无线调试页
                         state = State.WIRELESS_CLICKED;
+                        Log.i(TAG, "已在无线调试子页，切换 WIRELESS_CLICKED");
                         break;
                     }
-                    if (hasAny(root, "开发者选项", "Developer options",
-                            "Use developer options")) {
+                    if (hasAny(root, "开发者选项", "开启开发者选项", "Developer options",
+                            "Use developer options", "启用开发者选项")) {
                         state = State.DEV_SCAN;
+                        lastScrollSig = "";
+                        forceGestureScroll = false;
                         Log.i(TAG, "已进入开发者选项，开始找无线调试");
                         break;
                     }
@@ -204,17 +326,33 @@ final class AutoPair {
                     break;
 
                 case DEV_SCAN: {
-                    AccessibilityNodeInfo w = findAny(root, "无线调试", "Wireless debugging",
-                            "Wireless Debugging");
+                    if (findAny(root, PAIR_ENTRY_LABELS) != null
+                            || hasAny(root, WIRELESS_SUBPAGE_HINTS)) {
+                        state = State.WIRELESS_CLICKED;
+                        Log.i(TAG, "已进入无线调试子页，切换 WIRELESS_CLICKED");
+                        break;
+                    }
+                    AccessibilityNodeInfo w = findClickableRow(root, WIRELESS_ROW_LABELS);
                     if (w != null) {
                         lastActionAt = now;
                         Log.i(TAG, "找到无线调试，点击");
                         if (click(svc, w)) state = State.WIRELESS_CLICKED;
                         else fail(svc, "无线调试节点点不动");
-                    } else if (scrollTries < 8 && scroll(svc, root)) {
-                        scrollTries++;
-                        lastActionAt = now;
-                        Log.i(TAG, "没看到无线调试，向下滚动第 " + scrollTries + " 次");
+                    } else if (scrollTries < 10) {
+                        String sig = screenSignature(root);
+                        if (scrollTries > 0 && !sig.isEmpty() && sig.equals(lastScrollSig)) {
+                            // 上一次语义滚动返回 true 但界面没动（典型是 Android 17 嵌套 scrollable）：改用手势滑动
+                            forceGestureScroll = true;
+                            Log.i(TAG, "语义滚动未生效，切换手势滑动");
+                        }
+                        lastScrollSig = sig;
+                        if (scroll(svc, root, forceGestureScroll)) {
+                            scrollTries++;
+                            lastActionAt = now;
+                            Log.i(TAG, "没看到无线调试，向下滚动第 " + scrollTries + " 次");
+                        } else {
+                            enterManual(svc, "翻了 " + scrollTries + " 屏仍没找到无线调试");
+                        }
                     } else {
                         enterManual(svc, "翻了 " + scrollTries + " 屏仍没找到无线调试");
                     }
@@ -223,27 +361,25 @@ final class AutoPair {
 
                 case WIRELESS_CLICKED: {
                     if (handleWifiDebuggingConsent(svc, root)) break;
-                    // 上一轮关闭失败时对话框可能还开着，挡着后面的配对入口，先清掉
-                    if (hasAny(root, "WLAN 配对码", "Wi-Fi pairing code",
-                            "Wi‑Fi pairing code")) {
+                    // 配对对话框已弹出（可能是刚点开正在渲染 6 位码，也可能是旧弹窗）：
+                    // 先切到 PAIRING 等 CODE_WAIT_MS 读码，不再立刻点「取消」误杀新弹窗。
+                    if (hasAny(root, PAIR_DIALOG_HINTS)) {
                         lastActionAt = now;
-                        Log.i(TAG, "配对对话框仍开着，先关掉");
-                        dismissPairDialog(svc, root);
+                        state = State.PAIRING;
+                        pairingAt = now;
+                        Log.i(TAG, "检测到配对对话框，等待读取配对码");
                         break;
                     }
-                    // 🔴 必须先查总开关：关闭时「使用配对码配对设备」这一项**照样显示**，
+                    // 🔴 必须先查总开关：关闭时「使用/输入配对码配对设备」这一项照样显示，
                     // 点开只有一个空对话框（没有码），会白白耗掉三次重试。
-                    // 2026-12-02 实测：开关=0 时连续 4 次点开都是空码。
-                    AccessibilityNodeInfo sw = findSwitchNearLabel(root,
-                            "无线调试", "Wireless debugging", "Wireless Debugging");
+                    AccessibilityNodeInfo sw = findSwitchNearLabel(root, WIRELESS_SWITCH_LABELS);
                     if (sw != null && !sw.isChecked()) {
                         lastActionAt = now;
                         Log.i(TAG, "无线调试总开关是关的，先打开");
                         if (!click(svc, sw)) enterManual(svc, "无线调试开关点不动");
                         break;
                     }
-                    AccessibilityNodeInfo p = findAny(root, "使用配对码配对设备",
-                            "Pair device with pairing code");
+                    AccessibilityNodeInfo p = findAny(root, PAIR_ENTRY_LABELS);
                     if (p != null) {
                         lastActionAt = now;
                         Log.i(TAG, "找到配对码入口，点击（第 " + (pairRetries + 1) + " 次）");
@@ -255,10 +391,14 @@ final class AutoPair {
                         }
                         break;
                     }
-                    // 既没配对入口也没开关：说明不在无线调试子页（典型是关闭对话框时
-                    // 返回键退过头，退回了「开发者选项」主页面）→ 重新进入
-                    AccessibilityNodeInfo w = findAny(root, "无线调试", "Wireless debugging",
-                            "Wireless Debugging");
+                    // 已经在无线调试子页但还没看到配对入口（例如屏幕较小需要轻微下滑）：不误判为退回开发者选项
+                    if (hasAny(root, WIRELESS_SUBPAGE_HINTS)) {
+                        lastActionAt = now;
+                        scroll(svc, root, true);
+                        break;
+                    }
+                    // 既没配对入口也没子页特征，且看到可点击的「无线调试」设置行：说明退回了「开发者选项」→ 重新进入
+                    AccessibilityNodeInfo w = findClickableRow(root, WIRELESS_ROW_LABELS);
                     if (w != null) {
                         lastActionAt = now;
                         Log.i(TAG, "不在无线调试子页，重新进入");
@@ -363,14 +503,28 @@ final class AutoPair {
         mdns.start(8000);
     }
 
-    private static void backToApp(Context ctx, String err) {
+    private static void backToApp(final Context ctx, final String err) {
         stopPairingToasts();
         // MIUI 会拒绝 AccessibilityService 的后台 startActivity（日志里是
         // DeviceGuard: Permission Denied Activity）。配对后无线 ADB 通道已建立，
-        // 优先用同一 AdbService 实例执行 shell `am start`，它不受该限制。
+        // 优先用同一 AdbService 实例执行 shell `am start`；若当前在主线程（如超时 fail），
+        // 切到后台线程执行，避免触发 NetworkOnMainThreadException。
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    if (AdbService.bringSelfToFront(ctx)) return;
+                    fallbackBackToApp(ctx, err);
+                }
+            }, "pair-return").start();
+            return;
+        }
         if (AdbService.bringSelfToFront(ctx)) {
             return;
         }
+        fallbackBackToApp(ctx, err);
+    }
+
+    private static void fallbackBackToApp(final Context ctx, final String err) {
         final AccessibilityService svc = SvcHolder.svc;
         if (svc != null) {
             H.post(new Runnable() {
@@ -380,7 +534,11 @@ final class AutoPair {
             });
             return;
         }
-        launchApp(ctx, err);
+        H.post(new Runnable() {
+            @Override public void run() {
+                launchApp(ctx, err);
+            }
+        });
     }
 
     private static void popSettingsToApp(final AccessibilityService svc, final Context ctx,
@@ -441,6 +599,7 @@ final class AutoPair {
         if (state == State.MANUAL || state == State.DONE) return;
         state = State.MANUAL;
         manualNotified = true;
+        pairingToastCount = 1;
         pairingToastText = "请手动进入「无线调试 → 使用配对码配对设备」，MineApp 正在等待并继续配对，不要退出";
         Log.w(TAG, "切换手动接力: " + why);
         if (svc == null) return;
@@ -453,10 +612,7 @@ final class AutoPair {
         }
         H.post(new Runnable() {
             @Override public void run() {
-                try {
-                    android.widget.Toast.makeText(
-                            SvcHolder.svc, msg, android.widget.Toast.LENGTH_LONG).show();
-                } catch (Throwable ignored) { }
+                showToastSafe(msg, android.widget.Toast.LENGTH_LONG);
             }
         });
     }
@@ -704,12 +860,90 @@ final class AutoPair {
         }
     }
 
-    private static boolean scroll(AccessibilityService svc, AccessibilityNodeInfo root) {
-        AccessibilityNodeInfo s = findScrollable(root);
-        if (s != null && s.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
-            return true;
+    private static boolean hasClickableAncestor(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo n = node;
+        for (int i = 0; i < 6 && n != null; i++) {
+            if (isOnScreen(n) && n.isEnabled() && n.isClickable()) return true;
+            n = n.getParent();
         }
-        // AOSP Settings 的滚动容器有时不暴露可执行 ACTION_SCROLL_FORWARD，
+        return false;
+    }
+
+    private static boolean hasListAncestor(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo n = node;
+        for (int i = 0; i < 8 && n != null; i++) {
+            CharSequence cls = n.getClassName();
+            if (cls != null) {
+                String s = cls.toString();
+                if (s.contains("RecyclerView") || s.contains("ListView")) return true;
+                if (s.contains("Toolbar") || s.contains("ActionBar")) return false;
+            }
+            n = n.getParent();
+        }
+        return false;
+    }
+
+    /** 只匹配位于可点击设置行（或列表项）内的标签，跳过 Android 17 Material 3 大标题等非点击标题节点。 */
+    private static AccessibilityNodeInfo findClickableRow(AccessibilityNodeInfo root, String... labels) {
+        if (root == null || labels == null) return null;
+        for (String label : labels) {
+            AccessibilityNodeInfo hit = findClickableNode(root, label, true);
+            if (hit != null) return hit;
+        }
+        for (String label : labels) {
+            AccessibilityNodeInfo hit = findClickableNode(root, label, false);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo findClickableNode(AccessibilityNodeInfo node, String text,
+                                                           boolean requireClickable) {
+        if (node == null) return null;
+        if (isOnScreen(node) && node.isEnabled()
+                && !isActionBarHeading(node)
+                && matchesLabels(node, new String[]{text})
+                && (requireClickable ? hasClickableAncestor(node) : hasListAncestor(node))) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo r = findClickableNode(node.getChild(i), text, requireClickable);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    private static String screenSignature(AccessibilityNodeInfo root) {
+        StringBuilder sb = new StringBuilder();
+        collectTexts(root, sb, 0, 12);
+        return sb.toString();
+    }
+
+    private static int collectTexts(AccessibilityNodeInfo node, StringBuilder sb, int depth, int limit) {
+        if (node == null || depth > 20 || limit <= 0) return limit;
+        if (isOnScreen(node)) {
+            CharSequence t = node.getText();
+            if (t != null && t.length() > 0) {
+                sb.append(t).append('|');
+                limit--;
+            }
+        }
+        for (int i = 0; i < node.getChildCount() && limit > 0; i++) {
+            limit = collectTexts(node.getChild(i), sb, depth + 1, limit);
+        }
+        return limit;
+    }
+
+    private static boolean scroll(AccessibilityService svc, AccessibilityNodeInfo root,
+                                  boolean preferGesture) {
+        if (!preferGesture) {
+            // 后序收集最内层可滚动列表（优先 RecyclerView / ListView），避开外层嵌套容器
+            AccessibilityNodeInfo s = findBestScrollable(root);
+            if (s != null && s.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                return true;
+            }
+        }
+        // AOSP Settings 的滚动容器有时不暴露可执行 ACTION_SCROLL_FORWARD，或嵌套外层吞掉动作：
         // 用一次屏幕滑动手势兜底；MIUI 仍优先走上面的语义滚动。
         if (svc == null) return false;
         try {
@@ -722,7 +956,7 @@ final class AutoPair {
             path.lineTo(x, y2);
             android.accessibilityservice.GestureDescription.StrokeDescription stroke =
                     new android.accessibilityservice.GestureDescription.StrokeDescription(
-                            path, 0, 550);
+                            path, 0, 450);
             android.accessibilityservice.GestureDescription gd =
                     new android.accessibilityservice.GestureDescription.Builder()
                             .addStroke(stroke).build();
@@ -732,14 +966,31 @@ final class AutoPair {
         }
     }
 
-    private static AccessibilityNodeInfo findScrollable(AccessibilityNodeInfo node) {
-        if (node == null) return null;
-        if (node.isScrollable()) return node;
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo r = findScrollable(node.getChild(i));
-            if (r != null) return r;
+    private static AccessibilityNodeInfo findBestScrollable(AccessibilityNodeInfo root) {
+        java.util.List<AccessibilityNodeInfo> all = new java.util.ArrayList<AccessibilityNodeInfo>();
+        collectScrollablesPostOrder(root, all, 0);
+        // 优先最内层 RecyclerView / ListView
+        for (AccessibilityNodeInfo n : all) {
+            CharSequence cls = n.getClassName();
+            if (cls != null) {
+                String name = cls.toString();
+                if (name.contains("RecyclerView") || name.contains("ListView")) {
+                    return n;
+                }
+            }
         }
-        return null;
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    private static void collectScrollablesPostOrder(
+            AccessibilityNodeInfo node, java.util.List<AccessibilityNodeInfo> out, int depth) {
+        if (node == null || depth > 25) return;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collectScrollablesPostOrder(node.getChild(i), out, depth + 1);
+        }
+        if (node.isScrollable() && isOnScreen(node)) {
+            out.add(node);
+        }
     }
 
     private static void dump(AccessibilityNodeInfo node, StringBuilder sb, int depth) {

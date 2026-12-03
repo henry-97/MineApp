@@ -299,6 +299,30 @@ public class AdbService {
         return found[0];
     }
 
+    /**
+     * 与 AOSP AdbWirelessDebuggingPreferenceController.isWifiConnected() 同口径的无 Root 预检：
+     * 检查是否存在活跃的 TRANSPORT_WIFI 网络（不要求具备外网连通性）。
+     */
+    public static boolean isWifiConnected(android.content.Context ctx) {
+        if (ctx == null) return true;
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            android.net.Network[] nets = cm.getAllNetworks();
+            if (nets == null) return false;
+            for (android.net.Network n : nets) {
+                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     /** 配对成功后调用：切到无线调试端口，并断开旧的明文连接。 */
     public static void enableWireless(android.content.Context ctx, int connectPort) {
         android.content.Context c = ctx.getApplicationContext() != null
@@ -855,37 +879,55 @@ public class AdbService {
             if (Boolean.TRUE.equals(liveByPid.get(e.getKey()))) out.active.add(base);
         }
 
-        // 累计 CPU 时间：一次 shell 读全部 /proc/<pid>/stat，按上面已有的 pid→包名 映射累加。
-        // 🔴 用 for 循环而不是 cat 通配符：cat 多文件会插 "==> 文件 <==" 头，破坏解析。
-        try {
-            String allStat = shR("for f in /proc/[0-9]*/stat; do cat $f; done");
-            for (String line : allStat.split("\n")) {
-                int rp = line.lastIndexOf(')');
-                int sp = line.indexOf(' ');
-                if (rp < 0 || sp < 0 || sp > rp) continue;
-                int pid;
-                try {
-                    pid = Integer.parseInt(line.substring(0, sp));
-                } catch (Exception e) {
-                    continue;
+        // 累计 CPU 时间：按上面已有的 pid→包名 映射，分批单次 `cat /proc/<pid>/stat` 读取。
+        // 相比旧版 `for f in /proc/[0-9]*/stat; do cat $f; done`（对全机数百进程逐个 fork cat，
+        // 耗时 18~25 秒且绕过 PTY_BLOCK("cat /proc") 堵死 ptyLock），单次 cat 不会插文件名头、
+        // 命中 PTY_BLOCK 走普通连接，且只读目标应用 PID，耗时从 20s+ 降到几十毫秒。
+        if (!pkgByPid.isEmpty()) {
+            try {
+                List<Integer> pids = new ArrayList<Integer>(pkgByPid.keySet());
+                for (int off = 0; off < pids.size(); off += 150) {
+                    int end = Math.min(off + 150, pids.size());
+                    StringBuilder cmd = new StringBuilder("cat");
+                    int count = 0;
+                    for (int idx = off; idx < end; idx++) {
+                        int p = pids.get(idx).intValue();
+                        if (p <= 0) continue;
+                        cmd.append(" /proc/").append(p).append("/stat");
+                        count++;
+                    }
+                    if (count == 0) continue;
+                    cmd.append(" 2>/dev/null; true");
+                    String allStat = shR(cmd.toString());
+                    for (String line : allStat.split("\n")) {
+                        int rp = line.lastIndexOf(')');
+                        int sp = line.indexOf(' ');
+                        if (rp < 0 || sp < 0 || sp > rp) continue;
+                        int pid;
+                        try {
+                            pid = Integer.parseInt(line.substring(0, sp));
+                        } catch (Exception e) {
+                            continue;
+                        }
+                        String base = pkgByPid.get(pid);
+                        if (base == null) continue;
+                        String[] rest = line.substring(rp + 1).trim().split("\\s+");
+                        // rest[0]=state ... rest[11]=utime rest[12]=stime（jiffies，Android 用户态 100Hz）
+                        if (rest.length < 13) continue;
+                        long u, st2;
+                        try {
+                            u = Long.parseLong(rest[11]);
+                            st2 = Long.parseLong(rest[12]);
+                        } catch (Exception e) {
+                            continue;
+                        }
+                        long ms = (u + st2) * 10L;
+                        Long oldC = out.cpuMs.get(base);
+                        out.cpuMs.put(base, (oldC == null ? 0 : oldC) + ms);
+                    }
                 }
-                String base = pkgByPid.get(pid);
-                if (base == null) continue;
-                String[] rest = line.substring(rp + 1).trim().split("\\s+");
-                // rest[0]=state ... rest[11]=utime rest[12]=stime（jiffies，Android 用户态 100Hz）
-                if (rest.length < 13) continue;
-                long u, st2;
-                try {
-                    u = Long.parseLong(rest[11]);
-                    st2 = Long.parseLong(rest[12]);
-                } catch (Exception e) {
-                    continue;
-                }
-                long ms = (u + st2) * 10L;
-                Long oldC = out.cpuMs.get(base);
-                out.cpuMs.put(base, (oldC == null ? 0 : oldC) + ms);
-            }
-        } catch (Throwable ignored) { }
+            } catch (Throwable ignored) { }
+        }
         return out;
     }
 
@@ -2036,6 +2078,7 @@ public class AdbService {
             out.put("adb_tls", tlsMode);
             out.put("adb_tcp_port", tcpPort());
             out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
+            out.put("wifi_connected", isWifiConnected(appCtx));
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
             out.put("idx_at", locIndexAt);
@@ -2082,6 +2125,7 @@ public class AdbService {
             out.put("adb_tls", tlsMode);
             out.put("adb_tcp_port", tcpPort());
             out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
+            out.put("wifi_connected", isWifiConnected(appCtx));
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
         } catch (Exception ignored) { }
