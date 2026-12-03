@@ -749,11 +749,16 @@ function saveAot(){ localStorage.setItem('aot', JSON.stringify(Array.from(aotDon
 /* 从设备批量拉回 AOT 状态，补进 localStorage 记录。
    重装 / pm clear 后本地记录会清空，但设备上的编译结果还在 —— 不同步就会全显示「未开启」。 */
 var aotSynced = false;
+var aotSyncing = false;
 function syncAot(){
+  if (aotSyncing || !adbOk) return;
+  aotSyncing = true;
   fetch('/api/aotsync', {method:'POST'})
     .then(function(r){ return r.json(); })
     .then(function(m){
-      if (!m || typeof m !== 'object') return;
+      aotSyncing = false;
+      if (!m || typeof m !== 'object' || m.__err) return;
+      aotSynced = true;
       // 🔴 以设备状态为准「重建」，不再只增不删：
       //    OTA / 系统清理 / 手动 verify 都会把 speed 降回 speed-profile，
       //    只增的话界面会长期显示「已编译」，与实际不符（2026-12-01 修）。
@@ -776,7 +781,7 @@ function syncAot(){
       if (!changed){ aotDone.forEach(function(k){ if (!fresh.has(k)) changed = true; }); }
       if (changed){ aotDone = fresh; saveAot(); render(); }
     })
-    .catch(function(){});
+    .catch(function(){ aotSyncing = false; });
 }
 /* AOT 记录按「包名@versionCode」存：应用一更新，versionCode 变了，记录自动失效 ——
    因为 dexopt 产物和 APK 内容绑定，更新后系统会退回 speed-profile，
@@ -2573,11 +2578,15 @@ function load(force){
 
   fetch('/api/list?pss=1').then(function(r){ return r.json(); }).then(function(d){
     clearTimeout(authTimer);
+    var wasOk = adbOk;
     saveCache(d);
     applyData(d);
-    // 手动刷新（force）与首次加载都重新对一次设备 AOT 状态；
-    // 3 秒轮询走 force=false，不会每次都跑全量 dexopt dump。
-    if (force || !aotSynced){ aotSynced = true; syncAot(); }
+    // 手动刷新（force）、首次连通或刚从「未连接」恢复时，同步一次设备真实 AOT 状态；
+    // 未连接（adb_ok === false）时绝不提前置 aotSynced=true，避免配对成功后漏同步。
+    if (d && d.adb_ok !== false){
+      if (!wasOk) aotSynced = false;
+      if (force || !aotSynced) syncAot();
+    }
     // Shizuku 通道下，冷启动时 binder 可能晚到几百毫秒 → 首屏会被判成「未连接」。
     // 这里自动重试两次，避免用户看到一片空白还要手动刷新。
     if (d && d.adb_ok === false && loadRetry < 2){

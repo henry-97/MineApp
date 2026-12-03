@@ -344,6 +344,9 @@ public class KeepAliveService extends Service {
     }
 
     private void refresh(boolean full) {
+        // 若仍停在旧版无线 TLS 通道（例如从 5.5.2 升级上来），空闲时静默升成持久 tcpip:5555，
+        // 避免无线调试稍后被系统关闭导致整条通道掉线。
+        AdbService.promoteIfWirelessIdle(this);
         keepPerfMode();
         String text;
         String title = appLabel();

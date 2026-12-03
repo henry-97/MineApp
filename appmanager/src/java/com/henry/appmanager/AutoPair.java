@@ -489,10 +489,18 @@ final class AutoPair {
      */
     private static void discoverConnectPort(final Context ctx) {
         final Mdns mdns = new Mdns(ctx, PairClient.TYPE_CONNECT, new Mdns.OnPort() {
-            @Override public void onPort(int port, String host) {
-                AdbService.enableWireless(ctx, port);
-                Log.i(TAG, "连接端口 " + port + "，已切到无线调试模式");
-                backToApp(ctx, null);
+            @Override public void onPort(final int port, String host) {
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        AdbService.enableWireless(ctx, port);
+                        Log.i(TAG, "连接端口 " + port + "，已切到无线调试模式，尝试升级持久 tcpip 通道");
+                        boolean promoted = AdbService.promoteWirelessToTcpip(ctx);
+                        Log.i(TAG, promoted
+                                ? "已通过无线调试自动开启持久 tcpip 通道"
+                                : "保持无线调试 TLS 通道");
+                        backToApp(ctx, null);
+                    }
+                }, "pair-finish").start();
             }
 
             @Override public void onFail(String why) {

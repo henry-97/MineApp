@@ -3235,9 +3235,15 @@ public class Bridge {
             public String run() {
                 try {
                     // 全量 dump 有 430KB / 4000 行，传回来太重（实测拿不到完整内容）。
-                    // 在设备侧先用 grep 只留「包名行」和「status=speed 行」，量级降到几十行。
-                    String out = service.shellLong(
-                            "dumpsys package dexopt | grep -E '^  \\[|status=speed\\]'");
+                    // 在设备侧用 grep 保留「包名行」和所有「[status=...] 行」（约 30KB / <1s），
+                    // 既能恢复重装后的全部已 AOT 状态，也能感知 OTA 回退；走重查询连接不与 AOT 编译抢锁。
+                    String out = service.shellSlow(
+                            "dumpsys package dexopt | grep -E '^  \\[|\\[status='", 30000);
+                    if (out == null || out.startsWith("ERR:") || out.indexOf('[') < 0) {
+                        android.util.Log.w("Bridge", "aotsync 未拿到有效输出: "
+                                + (out == null ? "null" : out.substring(0, Math.min(120, out.length()))));
+                        return "{\"__err\":true}";
+                    }
                     JSONObject map = new JSONObject();
                     String cur = null;
                     String[] lines = out.split("\n");
@@ -3250,14 +3256,14 @@ public class Bridge {
                         } else if (cur != null && t.contains("status=")) {
                             int a = t.indexOf("status=") + 7;
                             int b = t.indexOf(']', a);
-                            String st = b > a ? t.substring(a, b) : "";
-                            if (!map.has(cur)) map.put(cur, st);   // 只取首个（主 abi）
+                            String st = b > a ? t.substring(a, b).trim() : "";
+                            if (!st.isEmpty() && !map.has(cur)) map.put(cur, st);   // 只取首个（主 abi）
                         }
                     }
                     return map.toString();
                 } catch (Throwable e) {
                     android.util.Log.w("Bridge", "aotsync 失败: " + e);
-                    return "{}";
+                    return "{\"__err\":true}";
                 }
             }
         });

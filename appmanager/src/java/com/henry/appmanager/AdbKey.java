@@ -105,6 +105,44 @@ final class AdbKey {
     }
 
     /**
+     * 把无线配对用的密钥对导出成 AdbClient 可直接用于 5555 明文 A_AUTH 的 KeyMaterial。
+     * SPAKE2 配对已把这把公钥写进设备的 /data/misc/adb/adb_keys，
+     * 因此用同一把私钥连 127.0.0.1:5555 可以免弹窗直接通过认证。
+     */
+    static AdbClient.KeyMaterial loadKeyMaterial(File dir) {
+        if (dir == null) return null;
+        File kf = new File(dir, FILE_KEY);
+        if (!kf.exists()) return null;
+        try {
+            PrivateKey priv = KeyFactory.getInstance("RSA").generatePrivate(
+                    new PKCS8EncodedKeySpec(readAll(kf)));
+            RSAPublicKey pub;
+            File cf = new File(dir, FILE_CERT);
+            if (cf.exists()) {
+                X509Certificate old = (X509Certificate) CertificateFactory.getInstance("X.509")
+                        .generateCertificate(new ByteArrayInputStream(readAll(cf)));
+                pub = (RSAPublicKey) old.getPublicKey();
+            } else {
+                java.security.interfaces.RSAPrivateKey rk =
+                        (java.security.interfaces.RSAPrivateKey) priv;
+                pub = (RSAPublicKey) KeyFactory.getInstance("RSA")
+                        .generatePublic(new java.security.spec.RSAPublicKeySpec(
+                                rk.getModulus(), BigInteger.valueOf(65537)));
+            }
+            byte[] blob = AdbClient.androidPubKeyBlob(pub);
+            String pubStr = Base64.encodeToString(blob, Base64.NO_WRAP) + " " + CN;
+            AdbClient.KeyMaterial km = new AdbClient.KeyMaterial();
+            km.priv = priv;
+            km.blob = blob;
+            km.pubStr = pubStr;
+            return km;
+        } catch (Throwable t) {
+            Log.w(TAG, "读取配对密钥材料失败: " + t);
+            return null;
+        }
+    }
+
+    /**
      * adb 协议里的公钥格式：524 字节小端结构，再 base64 并追加 " name\0"。
      * 结构见 system/core/libcrypto_utils/android_pubkey.c。
      */

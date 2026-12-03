@@ -125,8 +125,16 @@ public class AdbService {
                     }
                     s.port = wp;
                 } else {
-                    int saved = sp.getInt("adb_port", 5555);
-                    if (saved >= PORT_MIN && saved <= PORT_MAX) s.port = saved;
+                    int tp = sp.getInt("tcp_port", -1);
+                    if (tp >= PORT_MIN && tp <= PORT_MAX) {
+                        s.port = tp;
+                    } else {
+                        int saved = sp.getInt("adb_port", 5555);
+                        int wp = sp.getInt("wifi_port", 0);
+                        // 兼容修复：旧版 conn() 曾误把动态无线端口写进 adb_port，遇到与 wifi_port 相同时回退 5555
+                        if (saved >= PORT_MIN && saved <= PORT_MAX && saved != wp) s.port = saved;
+                        else s.port = 5555;
+                    }
                 }
             } catch (Throwable ignored) { }
             shared = s;
@@ -163,6 +171,25 @@ public class AdbService {
     /** 端口重发现的退避：同一端口 10 秒内只查一次，避免失败即重查的重试风暴 */
     private long lastRediscoverAt;
     private int lastRediscoverPort = -1;
+    /** 避免重复在后台尝试将无线 TLS 升级为 tcpip:5555 */
+    private static volatile boolean idlePromoteTried;
+
+    /**
+     * 为明文 TCP 连接装载密钥：优先使用无线配对密钥（files/pair/adb_key.der，
+     * SPAKE2 配对后公钥已在设备 /data/misc/adb/adb_keys 中，可免弹窗直接通过 5555 认证），
+     * 并把历史 USB 密钥（files/adbkey.pk8）设为备用密钥，保证老用户 USB 授权也零弹窗。
+     */
+    private void applyTcpKeys(AdbClient c) {
+        java.io.File dir = tlsDir != null
+                ? tlsDir : (appCtx != null ? new java.io.File(appCtx.getFilesDir(), "pair") : null);
+        AdbClient.KeyMaterial pairKm = AdbKey.loadKeyMaterial(dir);
+        if (pairKm != null) {
+            c.applyKey(pairKm);
+            if (key != null) c.applyAltKey(key);
+        } else if (key != null) {
+            c.applyKey(key);
+        }
+    }
 
     /** 常驻 PTY 会话（无线模式下的小命令专用，单条约 2ms，省掉每条一次完整往返） */
     private AdbPty pty;
@@ -247,15 +274,58 @@ public class AdbService {
                 port = fresh;
                 try {
                     appCtx.getSharedPreferences("app", 0).edit()
-                            .putInt("adb_port", fresh).commit();
+                            .putInt("wifi_port", fresh).commit();
                 } catch (Throwable ignored) { }
                 c = new AdbClient(log);
                 c.connectTls(dir, HOST, fresh);
+                markPairOk(true);
             }
         } else {
             Log.i(TAG, "明文连接尝试 port=" + port);
-            c.applyKey(key);
-            c.connect(HOST, port);
+            applyTcpKeys(c);
+            try {
+                c.connect(HOST, port);
+            } catch (java.net.ConnectException ce) {
+                // 5555 未监听（典型：手机刚重启）且本机曾完成无线配对、当前已连 WLAN：
+                // 若用户此时已打开无线调试，自动重发现无线端口连上并异步升回持久 tcpip:5555。
+                java.io.File dir = tlsDir != null
+                        ? tlsDir : (appCtx != null ? new java.io.File(appCtx.getFilesDir(), "pair") : null);
+                long nowMs = System.currentTimeMillis();
+                if (dir != null && new java.io.File(dir, "adb_key.der").exists()
+                        && isWifiConnected(appCtx)
+                        && (lastRediscoverPort != -5555 || nowMs - lastRediscoverAt >= 10000)) {
+                    lastRediscoverPort = -5555;
+                    lastRediscoverAt = nowMs;
+                    int fresh = rediscoverConnectPort();
+                    if (fresh >= PORT_MIN) {
+                        Log.i(TAG, "本地 " + port + " 未开，自动发现无线调试端口 " + fresh + " 接续");
+                        try { c.close(); } catch (Throwable ignored) { }
+                        AdbClient wc = new AdbClient(log);
+                        try {
+                            wc.connectTls(dir, HOST, fresh);
+                            markPairOk(true);
+                            tlsMode = true;
+                            port = fresh;
+                            try {
+                                appCtx.getSharedPreferences("app", 0).edit()
+                                        .putInt("wifi_port", fresh)
+                                        .putBoolean("adb_tls", true)
+                                        .putString("execChannel", "wifi")
+                                        .commit();
+                            } catch (Throwable ignored) { }
+                            idlePromoteTried = false;
+                            c = wc;
+                        } catch (Exception we) {
+                            try { wc.close(); } catch (Throwable ignored) { }
+                            throw ce;
+                        }
+                    } else {
+                        throw ce;
+                    }
+                } else {
+                    throw ce;
+                }
+            }
         }
         conn = c;
         if (DEBUG) Log.i(TAG, "新建 adbd 连接，后续命令复用这条 transport");
@@ -331,6 +401,7 @@ public class AdbService {
             c.getSharedPreferences("app", 0).edit()
                     .putInt("wifi_port", connectPort)
                     .putBoolean("adb_tls", true)
+                    .putString("execChannel", "wifi")
                     .commit();
         } catch (Throwable ignored) { }
         AdbService s = shared;
@@ -338,9 +409,155 @@ public class AdbService {
             s.port = connectPort;
             s.tlsMode = true;
             s.tlsDir = new java.io.File(c.getFilesDir(), "pair");
+            idlePromoteTried = false;
             synchronized (s.lock) { s.drop(); }
             Log.i(TAG, "已切换到无线调试端口 " + connectPort);
         }
+    }
+
+    /**
+     * 通过已授权的无线调试 TLS 通道主动发送 ADB 协议 `tcpip:<port>`（默认 5555），
+     * 让 adbd 在无需 Root、无需电脑的前提下重启并持久监听本地 TCP 端口。
+     *
+     * 为什么必须做这一步：
+     *   Android / HyperOS 会在换网、熄屏或一段时间后自动关闭无线调试（adb_wifi_enabled=0），
+     *   导致退出 App 一段时间后直接掉线；而一旦通过无线调试开启 127.0.0.1:5555，
+     *   即使无线调试随后关闭、Wi-Fi 断开甚至无障碍被系统回收，5555 通道依然持续有效直到手机重启。
+     *   同时因为 SPAKE2 配对已把 files/pair/adb_key.der 公钥写入设备 adb_keys，
+     *   静默探针连接 5555 可零弹窗认证；若个别 ROM 不支持则无损保留无线 TLS 通道。
+     */
+    public static boolean promoteWirelessToTcpip(android.content.Context ctx) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            Log.w(TAG, "主线程不做 tcpip 升级");
+            return false;
+        }
+        AdbService s = shared;
+        if (s == null || ctx == null) return false;
+        android.content.Context c = ctx.getApplicationContext() != null
+                ? ctx.getApplicationContext() : ctx;
+        int targetPort = s.tcpPort();
+        if (targetPort < PORT_MIN || targetPort > PORT_MAX) targetPort = 5555;
+
+        // 1) 若 5555 已经在监听且静默认证直接通过，无需重启 adbd，直接切过去
+        AdbClient already = s.tryConnectTcpSilent(targetPort);
+        if (already != null) {
+            switchToTcpChannel(c, s, targetPort, already);
+            Log.i(TAG, "本地 tcpip:" + targetPort + " 已就绪，直接切到持久本地 ADB 通道");
+            return true;
+        }
+
+        // 2) 通过已配对的无线 TLS 通道向 adbd 发送协议级 tcpip:<targetPort>
+        java.io.File pairDir = s.tlsDir != null
+                ? s.tlsDir : new java.io.File(c.getFilesDir(), "pair");
+        if (!new java.io.File(pairDir, "adb_key.der").exists()) {
+            Log.w(TAG, "缺少配对密钥，跳过 tcpip 升级");
+            return false;
+        }
+        int wifiPort = s.tlsMode ? s.port : c.getSharedPreferences("app", 0).getInt("wifi_port", 0);
+        if (wifiPort < PORT_MIN) wifiPort = s.rediscoverConnectPort();
+        if (wifiPort < PORT_MIN) {
+            Log.w(TAG, "未发现无线调试端口，跳过 tcpip 升级");
+            return false;
+        }
+
+        AdbClient tls = new AdbClient(s.log);
+        boolean sent = false;
+        try {
+            try {
+                tls.connectTls(pairDir, HOST, wifiPort);
+            } catch (Exception first) {
+                try { tls.close(); } catch (Throwable ignored) { }
+                int fresh = s.rediscoverConnectPort();
+                if (fresh < PORT_MIN || fresh == wifiPort) throw first;
+                wifiPort = fresh;
+                tls = new AdbClient(s.log);
+                tls.connectTls(pairDir, HOST, wifiPort);
+            }
+            s.markPairOk(true);
+            String reply = tls.tcpip(targetPort);
+            Log.i(TAG, "已通过无线 TLS 发送 tcpip:" + targetPort + " 响应=" + reply);
+            sent = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "通过无线 TLS 发送 tcpip:" + targetPort + " 失败: " + t);
+        } finally {
+            try { tls.close(); } catch (Throwable ignored) { }
+        }
+        if (!sent) return false;
+
+        // adbd 正在重启：先清掉旧连接，再轮询等待 127.0.0.1:<targetPort> 静默握手通过
+        synchronized (s.lock) { s.drop(); }
+        for (int i = 0; i < 16; i++) {
+            try { Thread.sleep(i == 0 ? 450 : 300); } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            AdbClient tcp = s.tryConnectTcpSilent(targetPort);
+            if (tcp != null) {
+                switchToTcpChannel(c, s, targetPort, tcp);
+                Log.i(TAG, "tcpip:" + targetPort + " 静默认证成功（第 " + (i + 1)
+                        + " 次探测），已切到持久本地 ADB 通道");
+                return true;
+            }
+        }
+
+        // 兜底：若该 ROM 拒绝了 5555 或未静默放行，重发现新的无线 TLS 端口并保持无线通道可用
+        Log.w(TAG, "tcpip:" + targetPort + " 未在 5 秒内静默就绪，回退保持无线 TLS 通道");
+        int freshWifi = s.rediscoverConnectPort();
+        if (freshWifi >= PORT_MIN) {
+            enableWireless(c, freshWifi);
+        }
+        return false;
+    }
+
+    /** 供常驻服务在空闲时把旧版遗留的无线 TLS 会话一次性静默升级为持久 tcpip:5555。 */
+    public static void promoteIfWirelessIdle(android.content.Context ctx) {
+        if (idlePromoteTried || compilingPkg != null) return;
+        AdbService s = shared;
+        if (s == null || !s.tlsMode || ctx == null) return;
+        if (ShizukuShell.active() || RootShell.active()) return;
+        idlePromoteTried = true;
+        final android.content.Context app = ctx.getApplicationContext() != null
+                ? ctx.getApplicationContext() : ctx;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    promoteWirelessToTcpip(app);
+                } catch (Throwable t) {
+                    Log.w(TAG, "后台升级 tcpip 异常: " + t);
+                }
+            }
+        }, "tcpip-promote").start();
+    }
+
+    private AdbClient tryConnectTcpSilent(int tcpPort) {
+        AdbClient c = new AdbClient(log);
+        try {
+            applyTcpKeys(c);
+            c.connect(HOST, tcpPort, false);
+            return c;
+        } catch (Throwable ignored) {
+            try { c.close(); } catch (Throwable ignored2) { }
+            return null;
+        }
+    }
+
+    private static void switchToTcpChannel(android.content.Context c, AdbService s,
+                                           int tcpPort, AdbClient liveConn) {
+        synchronized (s.lock) {
+            s.drop();
+            s.tlsMode = false;
+            s.port = tcpPort;
+            s.conn = liveConn;
+        }
+        try {
+            c.getSharedPreferences("app", 0).edit()
+                    .putBoolean("adb_tls", false)
+                    .putBoolean("adb_pair_ok", true)
+                    .putInt("tcp_port", tcpPort)
+                    .putInt("adb_port", tcpPort)
+                    .putString("execChannel", "adb")
+                    .commit();
+        } catch (Throwable ignored) { }
     }
 
     /**
@@ -408,7 +625,7 @@ public class AdbService {
         }
     }
 
-    /** 关掉无线调试模式，回到 5555 明文（USB tcpip）。 */
+    /** 关掉无线调试模式，回到 5555 明文（USB / 已升级的 tcpip）。 */
     public static void disableWireless(android.content.Context ctx) {
         android.content.Context c = ctx.getApplicationContext() != null
                 ? ctx.getApplicationContext() : ctx;
@@ -418,6 +635,8 @@ public class AdbService {
         AdbService s = shared;
         if (s != null) {
             s.tlsMode = false;
+            int tp = s.tcpPort();
+            s.port = (tp >= PORT_MIN && tp <= PORT_MAX) ? tp : 5555;
             synchronized (s.lock) { s.drop(); }
         }
     }
@@ -429,13 +648,19 @@ public class AdbService {
         }
         // 🔴 pty 属于另一把锁：持 lock 无条件关会在别的线程 pty.exec() 中途掐断会话，
         //    命令可能已经执行却被判失败，而按设计写命令不重试 —— 等于静默漏执行。
-        //    锁序固定为 lock → ptyLock（execPty 全程不碰 lock），不会死锁。
+        //    锁序固定为 lock → ptyLock → slowLock → longLock（三者内部均不碰 lock），不会死锁。
         synchronized (ptyLock) { closePtyQuiet(); }
-        // 换端口/切通道后重查询连接同样要断，否则会继续连在旧端口上
+        // 换端口/切通道后重查询连接与长连接同样要断，否则会继续连在旧端口/旧协议上
         synchronized (slowLock) {
             if (slowConn != null) {
                 try { slowConn.close(); } catch (Throwable ignored) { }
                 slowConn = null;
+            }
+        }
+        synchronized (longLock) {
+            if (longConn != null) {
+                try { longConn.close(); } catch (Throwable ignored) { }
+                longConn = null;
             }
         }
     }
@@ -690,7 +915,22 @@ public class AdbService {
     private AdbClient slowConn;
     private final Object slowLock = new Object();
 
+    /** 给外部（如 aotsync 等只读重查询）用的独立重查询入口，不与 AOT 编译抢 longLock。 */
+    public String shellSlow(String cmd, int timeoutMs) {
+        try {
+            return shSlow(cmd, timeoutMs);
+        } catch (Exception e) {
+            return "ERR: " + e;
+        }
+    }
+
     private String shSlow(String cmd, int timeoutMs) throws Exception {
+        if (ShizukuShell.active()) {
+            return ShizukuShell.run(cmd, timeoutMs);
+        }
+        if (RootShell.active()) {
+            return RootShell.run(cmd, timeoutMs);
+        }
         synchronized (slowLock) {
             if (slowConn == null || !slowConn.isConnected()) {
                 if (slowConn != null) {
@@ -703,11 +943,11 @@ public class AdbService {
                             ? tlsDir : new java.io.File(appCtx.getFilesDir(), "pair");
                     c.connectTls(dir, HOST, port);
                 } else {
-                    c.applyKey(key);
+                    applyTcpKeys(c);
                     c.connect(HOST, port);
                 }
                 slowConn = c;
-                Log.i(TAG, "重查询连接建立 port=" + port);
+                Log.i(TAG, "重查询连接建立 port=" + port + " tls=" + tlsMode);
             }
             try {
                 return slowConn.shell(cmd, timeoutMs, false);
@@ -720,7 +960,7 @@ public class AdbService {
         }
     }
 
-    /** 给外部（自更新流程）用的长命令入口，走同一套连接和超时。 */
+    /** 给外部（自更新流程、AOT 保持等）用的长命令入口，走同一套连接和超时。 */
     public String shellLong(String cmd) {
         try {
             return shLong(cmd);
@@ -743,11 +983,36 @@ public class AdbService {
                     longConn = null;
                 }
                 AdbClient c = new AdbClient(log);
-                c.applyKey(key);
-                c.connect(HOST, port);
+                if (tlsMode) {
+                    java.io.File dir = tlsDir != null
+                            ? tlsDir : new java.io.File(appCtx.getFilesDir(), "pair");
+                    try {
+                        c.connectTls(dir, HOST, port);
+                    } catch (Exception first) {
+                        try { c.close(); } catch (Throwable ignored) { }
+                        int fresh = rediscoverConnectPort();
+                        if (fresh < PORT_MIN || fresh == port) throw first;
+                        port = fresh;
+                        try {
+                            appCtx.getSharedPreferences("app", 0).edit()
+                                    .putInt("wifi_port", fresh).commit();
+                        } catch (Throwable ignored) { }
+                        c = new AdbClient(log);
+                        c.connectTls(dir, HOST, fresh);
+                    }
+                } else {
+                    applyTcpKeys(c);
+                    c.connect(HOST, port);
+                }
                 longConn = c;
             }
-            return longConn.shell(cmd, 0, false);
+            try {
+                return longConn.shell(cmd, 0, false);
+            } catch (Exception e) {
+                try { longConn.close(); } catch (Throwable ignored) { }
+                longConn = null;
+                throw e;
+            }
         }
     }
 

@@ -9,7 +9,7 @@
 <h1 align="center">Mine App · 应用管理器</h1>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-5.5.2-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-5.5.3-0F6E56">
   <img alt="APK" src="https://img.shields.io/badge/APK-714%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
@@ -210,8 +210,8 @@ App 连的是**本机 5555 端口的 adbd**（同时也支持自定义其他端�
 
 新安装后首屏红框会给出两条首次授权路径：
 
-1. **推荐：开启无障碍**。在系统设置中启用「MineApp无障碍」，返回 App 后即可在手机内自动完成无线调试配对。
-   只需连接任意 WLAN 或外部热点，**不需要外网**；协议只使用本机回环和局域网 mDNS。
+1. **推荐：开启无障碍**。在系统设置中启用「MineApp无障碍」，返回 App 后即可在手机内自动完成无线调试配对，并在已授权后自动开启本地 `tcpip:5555` 持久通道（之后即使系统自动关闭无线调试、断开 Wi-Fi 甚至回收无障碍，仍保持在线直到手机重启）。
+   配对阶段只需连接任意 WLAN 或外部热点，**不需要外网**；协议只使用本机回环和局域网 mDNS。
 2. **电脑授权：`adb tcpip 5555`**。不方便开启无障碍时，用数据线连接电脑执行首屏给出的命令。
 
 Wi-Fi 总开关只打开但尚未连上任何 AP（或仅开启本机个人热点）时，Android 系统不会启用无线调试；未连入 WLAN 时首屏会直接提示并提供一键跳转「打开 WLAN 设置」。

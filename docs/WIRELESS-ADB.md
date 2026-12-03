@@ -521,3 +521,13 @@ Java 状态字段增加 `wireless_supported`；前端在
    - Toast 改为 10 秒间隔、每阶段最多 3 次，避免触发 Android 14–17 / HyperOS 的 Toast 配额拦截。
 4. **首屏与回切提速（`/proc/<pid>/stat` 批量读取）**：
    - 将 `AdbService` 中旧的 `for f in /proc/[0-9]*/stat; do cat $f; done`（对全机数百进程逐个 fork `cat`，耗时 18~25 秒且绕过 `PTY_BLOCK("cat /proc")` 堵死 `ptyLock`，拖慢配对后的 `am start` 拉回前台）改为按 `pkgByPid` 每 150 个 PID 单次 `cat /proc/<pid>/stat ... 2>/dev/null; true`，直接命中 `PTY_BLOCK` 走普通连接，回切前台耗时在 MI 8 Lite / Android 17 上从 41.5s 降至 6.3s。
+
+### 7.20 5.5.3 无线配对自动升级 `tcpip:5555` 与 AOT 批量同步修复
+
+1. **无线配对自动持久化（`tcpip:5555`，零 Root · 零弹窗）**：
+   - 痛点：HyperOS/MIUI 与部分 Android ROM 会在换网、熄屏或空闲后自动关闭无线调试（`adb_wifi_enabled = 0`）；同时旧版 `enableWireless()` 漏写 `execChannel = "wifi"`，重进 App 时 `Bridge.syncChannel()` 会直接调 `disableWireless()` 踢回未开启的 5555。
+   - 方案：`AdbClient` 新增协议级 `tcpip(port)`（经已认证无线 TLS 连接直接发 `A_OPEN("tcpip:5555\0")` 给 `adbd`，无需 Root）与双密钥静默认证（`allowPrompt = false`）；`AdbKey.loadKeyMaterial()` 导出 SPAKE2 已写入设备 `/data/misc/adb/adb_keys` 的 `files/pair/adb_key.der`，在配对成功后由 `AdbService.promoteWirelessToTcpip()` 自动开启 `127.0.0.1:5555`、零弹窗静默握手通过后切入持久本地 ADB 通道（即使后续无线调试关闭、Wi-Fi 断开、无障碍被回收仍持续在线直到重启；同时 `KeepAliveService` 也会在空闲时为从旧版升级的无线 TLS 会话自动补升）。若极少数 ROM 不放行 `5555`，则无损回退无线 TLS 并持久化 `execChannel = "wifi"`。
+2. **无线模式长连接与 AOT 全量同步修复**：
+   - 修复 `AdbService.shLong()` 遗漏 `if (tlsMode)`（导致无线模式下 `/api/aotsync`、`setAot()`、后台 AOT 保持与自更新全部误用明文连 TLS 端口失败）及 `drop()` 未关闭 `longConn` 的缺陷；
+   - `Bridge.aotsync()` 改走独立重查询通道 `shellSlow`、拉取全部 `[status=...]` 并在失败时显式返回 `{"__err":true}`；前端 `load()` 不再在 `adb_ok === false` 时提前锁死 `aotSynced = true`，重装/换版后连通即自动恢复全部已编译 AOT 开关；
+   - 同步修复 `MainActivity.healA11yBinding()` 遗留的旧类名 `A11yService`（更正为 `MineAppAccessibilityService`）。

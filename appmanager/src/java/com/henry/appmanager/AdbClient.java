@@ -78,6 +78,8 @@ public class AdbClient {
     private byte[] pubBlob;
     private String pubComment = "app@android";
     private String pubStr;   // 含注释的完整公钥串，优先使用
+    /** 备用密钥（如历史 USB 授权过的 adbkey.pk8）：首把私钥未被信任时，发公钥弹窗前先静默试第二把 */
+    private KeyMaterial altKey;
 
     public AdbClient(Log log) { this.log = log; }
 
@@ -148,9 +150,19 @@ public class AdbClient {
     // ---------- 连接与认证 ----------
 
     public void connect(String host, int port) throws Exception {
+        connect(host, port, true);
+    }
+
+    /**
+     * 明文 ADB（如 127.0.0.1:5555）连接与 RSA 认证。
+     *
+     * @param allowPrompt false 表示静默探针：若已有私钥都未被设备信任，直接抛 AuthPendingException，
+     *                    绝不发送 AUTH_RSAPUBLICKEY 触发系统授权弹窗。
+     */
+    public void connect(String host, int port, boolean allowPrompt) throws Exception {
         nextLocalId = 1;
         socket = new Socket();
-        socket.connect(new InetSocketAddress(host, port), 5000);
+        socket.connect(new InetSocketAddress(host, port), allowPrompt ? 5000 : 1500);
         socket.setTcpNoDelay(true);
         in = socket.getInputStream();
         out = socket.getOutputStream();
@@ -160,13 +172,14 @@ public class AdbClient {
         log.line("已发送 CNXN (version=0x01000000)");
 
         boolean sentSig = false;
+        boolean sentAltSig = false;
         boolean sentPub = false;
         while (true) {
             // 等用户点「允许」需要留点时间，但 60 秒太久 ——
             // 弹窗没弹出来时（典型：adb tcpip 之后授权失效），
             // 界面会一直转圈将近一分钟才肯说「未连接」，看着像卡死。
-            // 20 秒足够正常人找到手机并点一下。
-            socket.setSoTimeout(20000);
+            // 20 秒足够正常人找到手机并点一下；静默探针 4 秒足矣。
+            socket.setSoTimeout(allowPrompt ? 20000 : 4000);
             Msg m;
             try {
                 m = read();
@@ -186,11 +199,19 @@ public class AdbClient {
             }
             if (m.cmd == A_AUTH) {
                 if (m.arg0 == AUTH_TOKEN) {
-                    if (!sentSig) {
-                        byte[] sig = sign(m.data);
+                    if (!sentSig && priv != null) {
+                        byte[] sig = signWith(priv, m.data);
                         send(A_AUTH, AUTH_SIGNATURE, 0, sig);
                         sentSig = true;
                         log.line("已发送签名 (" + sig.length + " 字节)，等待设备校验");
+                    } else if (!sentAltSig && altKey != null && altKey.priv != null
+                            && altKey.priv != priv) {
+                        byte[] sig = signWith(altKey.priv, m.data);
+                        send(A_AUTH, AUTH_SIGNATURE, 0, sig);
+                        sentAltSig = true;
+                        log.line("已发送备用密钥签名 (" + sig.length + " 字节)，等待设备校验");
+                    } else if (!allowPrompt) {
+                        throw new AuthPendingException("现有密钥未被信任（静默模式不弹框）");
                     } else if (!sentPub) {
                         String pk = (pubStr != null)
                                 ? pubStr
@@ -278,13 +299,53 @@ public class AdbClient {
     };
 
     private byte[] sign(byte[] token) throws Exception {
+        return signWith(priv, token);
+    }
+
+    private byte[] signWith(PrivateKey keyPriv, byte[] token) throws Exception {
         byte[] block = new byte[SHA1_DIGEST_INFO.length + token.length];
         System.arraycopy(SHA1_DIGEST_INFO, 0, block, 0, SHA1_DIGEST_INFO.length);
         System.arraycopy(token, 0, block, SHA1_DIGEST_INFO.length, token.length);
         // 私钥 + PKCS1Padding 的 ENCRYPT_MODE = PKCS#1 v1.5 type-1 填充 + 裸 RSA
         Cipher c = Cipher.getInstance("RSA/ECB/PKCS1Padding");
-        c.init(Cipher.ENCRYPT_MODE, priv);
+        c.init(Cipher.ENCRYPT_MODE, keyPriv);
         return c.doFinal(block);
+    }
+
+    /**
+     * 通过已认证的 ADB 连接（含无线调试 TLS）直接向 adbd 发送协议级 `tcpip:<port>` 服务请求。
+     * 等价于电脑端 `adb tcpip 5555`，由 adbd 自身（无需 Root）设置 service.adb.tcp.port 并重启监听 TCP。
+     * adbd 回写 "restarting in TCP mode port: ..." 后会立即退出重启，因此收到 OKAY/WRTE 后连接关闭属于正常结果。
+     */
+    public String tcpip(int tcpPort) throws Exception {
+        int localId = nextLocalId++;
+        if (nextLocalId > 0x7FFFFFF0) nextLocalId = 1;
+        send(A_OPEN, localId, 0, ("tcpip:" + tcpPort + "\0").getBytes("UTF-8"));
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        int remoteId = 0;
+        socket.setSoTimeout(6000);
+        while (true) {
+            Msg m;
+            try {
+                m = read();
+            } catch (IOException e) {
+                // adbd 执行 tcpip 后会立刻重启断开当前连接；已收到 OKAY 或输出即视为成功发出
+                if (remoteId != 0 || buf.size() > 0) break;
+                throw e;
+            }
+            if (m.cmd == A_OKAY) {
+                if (m.arg1 == localId) remoteId = m.arg0;
+            } else if (m.cmd == A_WRTE) {
+                if (m.arg1 != localId) continue;
+                buf.write(m.data, 0, m.data.length);
+                try { send(A_OKAY, localId, remoteId, EMPTY); } catch (IOException ignored) { break; }
+            } else if (m.cmd == A_CLSE) {
+                if (m.arg1 != localId) continue;
+                try { send(A_CLSE, localId, remoteId, EMPTY); } catch (IOException ignored) { }
+                break;
+            }
+        }
+        return buf.toString("UTF-8").trim();
     }
 
     static String toHex(byte[] d) {
@@ -389,9 +450,14 @@ public class AdbClient {
     }
 
     public void applyKey(KeyMaterial k) {
+        if (k == null) return;
         priv = k.priv;
         pubBlob = k.blob;
         pubStr = k.pubStr;
+    }
+
+    public void applyAltKey(KeyMaterial k) {
+        this.altKey = k;
     }
 
     public boolean isConnected() {

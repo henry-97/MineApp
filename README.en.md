@@ -9,7 +9,7 @@
 <h1 align="center">Mine App · App Manager</h1>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-5.5.2-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-5.5.3-0F6E56">
   <img alt="APK" src="https://img.shields.io/badge/APK-714%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
@@ -234,8 +234,10 @@ it is all taps inside the app, with no PC involved.
 On Android 11 and newer, the first screen also offers an on-device wireless path:
 
 1. **Recommended: enable accessibility** for **MineApp Accessibility**. Return to the app and it
-   will pair Wireless debugging automatically. Any connected WLAN or external hotspot is enough;
-   internet access is not required.
+   will pair Wireless debugging automatically, then immediately promote the session to a persistent
+   local `tcpip:5555` channel without root or PC (staying connected until reboot even if the system
+   later disables Wireless debugging, disconnects Wi-Fi, or unbinds accessibility). Any connected
+   WLAN or external hotspot is enough during pairing; internet access is not required.
 2. **PC authorisation: `adb tcpip 5555`**. Use this if you do not want to enable accessibility.
 
 Android 10 and older do not provide Wireless debugging, so the app hides the on-device pairing
