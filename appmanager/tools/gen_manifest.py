@@ -25,8 +25,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="241"
-    android:versionName="5.3.5">
+    android:versionCode="250"
+    android:versionName="5.5">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -122,7 +122,7 @@ TAIL = '''
         <!-- 无障碍服务：只为「读取桌面控件树」而存在，不订阅事件内容。
              作用是把 uiautomator dump（1.5~3 秒/次）换成直接读节点树（几十毫秒/次）。 -->
         <service
-            android:name="com.henry.appmanager.A11yService"
+            android:name="com.henry.appmanager.MineAppAccessibilityService"
             android:exported="true"
             android:label="@string/a11y_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

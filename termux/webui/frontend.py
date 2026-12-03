@@ -118,6 +118,12 @@ border-radius:10px;background:var(--redbg);border:0.5px solid #eec2c2;line-heigh
 .banner b{font-size:13px;font-weight:600;color:var(--red)}
 .banner .fix{font-size:11.5px;color:var(--ink2);font-family:ui-monospace,monospace;word-break:break-all}
 .banner .guide{font-size:12.5px;color:#185fa5;text-decoration:underline;margin-top:1px}
+.banner-actions{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.banner-act{width:100%;min-height:38px;padding:8px 12px;border-radius:9px;font-size:13px;
+font-weight:500;line-height:1.2;white-space:normal}
+.banner-act.primary{background:#0f6e56;color:#fff;border:0.5px solid #0f6e56}
+.banner-act.pc{background:var(--card);color:var(--ink);border:0.5px solid var(--line)}
+.banner-act code{font-family:ui-monospace,monospace;font-size:12px}
 /* 断连时的安抚说明：跟 hint 同一行距，但不走等宽字体，读起来是「人话」不是命令 */
 .banner .safe{font-size:11.5px;color:var(--ink2);line-height:1.5}
 #battery:active{opacity:.55}
@@ -831,6 +837,16 @@ var I18N = {
     procLoading: '加载中…',
     procNone: '无进程',
     bannerOff: '等待调试通道连接后即可刷新应用列表', bannerOffHint: '手机重启后需在电脑上执行：adb tcpip {p}',
+    bannerFirst: '首次使用：先建立一次调试通道',
+    bannerFirstHint: '推荐开启无障碍，手机内即可自动完成无线 ADB 配对。只需连接任意 WLAN 或热点，无需外网。',
+    bannerLegacy: '此系统不支持无线调试',
+    bannerLegacyHint: 'Android 11 起才提供无线调试。请用数据线连接电脑，执行下面的 adb tcpip 命令。',
+    bannerA11y: '开启无障碍并自动配对',
+    bannerAuto: '无线 ADB 自动配对',
+    bannerA11yPending: '等待无障碍连接…',
+    bannerPc: '电脑授权：adb tcpip {p}',
+    bannerA11yToast: '请在系统设置中开启本应用的无障碍服务，返回后会自动继续配对',
+    bannerA11yNotReady: '无障碍已授权，但服务尚未连接。请稍候，或重新打开本应用再试',
     bannerOffSafe: '已设置的归档与限制依然生效，待方便时再授权即可',
     bannerUnauth: '确认授权中', bannerUnauthHint: '解锁手机，勾选「一律允许使用这台计算机进行调试」再点「允许」',
     bannerOffline: '设备离线', bannerOfflineHint: '重新执行一次：adb tcpip {p}',
@@ -948,7 +964,7 @@ var I18N = {
     idxHintNone: '还没有建立应用索引 —— 查找应用会很慢。<b>点此构建</b>',
     idxHintOff: '不再提示',
     idxUnsupported: '检测到应用查找暂不支持本系统，建议反馈 issue，以便持续更新',
-    idxNeedA11y: '无障碍没能自动开启（当前没有可用的调试通道）：请到系统设置里手动打开「MineApp应用查找」',
+    idxNeedA11y: '无障碍没能自动开启（当前没有可用的调试通道）：请到系统设置里手动打开「MineApp无障碍」',
     idxBridgeErr: '接口未注册：{m}（应用装的是旧版或构建异常，请反馈 issue）',
     idxA11yTitle: '无障碍没能自动开启',
     idxA11yBody: '有调试通道时本应用会自己把无障碍服务绑上，无需手动操作。这一次没成功，通常是三条通道（ADB / 无线 ADB / Root）都还没接通——请先在设置页把通道连上，再回来重试；也可以先走经典方式（模拟操作 + 截图解析），速度会慢不少。',
@@ -1019,6 +1035,16 @@ var I18N = {
     procLoading: 'Loading…',
     procNone: 'No processes',
     bannerOff: 'Waiting for the ADB channel — the list refreshes once connected', bannerOffHint: 'After reboot, run on a PC: adb tcpip {p}',
+    bannerFirst: 'First-time setup: establish a debug channel',
+    bannerFirstHint: 'Recommended: enable accessibility to pair ADB over Wi-Fi entirely on the phone. Any WLAN or hotspot is enough; internet access is not required.',
+    bannerLegacy: 'Wireless debugging is not available on this Android version',
+    bannerLegacyHint: 'Wireless debugging requires Android 11 or newer. Connect a PC with a cable and run the adb tcpip command below.',
+    bannerA11y: 'Enable accessibility and pair',
+    bannerAuto: 'Pair ADB over Wi-Fi',
+    bannerA11yPending: 'Waiting for accessibility…',
+    bannerPc: 'Use a PC: adb tcpip {p}',
+    bannerA11yToast: 'Enable this app under Accessibility settings; pairing will continue automatically when you return.',
+    bannerA11yNotReady: 'Accessibility is enabled, but the service is not connected yet. Wait a moment or reopen the app.',
     bannerOffSafe: 'Your archives and restrictions stay in effect — re-authorise whenever convenient',
     bannerUnauth: 'Authorizing…', bannerUnauthHint: 'Unlock the phone, tick "Always allow from this computer" then tap Allow',
     bannerOffline: 'Device offline', bannerOfflineHint: 'Run again: adb tcpip {p}',
@@ -1134,7 +1160,7 @@ var I18N = {
     idxHintNone: 'No app index yet — lookups will be slow. <b>Tap to build</b>',
     idxHintOff: 'Don\'t show again',
     idxUnsupported: 'App lookup is not supported on this launcher yet — please open an issue so we can add it',
-    idxNeedA11y: 'Accessibility could not be auto-enabled (no working debug channel): open Settings and enable "MineApp应用查找" manually',
+    idxNeedA11y: 'Accessibility could not be auto-enabled (no working debug channel): open Settings and enable "MineApp Accessibility" manually',
     idxBridgeErr: 'Bridge method not exposed: {m} (stale or broken build — please open an issue)',
     idxA11yTitle: 'Accessibility could not be auto-enabled',
     idxA11yBody: 'The app binds the accessibility service itself whenever a debug channel is available — no manual step. This attempt failed, which usually means none of the channels (ADB / wireless ADB / Root) is connected yet. Connect one in Settings and retry, or use the classic path (synthetic input + dump parsing), which is much slower.',
@@ -2214,34 +2240,103 @@ function updateActions(){
   U.disabled = !canUnrestrict;
 }
 
+var pairAfterA11y = false;
+var a11yWaitRunning = false;
+
+function wirelessPairSupported(d){
+  if (d && typeof d.wireless_supported === 'boolean') return d.wireless_supported;
+  var m = navigator.userAgent.match(/Android\s+(\d+)/i);
+  // 没有 Java 状态字段的 Termux 页面也按系统版本降级；未知平台按支持处理。
+  return !m || parseInt(m[1], 10) >= 11;
+}
+
 function updateBanner(d){
   var el = document.getElementById('banner');
   if (!el) return;
   adbOk = d.adb_ok !== false;
   updateActions();
   if (adbOk){ el.style.display = 'none'; el.innerHTML = ''; return; }
-  var st = d.adb_state || '';
-  var title = T('bannerOff');
-  var hint = T2('bannerOffHint', {p: adbPort});
-  if (st === 'unauthorized'){
-    title = T('bannerUnauth');
-    hint = T('bannerUnauthHint');
-  } else if (st === 'offline'){
-    title = T('bannerOffline');
-    hint = T2('bannerOfflineHint', {p: adbPort});
-  } else if (st === 'error'){
-    title = T('bannerErr');
-    hint = T('bannerErrHint');
+  var a11yReady = !!d.a11y_ready;
+  var a11yEnabled = !!d.a11y_enabled;
+  var wirelessSupported = wirelessPairSupported(d);
+  var title = T('bannerFirst');
+  var hint = T('bannerFirstHint');
+  var primary = '';
+  if (!wirelessSupported){
+    title = T('bannerLegacy');
+    hint = T('bannerLegacyHint');
+    pairAfterA11y = false;
+  } else {
+    primary = a11yReady ? T('bannerAuto')
+        : (a11yEnabled ? T('bannerA11yPending') : T('bannerA11y'));
   }
   // 「已设置的归档与限制依然生效」这句必须一直显示 ——
   // 以前 unauthorized / error 时被条件排除了，而「刚装未授权」正好是 unauthorized，
   // 用户最需要知道「不授权也不影响已经设好的东西」，却恰恰看不到这句。
   el.innerHTML = '<b>' + title + '</b><span class="fix">' + hint + '</span>'
     + '<span class="safe">' + T('bannerOffSafe') + '</span>'
-    + '<span class="guide" id="bannerGuide">' + T('bannerGuide') + '</span>';
+    + '<div class="banner-actions">'
+    +   (wirelessSupported
+        ? '<button class="banner-act primary" id="bannerPrimary">' + primary + '</button>'
+        : '')
+    +   '<button class="banner-act pc" id="bannerPc">' + T2('bannerPc', {p: adbPort}) + '</button>'
+    + '</div>';
   el.style.display = 'flex';
-  var g = document.getElementById('bannerGuide');
-  if (g) g.onclick = showGuide;
+  var primaryBtn = document.getElementById('bannerPrimary');
+  if (primaryBtn) primaryBtn.onclick = function(){
+    if (a11yReady){ startPairing(); return; }
+    waitA11yThenPair(12);
+  };
+  var pcBtn = document.getElementById('bannerPc');
+  if (pcBtn) pcBtn.onclick = function(){ pairAfterA11y = false; showGuide(); };
+  if (pairAfterA11y && !document.hidden){
+    if (a11yReady){
+      pairAfterA11y = false;
+      setTimeout(function(){ startPairing(); }, 500);
+    } else {
+      waitA11yThenPair(12);
+    }
+  }
+}
+
+function openA11yForPairing(){
+  a11yWaitRunning = false;
+  pairAfterA11y = true;
+  toast(T('bannerA11yToast'), 6000);
+  fetch('/api/a11ysettings', {method:'POST'});
+}
+
+function waitA11yThenPair(tries){
+  if (a11yWaitRunning) return;
+  a11yWaitRunning = true;
+  pollA11yThenPair(tries);
+}
+
+function pollA11yThenPair(tries){
+  fetch('/api/a11ystate', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (d && d.ready){
+        a11yWaitRunning = false;
+        pairAfterA11y = false;
+        startPairing();
+        return;
+      }
+      if (d && d.enabled && tries > 0){
+        setTimeout(function(){ pollA11yThenPair(tries - 1); }, 500);
+        return;
+      }
+      if (d && d.enabled){
+        a11yWaitRunning = false;
+        toast(T('bannerA11yNotReady'), 7000);
+        return;
+      }
+      openA11yForPairing();
+    })
+    .catch(function(){
+      a11yWaitRunning = false;
+      toast(T('bannerA11yNotReady'), 7000);
+    });
 }
 
 /* ---------------- 列表缓存 ----------------
@@ -2296,7 +2391,7 @@ function applyData(d){
   if (his && his.classList.contains('show')) renderHistory(hisCache);
   if (apps.length) idxReady = !!apps[0].idx_ready;
   idxPartial = !!(d && d.idx_partial);
-  adbPort = (d && d.adb_port) || 5555;
+  adbPort = (d && d.adb_tcp_port) || 5555;
   idxAt = (d && d.idx_at) || 0;
   try { localStorage.setItem('idxAt', String(idxAt)); } catch (e) {}
   updateIdxAt();

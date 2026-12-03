@@ -52,6 +52,7 @@ public class Bridge {
         new Thread(new Runnable() {
             @Override public void run() { fixA11y(2500); }
         }, "a11y-heal").start();
+        cleanupLegacyPackages();       // 清掉历史包及其旧无障碍入口
         reuseChannelAfterMigrate();   // 跨包名升级后把旧通道接回来（见方法注释）
         uninstallOldAfterMigrate();   // 迁移成功后由新包把旧包删掉
         migrateIfNeeded();            // 迁移包：自动把自己换成 .next
@@ -231,11 +232,24 @@ public class Bridge {
         lastA11yFixAt = now;
         try {
             android.content.Context ctx = web.getContext();
-            String comp = ctx.getPackageName() + "/" + A11yService.class.getName();
+            String oldComp = ctx.getPackageName() + "/" + A11yService.class.getName();
+            String comp = ctx.getPackageName() + "/"
+                    + MineAppAccessibilityService.class.getName();
             String cur = service.shellQuick(
                     "settings get secure enabled_accessibility_services", 5000).trim();
             if ("null".equals(cur)) cur = "";
-            if (!cur.contains(comp)) {
+            boolean wasEnabled = cur.contains(comp) || cur.contains(oldComp);
+            if (wasEnabled && !cur.contains(comp)) {
+                java.util.ArrayList<String> kept = new java.util.ArrayList<String>();
+                for (String item : cur.split(":")) {
+                    String v = item.trim();
+                    if (!v.isEmpty() && !v.equals(oldComp)) kept.add(v);
+                }
+                kept.add(comp);
+                cur = android.text.TextUtils.join(":", kept);
+                service.shellQuick("settings put secure enabled_accessibility_services '"
+                        + cur + "'", 5000);
+            } else if (!cur.contains(comp)) {
                 // 追加而不是覆盖：用户可能还开着别的无障碍服务（输入法、手势等）
                 String merged = cur.isEmpty() ? comp : cur + ":" + comp;
                 service.shellQuick("settings put secure enabled_accessibility_services '"
@@ -280,7 +294,14 @@ public class Bridge {
     @JavascriptInterface
     public String wirelessPair() {
         android.content.Context ctx = web.getContext();
-        if (!fixA11y(2500)) {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            return "{\"ok\":false,\"error\":\"wireless_unsupported\"}";
+        }
+        boolean ready = fixA11y(2500);
+        boolean enabled = A11yService.configured(ctx);
+        android.util.Log.i("Bridge", "wirelessPair a11y ready=" + ready
+                + " enabled=" + enabled);
+        if (!ready && !enabled) {
             return "{\"ok\":false,\"error\":\"a11y_off\"}";
         }
         try {
@@ -3478,6 +3499,78 @@ public class Bridge {
         } catch (Throwable ignored) { }
     }
 
+    /**
+     * 清除旧迁移包，避免无障碍设置里残留 "MineApp应用查找" 历史项。
+     *
+     * 只有真正拿到 shell 通道后才动手；没有通道时静默等待，不影响应用启动。
+     */
+    private void cleanupLegacyPackages() {
+        final String[] legacy = {
+                "com.henry.appmanager.next",
+                "com.henry.appmanager.mig1",
+                "com.henry.appmanager.mig2"
+        };
+        final android.content.Context ctx = web.getContext();
+        final android.content.SharedPreferences sp = ctx.getSharedPreferences("app", 0);
+        if (sp.getBoolean("legacy_packages_cleaned", false)) return;
+
+        new Thread(new Runnable() {
+            @Override public void run() {
+                for (int round = 0; round < 20; round++) {
+                    boolean hasChannel = false;
+                    try {
+                        String enabled = service.shellQuick(
+                                "settings get secure enabled_accessibility_services", 5000).trim();
+                        if (!enabled.isEmpty() && !"null".equals(enabled)) {
+                            hasChannel = true;
+                            java.util.ArrayList<String> kept = new java.util.ArrayList<String>();
+                            boolean changed = false;
+                            for (String item : enabled.split(":")) {
+                                String value = item.trim();
+                                boolean old = false;
+                                for (String pkg : legacy) {
+                                    if (value.startsWith(pkg + "/")) {
+                                        old = true;
+                                        break;
+                                    }
+                                }
+                                if (!value.isEmpty()) {
+                                    if (old) changed = true;
+                                    else kept.add(value);
+                                }
+                            }
+                            if (changed) {
+                                service.shellQuick("settings put secure enabled_accessibility_services '"
+                                        + android.text.TextUtils.join(":", kept) + "'", 5000);
+                                android.util.Log.i("Migrate", "已从无障碍列表移除历史包组件");
+                            }
+                        }
+                    } catch (Throwable ignored) { }
+
+                    boolean allGone = true;
+                    for (String pkg : legacy) {
+                        String result = service.shellQuick(
+                                "pm uninstall --user 0 " + pkg, 20000);
+                        if (!result.contains("Success")
+                                && !result.contains("not installed")
+                                && !result.contains("Unknown package")) {
+                            allGone = false;
+                        }
+                    }
+                    if (hasChannel && allGone) {
+                        sp.edit().putBoolean("legacy_packages_cleaned", true).apply();
+                        android.util.Log.i("Migrate", "历史迁移包清理完成");
+                        return;
+                    }
+                    try { Thread.sleep(3000); } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+        }, "legacy-package-cleanup").start();
+    }
+
     /** 真正去弹 Shizuku 授权框（调用前请自行确认 alive 且未授权） */
     private void requestShizukuPermission() {
         if (permListener == null) {
@@ -3871,6 +3964,28 @@ public class Bridge {
         });
     }
 
+    /** 轻量查询无障碍状态：系统已配置 / 服务已连接。 */
+    @JavascriptInterface
+    public void a11ystate(int id, String arg) {
+        JSONObject o = new JSONObject();
+        try {
+            android.content.Context ctx = web.getContext();
+            boolean enabled = A11yService.configured(ctx);
+            boolean ready = A11yService.ready();
+            o.put("ok", true);
+            o.put("enabled", enabled);
+            o.put("ready", ready);
+            android.util.Log.i("Bridge", "a11ystate enabled=" + enabled + " ready=" + ready);
+        } catch (Throwable t) {
+            try {
+                o.put("ok", false);
+                o.put("enabled", false);
+                o.put("ready", false);
+            } catch (Exception ignored) { }
+        }
+        replyNow(id, o.toString());
+    }
+
     /** 跳到系统的无障碍设置页，让用户手动开启本服务。 */
     @JavascriptInterface
     public void a11ysettings(int id, String arg) {
@@ -3879,13 +3994,15 @@ public class Bridge {
                 android.content.Context ctx = web.getContext();
                 // 类名固定写全限定：多通道版包名被 rename 过，组件名仍是 com.henry.appmanager.*
                 android.content.ComponentName cn = new android.content.ComponentName(
-                        ctx.getPackageName(), "com.henry.appmanager.A11yService");
-                // 优先直达「已下载的应用 → MineApp应用查找」这一页，失败再退回总列表
+                        ctx.getPackageName(), "com.henry.appmanager.MineAppAccessibilityService");
+                // 优先直达「已下载的应用 → MineApp无障碍」这一页，失败再退回总列表
                 try {
                     android.content.Intent it = new android.content.Intent(
                             "android.settings.ACCESSIBILITY_DETAILS_SETTINGS");
                     it.putExtra(android.content.Intent.EXTRA_COMPONENT_NAME, cn);
-                    it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (!(ctx instanceof android.app.Activity)) {
+                        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
                     ctx.startActivity(it);
                     dbg("无障碍设置：已跳到本服务详情页");
                     return;
@@ -3895,7 +4012,9 @@ public class Bridge {
                 try {
                     android.content.Intent it = new android.content.Intent(
                             android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS);
-                    it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (!(ctx instanceof android.app.Activity)) {
+                        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
                     ctx.startActivity(it);
                 } catch (Throwable e) {
                     dbg("打开无障碍设置失败: " + e);
@@ -4160,16 +4279,16 @@ public class Bridge {
 
     @JavascriptInterface
     public void update(int id, String arg) {
-        // 5.3 起不再按 tag 前缀挑发行通道、也不比较多次 Release ——
-        // 只问一句「我这档标签下面最新的 Release 是什么版本」，标签见 updateTag()。
+        // 5.5 直接发行：从 Release 列表里挑最新的 version tag，再按当前包名
+        // 选择对应资产（经典版不能落到 multi 包，反之亦然）。
         dispatchNet(id, new Task() {
             @Override
             public String run() {
                 java.net.HttpURLConnection c = null;
                 try {
                     java.net.URL u = new java.net.URL(
-                            "https://api.github.com/repos/henry-97/MineApp/releases/tags/"
-                            + updateTag());
+                            "https://api.github.com/repos/henry-97/MineApp"
+                            + "/releases?per_page=30");
                     c = (java.net.HttpURLConnection) u.openConnection();
                     c.setConnectTimeout(15000);
                     c.setReadTimeout(15000);
@@ -4178,16 +4297,6 @@ public class Bridge {
                     int code = c.getResponseCode();
 
                     JSONObject o = new JSONObject();
-                    // 404 = 这个标签下还没有 Release（例如 next6x 尚未发布），
-                    // 按「已是最新」处理，不报错
-                    if (code == 404) {
-                        o.put("ok", true);
-                        o.put("tag", "");
-                        o.put("ver", "");
-                        o.put("url", "");
-                        o.put("name", "");
-                        return o.toString();
-                    }
                     if (code != 200) {
                         o.put("ok", false);
                         o.put("code", code);
@@ -4201,31 +4310,40 @@ public class Bridge {
                     while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
                     in.close();
 
-                    JSONObject r = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
+                    org.json.JSONArray arr = new org.json.JSONArray(
+                            new String(bos.toByteArray(), "UTF-8"));
+                    boolean multi = isMulti();
+                    boolean nextLane = web.getContext().getPackageName()
+                            .endsWith(".next");
                     String curVer = "";
                     try {
                         curVer = web.getContext().getPackageManager()
                                 .getPackageInfo(web.getContext().getPackageName(), 0).versionName;
                     } catch (Throwable ignored) { }
 
-                    String ver = verFromRelease(r);
-                    String apk = null;
-                    long size = 0;
-                    org.json.JSONArray assets = r.optJSONArray("assets");
-                    if (assets != null) {
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject a = assets.optJSONObject(i);
-                            if (a == null) continue;
-                            if (!a.optString("name", "").toLowerCase().endsWith(".apk")) continue;
-                            apk = a.optString("browser_download_url");
-                            size = a.optLong("size");
-                            break;
+                    JSONObject latest = null;
+                    String latestVer = "";
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject x = arr.optJSONObject(i);
+                        if (x == null || x.optBoolean("draft")) continue;
+                        if (!multi && x.optBoolean("prerelease")) continue;
+                        String tag = x.optString("tag_name", "");
+                        String v = verOfTag(tag);
+                        // 旧版本仍在用的 next6x 迁移车道：版本号从标题/资产名读。
+                        if (v.length() == 0 && nextLane && "next6x".equals(tag)) {
+                            v = verFromRelease(x);
+                        }
+                        if (v.length() == 0) continue;
+                        if (latest == null || cmpVer(v, latestVer) > 0) {
+                            latest = x;
+                            latestVer = v;
                         }
                     }
 
-                    // 版本读不出、没有 APK、或版本不比当前新 → 一律「已是最新」
-                    if (r.optBoolean("draft") || ver.length() == 0 || apk == null
-                            || cmpVer(ver, curVer) <= 0) {
+                    o.put("ok", true);
+                    if (latest == null
+                            || cmpVer(latestVer, curVer) <= 0
+                            || !hasAssetFor(latest, multi)) {
                         o.put("ok", true);
                         o.put("tag", "");
                         o.put("ver", "");
@@ -4234,9 +4352,26 @@ public class Bridge {
                         return o.toString();
                     }
 
+                    JSONObject r = latest;
+                    String apk = null;
+                    long size = 0;
+                    org.json.JSONArray assets = r.optJSONArray("assets");
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.optJSONObject(i);
+                            if (a == null) continue;
+                            String nm = a.optString("name", "").toLowerCase();
+                            if (!nm.endsWith(".apk")) continue;
+                            if (nm.contains("multi") != multi) continue;
+                            apk = a.optString("browser_download_url");
+                            size = a.optLong("size");
+                            break;
+                        }
+                    }
+
                     o.put("ok", true);
                     o.put("tag", r.optString("tag_name", ""));
-                    o.put("ver", ver);
+                    o.put("ver", latestVer);
                     o.put("url", r.optString("html_url"));
                     o.put("name", r.optString("name"));
                     o.put("apk", apk);
@@ -4256,6 +4391,29 @@ public class Bridge {
                 }
             }
         });
+    }
+
+    /** 从发行 tag 里取版本号：v5.5 → 5.5；迁移 tag 返回空串。 */
+    private static String verOfTag(String tag) {
+        if (tag == null) return "";
+        if (tag.startsWith("v") || tag.startsWith("V")) return tag.substring(1);
+        return "";
+    }
+
+    /**
+     * 统一 Release 里必须按包名选择资产：经典版不能拿 multi，多通道版
+     * 不能拿经典版。找不到对应资产时宁可显示“已是最新”，也不能装错包。
+     */
+    private static boolean hasAssetFor(JSONObject rel, boolean multi) {
+        org.json.JSONArray assets = rel.optJSONArray("assets");
+        if (assets == null) return false;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject a = assets.optJSONObject(i);
+            if (a == null) continue;
+            String nm = a.optString("name", "").toLowerCase();
+            if (nm.endsWith(".apk") && (nm.contains("multi") == multi)) return true;
+        }
+        return false;
     }
 
     /**

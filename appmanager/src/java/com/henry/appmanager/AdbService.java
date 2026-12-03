@@ -320,6 +320,40 @@ public class AdbService {
     }
 
     /**
+     * 配对完成后把用户带回当前 MineApp 包名对应的主界面。
+     *
+     * MIUI 会拦截 AccessibilityService 发起的后台 startActivity，但 shell 通道
+     * 建立后可以执行 `am start`；这里复用当前 AdbService 的单例连接，并只对
+     * “连接尚未就绪”做有限重试，避免把同一条写命令无限重复执行。
+     */
+    public static boolean bringSelfToFront(android.content.Context ctx) {
+        AdbService s = shared;
+        if (s == null || ctx == null) return false;
+        String pkg = ctx.getPackageName();
+        String cmd = "am start -n " + pkg + "/com.henry.appmanager.MainActivity";
+        for (int i = 0; i < 6; i++) {
+            String out = s.shellQuick(cmd, 8000);
+            String text = out == null ? "" : out.trim();
+            if (text.contains("Starting:")
+                    || text.contains("Activity not started")
+                    || text.contains("Warning:")) {
+                Log.i(TAG, "shell 已把 App 拉回前台: " + text.replace('\n', ' '));
+                return true;
+            }
+            if (!text.isEmpty()) {
+                Log.w(TAG, "shell 拉回 App 未确认: " + text.replace('\n', ' '));
+            }
+            try {
+                Thread.sleep(600);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 切到「无线 ADB」通道（TLS）。端口用缓存的 wifi_port；
      * 没缓存就留 0，由 conn() 首次连接时现做一次 mDNS 发现。
      */
@@ -485,7 +519,10 @@ public class AdbService {
         port = p;
         try {
             if (appCtx != null) {
-                appCtx.getSharedPreferences("app", 0).edit().putInt("adb_port", p).apply();
+                appCtx.getSharedPreferences("app", 0).edit()
+                        .putInt("adb_port", p)
+                        .putInt("tcp_port", p)
+                        .apply();
             }
         } catch (Throwable ignored) { }
         if (changed) {
@@ -493,6 +530,22 @@ public class AdbService {
             Log.i(TAG, "端口改为 " + p + "，已断开旧连接");
         }
         return true;
+    }
+
+    /** 明文 adb tcp 端口；无线 TLS 使用动态端口，不能混用这两个值。 */
+    public int tcpPort() {
+        try {
+            if (appCtx != null) {
+                android.content.SharedPreferences sp = appCtx.getSharedPreferences("app", 0);
+                int saved = sp.getInt("tcp_port", -1);
+                if (saved >= PORT_MIN && saved <= PORT_MAX) return saved;
+                // 兼容旧版明文自定义端口。无线模式下 adb_port 可能是动态 TLS 端口，
+                // 绝不能把它显示成电脑要执行的 `adb tcpip` 端口。
+                int legacy = sp.getInt("adb_port", 5555);
+                if (!tlsMode && legacy >= PORT_MIN && legacy <= PORT_MAX) return legacy;
+            }
+        } catch (Throwable ignored) { }
+        return 5555;
     }
 
     /**
@@ -1981,6 +2034,10 @@ public class AdbService {
             out.put("adb_msg", "");
             out.put("adb_port", port);
             out.put("adb_tls", tlsMode);
+            out.put("adb_tcp_port", tcpPort());
+            out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
+            out.put("a11y_ready", A11yService.ready());
+            out.put("a11y_enabled", A11yService.configured(appCtx));
             out.put("idx_at", locIndexAt);
             out.put("idx_partial", locIndexPage > 1);
             out.put("perf", getPerfMode());
@@ -2023,6 +2080,10 @@ public class AdbService {
             out.put("adb_msg", "");
             out.put("adb_port", port);
             out.put("adb_tls", tlsMode);
+            out.put("adb_tcp_port", tcpPort());
+            out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
+            out.put("a11y_ready", A11yService.ready());
+            out.put("a11y_enabled", A11yService.configured(appCtx));
         } catch (Exception ignored) { }
         return out.toString();
     }

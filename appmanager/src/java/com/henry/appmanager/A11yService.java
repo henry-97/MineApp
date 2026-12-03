@@ -2,13 +2,21 @@ package com.henry.appmanager;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.pm.ResolveInfo;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.accessibilityservice.AccessibilityServiceInfo;
 
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -26,11 +34,62 @@ import java.util.concurrent.TimeUnit;
  * 本服务不订阅任何事件内容，只被调用时读一次当前窗口，不做任何存储或上报。
  */
 public class A11yService extends AccessibilityService {
+    private static final String TAG = "MineAppA11y";
     private static volatile A11yService inst;
 
     /** 服务是否已连接（用户在系统设置里打开之后才是 true）。 */
     static boolean ready() {
         return inst != null;
+    }
+
+    /**
+     * 系统设置里是否已经启用本服务。
+     *
+     * 注意：它与 ready() 刻意区分 —— enabled 只代表系统配置已勾选，
+     * 服务进程可能还没完成绑定。
+     */
+    static boolean configured(Context ctx) {
+        String packageName = ctx.getPackageName();
+        String className = MineAppAccessibilityService.class.getName();
+        ComponentName expected = new ComponentName(packageName, className);
+        try {
+            AccessibilityManager am = (AccessibilityManager)
+                    ctx.getSystemService(Context.ACCESSIBILITY_SERVICE);
+            boolean amEnabled = am != null && am.isEnabled();
+            android.util.Log.i(TAG, "configured managerEnabled=" + amEnabled
+                    + " expected=" + expected);
+            if (amEnabled) {
+                List<AccessibilityServiceInfo> list = am.getEnabledAccessibilityServiceList(
+                        AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+                android.util.Log.i(TAG, "configured enabledList=" + list.size());
+                for (AccessibilityServiceInfo info : list) {
+                    ResolveInfo ri = info.getResolveInfo();
+                    if (ri != null && ri.serviceInfo != null) {
+                        ComponentName actual = new ComponentName(
+                                ri.serviceInfo.packageName, ri.serviceInfo.name);
+                        android.util.Log.i(TAG, "configured item id=" + info.getId()
+                                + " actual=" + actual);
+                        if (expected.equals(actual)) return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+
+        // MIUI 某些版本里 AccessibilityManager 列表拿不到完整 resolveInfo，
+        // 但 Secure Settings 保存的组件名是准确的。再做一次字符串级兜底。
+        try {
+            String enabled = Settings.Secure.getString(ctx.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (!TextUtils.isEmpty(enabled)) {
+                TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
+                splitter.setString(enabled);
+                while (splitter.hasNext()) {
+                    ComponentName item = ComponentName.unflattenFromString(splitter.next());
+                    if (expected.equals(item)) return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
     }
 
     @Override public void onServiceConnected() {

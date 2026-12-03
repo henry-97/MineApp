@@ -387,5 +387,108 @@ lock 最长等待     1.84s（启动期自检命令正常串行，不再是 9~15
 （`adb_wifi_enabled` 变回 0、TLS 监听消失），表现为跑一半突然 `ECONNREFUSED`。
 应用侧不能改系统开关，只能靠端口重发现 + 下一次重试恢复。
 
+### 7.13 首次安装：无障碍是手机内配对的入口
+
+新安装同时没有 ADB / Root / Shizuku 时，应用无法自行写 Secure Settings。
+因此首屏红框必须提供两条路径：
+
+1. **开启无障碍**：用户手动启用 `MineAppAccessibilityService` 后，AutoPair 可代点无线调试并读配对码；
+2. **电脑授权**：提示用户在电脑执行 `adb tcpip 5555`。
+
+无障碍显示名固定为 **`MineApp无障碍`**。正式组件名是
+`com.henry.appmanager.MineAppAccessibilityService`；旧 `A11yService` 仅保留为基类。
+
+系统状态分三层：
+
+- `a11y_enabled`：系统设置已经勾选服务；
+- `a11y_ready`：无障碍服务实例已经真正连接；
+- 只有 `a11y_ready=true` 才代表 AutoPair 的 `SvcHolder` 可用。
+
+历史包 `com.henry.appmanager.next / mig1 / mig2` 可能残留旧无障碍项。
+获得 shell 通道后，应移除这些包对应的 `enabled_accessibility_services` 组件并卸载旧包，
+否则 Settings 会持续显示 "MineApp应用查找"。
+
+### 7.14 Wi-Fi 与网络边界
+
+真机与模拟器实测：
+
+| 状态 | 无线调试结果 |
+|---|---|
+| Wi-Fi 关闭 | `adb_wifi_enabled=0`，TLS 监听消失 |
+| Wi-Fi 打开但未连 AP | `adb_wifi_enabled=0`，不能配对 |
+| 已连接 WLAN / 本地热点 | 可以配对和连接，**不要求外网** |
+
+应用自身连接 `127.0.0.1:<动态端口>`，mDNS 也只在局域网内工作。因此：
+
+- 有可用 WLAN：直接配对；
+- 没有可连 WLAN：用另一台手机或电脑开一个**无外网热点**；
+- 无法提供任何 WLAN：只能走电脑 `adb tcpip 5555`、Shizuku 或 Root；
+- 仅打开 Wi-Fi 开关，或尝试让手机连接自己的热点，都不是标准可用路径。
+
+Android 第一次在某个 WLAN 开启无线调试时，还会弹出
+“Allow wireless debugging on this network?”。必须勾选
+“Always allow on this network” 后点 “Allow/允许”。
+
+### 7.15 英文 Settings 与滚动兼容
+
+AOSP 英文 Settings 的文本与 MIUI 中文不同。AutoPair 同时识别：
+
+- `开发者选项` / `Developer options` / `Use developer options`
+- `无线调试` / `Wireless debugging`
+- `使用配对码配对设备` / `Pair device with pairing code`
+- `取消` / `Cancel`、`允许` / `Allow`
+
+AOSP Developer options 的语义滚动有时只成功一次；找不到 Wireless debugging 时，
+AutoPair 会用屏幕上滑手势兜底继续查找（最多 8 次），不再第一屏失败就退出。
+
+### 7.16 无障碍授权页与配对完成后的回切
+
+首屏按钮的行为必须严格按无障碍状态分流：
+
+- `a11y_ready=false`：打开系统无障碍页，让用户启用 `MineApp无障碍`；
+- `a11y_ready=true`：直接进入 AutoPair，不再重复打开无障碍页。
+
+无障碍页由 `MainActivity` 启动时不加 `FLAG_ACTIVITY_NEW_TASK`，让 Settings 压在
+MineApp 当前任务上面；用户开启服务后按返回键会直接回到 App。HyperOS 不允许普通
+应用直接启动 `ACCESSIBILITY_DETAILS_SETTINGS`，失败后回退到无障碍总列表是预期行为。
+
+AutoPair 打开开发者选项时仍使用独立的 Settings 任务，保证跨进程无障碍窗口能稳定
+被读取。配对并切到 `_adb-tls-connect` 动态端口后，MIUI 会拒绝
+`AccessibilityService` 发起的后台 `startActivity`（DeviceGuard：
+`Permission Denied Activity`）。因此回切改为用刚建立的无线 ADB shell 执行：
+
+```text
+am start -n <当前包名>/com.henry.appmanager.MainActivity
+```
+
+主界面 `onResume()` 再触发一次 `load(true)`，刷新调试状态并隐藏首屏红框。
+这套路径已在 HyperOS 15 真机分别验证经典版和多通道版的固定 Java 类名，
+不再依赖后台 Activity 启动权限。
+
+**2026-12-03 回归结果：**
+
+- 真机经典版：无障碍授权后不再回到无障碍页，AutoPair 自动打开无线调试、读取配对码、
+  SPAKE2 配对、切换到动态连接端口，并由无线 shell 将 App 拉回前台；
+- 真机多通道版：安装、冷启动、无障碍绑定正常，独立包名状态未与经典版混用；
+- 模拟器多通道版：历史包 `com.henry.appmanager.next` 的旧
+  `A11yService` 被移出 `enabled_accessibility_services`，旧包被卸载；
+- 模拟器经典版：同包历史上的
+  `com.henry.appmanager/.A11yService` 被替换为
+  `com.henry.appmanager/.MineAppAccessibilityService`。
+
+### 7.17 Android 10 及以下
+
+无线调试是 Android 11（API 30）起才有的系统能力。旧系统即使开启了无障碍，
+也没有“使用配对码配对设备”页面，不能执行 AutoPair。
+
+Java 状态字段增加 `wireless_supported`；前端在
+`Build.VERSION.SDK_INT < 30`（Termux 页面则按 UA 的 Android 主版本）时：
+
+- 隐藏“开启无障碍并自动配对”按钮；
+- 首屏明确提示系统不支持无线调试；
+- 只保留“电脑授权：`adb tcpip {p}`”路径。
+
+`wirelessPair()` 也会直接返回 `wireless_unsupported`，防止旧系统误入 Settings。
+
 
 

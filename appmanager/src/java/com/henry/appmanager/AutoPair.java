@@ -44,6 +44,8 @@ final class AutoPair {
     /** 打开开发者选项的重试：时间与次数 */
     private static long lastOpenDevAt;
     private static int openDevTries;
+    /** 发起配对时的 Activity；重试打开 Settings 时优先复用它，避免退化成 Service 上下文。 */
+    private static Context launchCtx;
 
     private static final android.os.Handler H =
             new android.os.Handler(android.os.Looper.getMainLooper());
@@ -75,6 +77,7 @@ final class AutoPair {
 
     /** 由 App 内按钮调用：跳到开发者选项并把状态机挂起来 */
     static void start(Context ctx) {
+        launchCtx = ctx;
         state = State.OPEN_DEV;
         lastActionAt = 0;
         deadline = System.currentTimeMillis() + 120000;
@@ -100,7 +103,9 @@ final class AutoPair {
     private static void openDevSettings(Context ctx) {
         try {
             Intent i = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // 独立 Settings 任务在 HyperOS 上更可靠：跨进程页面会被无障碍事件
+            // 正常识别；配对完成后由 shell `am start` 把 App 拉回前台。
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             ctx.startActivity(i);
             Log.i(TAG, "已请求打开开发者选项");
         } catch (Throwable t) {
@@ -118,11 +123,13 @@ final class AutoPair {
         try {
             switch (state) {
                 case OPEN_DEV:
-                    if (has(root, "使用配对码配对设备")) {           // 已经停在无线调试页
+                    if (findAny(root, "使用配对码配对设备",
+                            "Pair device with pairing code") != null) { // 已经停在无线调试页
                         state = State.WIRELESS_CLICKED;
                         break;
                     }
-                    if (has(root, "开发者选项")) {
+                    if (hasAny(root, "开发者选项", "Developer options",
+                            "Use developer options")) {
                         state = State.DEV_SCAN;
                         Log.i(TAG, "已进入开发者选项，开始找无线调试");
                         break;
@@ -136,18 +143,19 @@ final class AutoPair {
                         openDevTries++;
                         lastOpenDevAt = now;
                         Log.i(TAG, "还没进开发者选项，第 " + openDevTries + " 次重试打开");
-                        openDevSettings(svc);
+                        openDevSettings(launchCtx != null ? launchCtx : svc);
                     }
                     break;
 
                 case DEV_SCAN: {
-                    AccessibilityNodeInfo w = find(root, "无线调试");
+                    AccessibilityNodeInfo w = findAny(root, "无线调试", "Wireless debugging",
+                            "Wireless Debugging");
                     if (w != null) {
                         lastActionAt = now;
                         Log.i(TAG, "找到无线调试，点击");
                         if (click(svc, w)) state = State.WIRELESS_CLICKED;
                         else fail(svc, "无线调试节点点不动");
-                    } else if (scrollTries < 6 && scroll(root)) {
+                    } else if (scrollTries < 8 && scroll(svc, root)) {
                         scrollTries++;
                         lastActionAt = now;
                         Log.i(TAG, "没看到无线调试，向下滚动第 " + scrollTries + " 次");
@@ -158,8 +166,10 @@ final class AutoPair {
                 }
 
                 case WIRELESS_CLICKED: {
+                    if (handleWifiDebuggingConsent(svc, root)) break;
                     // 上一轮关闭失败时对话框可能还开着，挡着后面的配对入口，先清掉
-                    if (has(root, "WLAN 配对码")) {
+                    if (hasAny(root, "WLAN 配对码", "Wi-Fi pairing code",
+                            "Wi‑Fi pairing code")) {
                         lastActionAt = now;
                         Log.i(TAG, "配对对话框仍开着，先关掉");
                         dismissPairDialog(svc, root);
@@ -175,7 +185,8 @@ final class AutoPair {
                         if (!click(svc, sw)) fail(svc, "无线调试开关点不动");
                         break;
                     }
-                    AccessibilityNodeInfo p = find(root, "使用配对码配对设备");
+                    AccessibilityNodeInfo p = findAny(root, "使用配对码配对设备",
+                            "Pair device with pairing code");
                     if (p != null) {
                         lastActionAt = now;
                         Log.i(TAG, "找到配对码入口，点击（第 " + (pairRetries + 1) + " 次）");
@@ -189,7 +200,8 @@ final class AutoPair {
                     }
                     // 既没配对入口也没开关：说明不在无线调试子页（典型是关闭对话框时
                     // 返回键退过头，退回了「开发者选项」主页面）→ 重新进入
-                    AccessibilityNodeInfo w = find(root, "无线调试");
+                    AccessibilityNodeInfo w = findAny(root, "无线调试", "Wireless debugging",
+                            "Wireless Debugging");
                     if (w != null) {
                         lastActionAt = now;
                         Log.i(TAG, "不在无线调试子页，重新进入");
@@ -264,10 +276,10 @@ final class AutoPair {
                 }
                 if (err == null) {
                     Log.i(TAG, "配对成功，开始发现连接端口");
-                    discoverConnectPort(SvcHolder.svc);
+                    discoverConnectPort(launchCtx != null ? launchCtx : SvcHolder.svc);
                 } else {
                     Log.e(TAG, "配对失败: " + err);
-                    backToApp(SvcHolder.svc, err);
+                    backToApp(launchCtx != null ? launchCtx : SvcHolder.svc, err);
                 }
             }
         }).start();
@@ -294,11 +306,69 @@ final class AutoPair {
     }
 
     private static void backToApp(Context ctx, String err) {
+        // MIUI 会拒绝 AccessibilityService 的后台 startActivity（日志里是
+        // DeviceGuard: Permission Denied Activity）。配对后无线 ADB 通道已建立，
+        // 优先用同一 AdbService 实例执行 shell `am start`，它不受该限制。
+        if (AdbService.bringSelfToFront(ctx)) {
+            return;
+        }
+        final AccessibilityService svc = SvcHolder.svc;
+        if (svc != null) {
+            H.post(new Runnable() {
+                @Override public void run() {
+                    popSettingsToApp(svc, ctx, err, 0);
+                }
+            });
+            return;
+        }
+        launchApp(ctx, err);
+    }
+
+    private static void popSettingsToApp(final AccessibilityService svc, final Context ctx,
+                                         final String err, final int attempt) {
+        if (attempt >= 4 || svc == null) {
+            launchApp(ctx, err);
+            return;
+        }
+        AccessibilityNodeInfo root = null;
+        try {
+            root = svc.getRootInActiveWindow();
+        } catch (Throwable ignored) { }
+        String pkg = root == null || root.getPackageName() == null
+                ? "" : root.getPackageName().toString();
+        if (ctx != null && ctx.getPackageName().equals(pkg)) {
+            return;
+        }
+        if ("com.android.settings".equals(pkg)
+                || pkg.contains("permissioncontroller")) {
+            try {
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+            } catch (Throwable ignored) {
+                launchApp(ctx, err);
+                return;
+            }
+            H.postDelayed(new Runnable() {
+                @Override public void run() {
+                    popSettingsToApp(svc, ctx, err, attempt + 1);
+                }
+            }, 700);
+            return;
+        }
+        // 不在 Settings 中（例如已经回到桌面）时，最后才尝试启动 Activity。
+        launchApp(ctx, err);
+    }
+
+    private static void launchApp(Context ctx, String err) {
         try {
             Intent i = new Intent(ctx, MainActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            if (!(ctx instanceof android.app.Activity)) {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            }
             i.putExtra("pairResult", err == null ? "OK" : err);
             ctx.startActivity(i);
+            Log.i(TAG, "已请求回到 MineApp");
         } catch (Throwable t) {
             Log.e(TAG, "回切失败: " + t);
         }
@@ -315,7 +385,7 @@ final class AutoPair {
      * 不在这里验证结果——下一轮 tick 会用「WLAN 配对码」是否还在来判断。
      */
     private static void dismissPairDialog(AccessibilityService svc, AccessibilityNodeInfo root) {
-        AccessibilityNodeInfo cancel = find(root, "取消");
+        AccessibilityNodeInfo cancel = findAny(root, "取消", "Cancel");
         if (cancel != null && click(svc, cancel)) {
             Log.i(TAG, "已点「取消」关闭对话框");
             return;
@@ -328,10 +398,82 @@ final class AutoPair {
         }
     }
 
+    /**
+     * Android 11+ 第一次在某个 WLAN 打开无线调试时会弹网络授权框：
+     * "Allow wireless debugging on this network?" + "Always allow on this network".
+     * 不处理这个框，总开关永远保持关闭。
+     */
+    private static boolean handleWifiDebuggingConsent(
+            AccessibilityService svc, AccessibilityNodeInfo root) {
+        boolean looksLikeConsent = hasAny(root,
+                "Allow wireless debugging on this network?",
+                "允许在此网络上进行无线调试吗？",
+                "是否允许在此网络上进行无线调试？",
+                "要在此网络上允许无线调试吗？",
+                "是否允许在此 WLAN 网络上进行无线调试？");
+        if (!looksLikeConsent
+                && !(has(root, "无线调试") && has(root, "网络")
+                        && findButton(root, "允许") != null)) {
+            return false;
+        }
+
+        AccessibilityNodeInfo always = findAny(root,
+                "Always allow on this network",
+                "始终允许在此网络上",
+                "始终允许连接此网络");
+        if (always != null) {
+            AccessibilityNodeInfo target = findCheckable(always);
+            if (target != null && !target.isChecked()) click(svc, target);
+            else if (target == null) click(svc, always);
+        }
+
+        AccessibilityNodeInfo allow = findButton(root, "Allow", "允许");
+        if (allow == null) return false;
+        return click(svc, allow);
+    }
+
     // ---- 节点工具 ----
 
     private static boolean has(AccessibilityNodeInfo root, String text) {
         return find(root, text) != null;
+    }
+
+    private static boolean hasAny(AccessibilityNodeInfo root, String... texts) {
+        return findAny(root, texts) != null;
+    }
+
+    private static AccessibilityNodeInfo findAny(AccessibilityNodeInfo root, String... texts) {
+        for (String text : texts) {
+            AccessibilityNodeInfo n = find(root, text);
+            if (n != null) return n;
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo findCheckable(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo n = node;
+        for (int i = 0; i < 5 && n != null; i++) {
+            if (n.isCheckable()) return n;
+            n = n.getParent();
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo findButton(AccessibilityNodeInfo node, String... labels) {
+        if (node == null) return null;
+        CharSequence cls = node.getClassName();
+        CharSequence text = node.getText();
+        if (cls != null && cls.toString().contains("Button") && text != null) {
+            String value = text.toString().trim();
+            for (String label : labels) {
+                if (value.equals(label)) return node;
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo result = findButton(node.getChild(i), labels);
+            if (result != null) return result;
+        }
+        return null;
     }
 
     /** 找无线调试的总开关：系统设置里是一个 android.widget.Switch（checkable=true）。 */
@@ -391,9 +533,32 @@ final class AutoPair {
         }
     }
 
-    private static boolean scroll(AccessibilityNodeInfo root) {
+    private static boolean scroll(AccessibilityService svc, AccessibilityNodeInfo root) {
         AccessibilityNodeInfo s = findScrollable(root);
-        return s != null && s.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        if (s != null && s.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+            return true;
+        }
+        // AOSP Settings 的滚动容器有时不暴露可执行 ACTION_SCROLL_FORWARD，
+        // 用一次屏幕滑动手势兜底；MIUI 仍优先走上面的语义滚动。
+        if (svc == null) return false;
+        try {
+            android.util.DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+            float x = dm.widthPixels * 0.5f;
+            float y1 = dm.heightPixels * 0.78f;
+            float y2 = dm.heightPixels * 0.28f;
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(x, y1);
+            path.lineTo(x, y2);
+            android.accessibilityservice.GestureDescription.StrokeDescription stroke =
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(
+                            path, 0, 550);
+            android.accessibilityservice.GestureDescription gd =
+                    new android.accessibilityservice.GestureDescription.Builder()
+                            .addStroke(stroke).build();
+            return svc.dispatchGesture(gd, null, null);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static AccessibilityNodeInfo findScrollable(AccessibilityNodeInfo node) {

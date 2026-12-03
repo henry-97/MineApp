@@ -411,6 +411,18 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Bridge.FOREGROUND = true;
+        // 配对完成后从 Settings 返回时，页面可能仍是旧的“调试未连接”状态。
+        // 这里主动拉一次列表；onCreate 初次启动时 web/bridge 尚未准备好，判空跳过。
+        if (web != null && bridge != null) {
+            web.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (web != null) {
+                        web.evaluateJavascript(
+                                "(typeof load === 'function') && load(true)", null);
+                    }
+                }
+            }, 500);
+        }
     }
 
     @Override
