@@ -27,7 +27,7 @@
 
 ### 双机实测验证（全程零 Root 依赖 · 零人工干预）
 
-- **主力机（Redmi Note 12 Turbo / `23049RAD8C`，HyperOS OS3.0 / Android 15，未 Root 零售机）**：全功能版从 `adb_wifi_enabled = 0` 一键配对，6.0 秒配对成功、7.0 秒建立无线 PTY、9.7 秒自动补做原有 64 条限制并拉回前台，完整加载 603 个应用（原有归档/限制配置完整保留），0 崩溃、0 Toast 配额拦截；
+- **主力机（Redmi Note 12 Turbo / `23049RAD8C`，HyperOS OS3.0 / Android 15，未 Root 零售机）**：多通道版从 `adb_wifi_enabled = 0` 一键配对，6.0 秒配对成功、7.0 秒建立无线 PTY、9.7 秒自动补做原有 64 条限制并拉回前台，完整加载 603 个应用（原有归档/限制配置完整保留），0 崩溃、0 Toast 配额拦截；
 - **备用机（MI 8 Lite / `platina`，crDroid 13.1 / Android 17）**：经典版（编译期剥离全部 Root/Shizuku 代码）从 `adb_wifi_enabled = 0` 一键配对，6.0 秒配对成功、6.3 秒建立无线 PTY 并以 90ms 延迟立即拉回前台（总计 6.34 秒），14 秒内渲染全部 410 应用且 CPU 排行校验一致，0 慢命令、0 排队超时、0 崩溃；
 - **未连 Wi-Fi 预检**：关闭 Wi-Fi 时首屏正确展示「请先连接任意 WLAN 或外部热点（无需外网）」与「打开 WLAN 设置」入口；
 - **构建与静态检查**：`py_compile`、JS 接口注解检查（46 个）、前端脚本语法检查、`git diff --check`、双版本构建、`aapt2 dump badging`（`versionCode 252 / 5.5.2`）与 `apksigner verify` 全部通过。
