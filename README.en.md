@@ -9,8 +9,8 @@
 <h1 align="center">Mine App · App Manager</h1>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-5.5-0F6E56">
-  <img alt="APK" src="https://img.shields.io/badge/APK-706%20KB-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-5.5.1-0F6E56">
+  <img alt="APK" src="https://img.shields.io/badge/APK-710%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-0F6E56">
@@ -52,7 +52,7 @@ that single `adb tcpip` keeps working. After a reboot, every restriction stays i
 you re-authorise — you just cannot refresh the app list until you run it once more at your convenience,
 **so rebooting often is nothing to worry about**.
 
-**One app, and that is the whole setup.** A single 706 KB APK with zero third-party dependencies:
+**One app, and that is the whole setup.** A single 710 KB APK with zero third-party dependencies:
 no Shizuku, no Ice Box, no Hail, no third-party daemon, no extra permissions — just one ongoing notification that shows battery and memory.
 
 <p align="center">
@@ -221,7 +221,7 @@ Versions are kept in sync with [GitHub Releases](https://github.com/henry-97/Min
 
 ## Install
 
-1. Grab the right APK (~706 KB) from [the official site](https://www.mineapp.download/) or [Releases](https://github.com/henry-97/MineApp/releases):
+1. Grab the right APK (~710 KB) from [the official site](https://www.mineapp.download/) or [Releases](https://github.com/henry-97/MineApp/releases):
    standard `MineApp-X.Y.apk` or multi-channel `MineApp-X.Y-multi.apk` — see "Extended edition" below for the difference
 2. Or build it yourself (see below)
 
@@ -241,6 +241,10 @@ On Android 11 and newer, the first screen also offers an on-device wireless path
 Android 10 and older do not provide Wireless debugging, so the app hides the on-device pairing
 button and keeps only the `adb tcpip` path. A Wi-Fi switch that is on but not associated with any
 AP is not sufficient; connect to a WLAN/hotspot first.
+
+If a vendor Settings page cannot be detected automatically, the app stops tapping and asks you
+to open **Wireless debugging → Pair device with pairing code** manually. The app still reads the
+pairing code and completes the rest of the flow; repeated Toasts remind you not to leave the page.
 
 **Configure once, permanent effect**: every archive and restriction you set in the app is written into
 system state and **survives a reboot**. A reboot only means the list can't be read for now and no new
