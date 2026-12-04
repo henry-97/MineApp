@@ -73,7 +73,7 @@ public class KeepAliveService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     /** 亮屏广播接收器：熄灭期间是低频刷新，亮屏要立刻补一次 */
     private android.content.BroadcastReceiver screenOnReceiver;
-    /** 熄屏广播接收器：通过桌面快捷方式临时唤醒的应用，锁屏即启动 10s 自动归档 */
+    /** 熄屏广播接收器：通过桌面快捷方式临时唤醒的应用，锁屏即启动退台自动归档倒计时 */
     private android.content.BroadcastReceiver screenOffReceiver;
     private AdbService service;
     private volatile boolean running;
@@ -97,6 +97,7 @@ public class KeepAliveService extends Service {
                     refresh(full);
                     if (full) lastFullAt = now;
                     AotKeeper.onBackgroundTick(KeepAliveService.this, service, on);
+                    ArchiveShortcut.checkDueDeadlines(KeepAliveService.this);
                     tickCount++;
                     // 便于验证刷新频率：亮屏应约 3 秒一条，熄屏约 60 秒一条
                     android.util.Log.d("KeepAlive", "tick full=" + full

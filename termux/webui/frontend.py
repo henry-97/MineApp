@@ -586,19 +586,28 @@ padding-top:10px;border-top:0.5px solid var(--line)}
          text-decoration:none;cursor:pointer">展开</a>
     </div>
     <div class="icon-grid" id="iconGrid"></div>
-    <div class="setrow">
-      <span class="setrow-lb" data-t="battDesign">电池设计容量</span>
-      <div style="flex:1;display:flex;align-items:center;gap:8px">
+    <div class="setrow" style="gap:10px">
+      <div style="flex:1.12;min-width:0;display:flex;align-items:center;gap:5px">
+        <span class="setrow-lb" data-t="battDesign" style="width:auto;flex:none;white-space:nowrap">电池设计容量</span>
         <input id="battDesignIn" type="number" inputmode="numeric" min="1000" max="30000" step="100"
                placeholder="5000"
-               style="flex:1;min-width:0;text-align:right;padding:8px 12px;font-size:14px;
+               style="flex:1;min-width:46px;text-align:right;padding:7px 7px;font-size:13.5px;
                       border:0.5px solid var(--line);border-radius:10px;
                       background:var(--card);color:var(--ink);outline:none;-webkit-appearance:none">
         <span class="setrow-unit">mAh</span>
       </div>
+      <div style="flex:1;min-width:0;display:flex;align-items:center;gap:5px">
+        <span class="setrow-lb" data-t="shortcutKeep" style="width:auto;flex:none;white-space:nowrap">建标保活</span>
+        <input id="shortcutKeepIn" type="number" inputmode="numeric" min="1" max="21600" step="10"
+               placeholder="30"
+               style="flex:1;min-width:46px;text-align:right;padding:7px 7px;font-size:13.5px;
+                      border:0.5px solid var(--line);border-radius:10px;
+                      background:var(--card);color:var(--ink);outline:none;-webkit-appearance:none">
+        <span class="setrow-unit">s</span>
+      </div>
     </div>
     <div class="info-note" style="border-top:0;padding-top:0;margin-top:2px">
-      <span data-t="battDesignNote" data-html="1">部分机型无法读取，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写，默认值 5000。</span>
+      <span data-t="battDesignNote" data-html="1">部分机型无法读取，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写，默认值 5000。<br>建标保活时间：退台后默认 30s 自动归档，上限 21600s（6h）。</span>
     </div>
     <div class="setrow" style="margin-bottom:0;gap:0">
       <div style="flex:1;min-width:0;display:flex;align-items:center;gap:6px">
@@ -895,10 +904,14 @@ var I18N = {
     battLevel: '当前电量', battSys: '系统状态',
     battMax: '历史最高', battLast: '最近一次学习', battMin: '历史最低（换电池则重置）',
     battDesign: '电池设计容量',
-    battDesignNote: '部分机型无法读取，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写，默认值 5000。',
+    battDesignNote: '部分机型无法读取，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写，默认值 5000。<br>建标保活时间：退台后默认 30s 自动归档，上限 21600s（6h）。',
     battDesignSaved: '已保存：{n} mAh',
     battDesignCleared: '已清空，回到自动估算',
     battDesignBad: '请填 1000~30000 之间的数值',
+    shortcutKeep: '建标保活',
+    shortcutKeepSaved: '建标保活时间已设为 {n}s',
+    shortcutKeepReset: '建标保活时间已恢复默认 30s',
+    shortcutKeepBad: '请填 1~21600 之间的秒数（上限 6 小时）',
     battDesignLow: '检测到设计容量（{d} mAh）比实测学习容量（{m} mAh）还小，健康度已按 100% 封顶。建议核对机型参数后重新填写。',
     /* 🔴 这四个键是**动态拼接**用的（'battDesign' + 'User'），
        代码里不会出现带引号的 'battDesignUser'，按「未被引用」删掉会让界面
@@ -1103,10 +1116,14 @@ var I18N = {
     battLevel: 'Level', battSys: 'System status',
     battMax: 'All-time high', battLast: 'Latest learned', battMin: 'All-time low (resets on battery swap)',
     battDesign: 'Design capacity',
-    battDesignNote: 'Some models cannot read it — <a href="#" id="lnkBattSet">check here</a> and enter it manually; default 5000.',
+    battDesignNote: 'Some models cannot read it — <a href="#" id="lnkBattSet">check here</a> and enter it manually; default 5000.<br>Pin keep-alive: default 30s after leaving foreground, max 21600s (6h).',
     battDesignSaved: 'Saved: {n} mAh',
     battDesignCleared: 'Cleared — back to auto',
     battDesignBad: 'Enter a value between 1000 and 30000',
+    shortcutKeep: 'Pin keep',
+    shortcutKeepSaved: 'Pin keep-alive set to {n}s',
+    shortcutKeepReset: 'Pin keep-alive reset to default 30s',
+    shortcutKeepBad: 'Enter 1–21600 seconds (up to 6h)',
     battDesignLow: 'Detected: design capacity ({d} mAh) is below the measured learned capacity ({m} mAh), so health is capped at 100%. Double-check the spec and re-enter it.',
     battDesignAuto: 'from system',
     battDesignDefault: 'unreadable, estimated',
@@ -3776,6 +3793,38 @@ document.addEventListener('click', function(e){
         load(true);          // 重拉列表，健康度按新容量立刻重算
       })
       .catch(function(){ toast(T('tFail')); });
+  });
+})();
+
+/* 建标保活时间：退出前台后等待多少秒自动归档（默认 30s，范围 1–21600s / 6h） */
+(function(){
+  var sin = document.getElementById('shortcutKeepIn');
+  if (!sin) return;
+  var curSec = 30;
+  fetch('/api/shortcutkeep', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (d && d.ok && d.sec > 0){ curSec = d.sec; sin.value = String(d.sec); }
+    })
+    .catch(function(){});
+  sin.addEventListener('change', function(){
+    var raw = sin.value.trim();
+    var v = raw === '' ? 0 : parseInt(raw, 10);
+    if (raw !== '' && (!/^[0-9]+$/.test(raw) || isNaN(v) || v < 1 || v > 21600)){
+      toast(T('shortcutKeepBad'));
+      sin.value = String(curSec);
+      return;
+    }
+    fetch('/api/shortcutkeep', {method:'POST', headers:{'Content-Type':'application/json'},
+                                body: JSON.stringify({sec: v})})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok){ toast(T('tFail')); sin.value = String(curSec); return; }
+        curSec = d.sec || 30;
+        sin.value = String(curSec);
+        toast(v === 0 ? T('shortcutKeepReset') : T2('shortcutKeepSaved', {n: curSec}));
+      })
+      .catch(function(){ toast(T('tFail')); sin.value = String(curSec); });
   });
 })();
 

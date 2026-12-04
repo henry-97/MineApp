@@ -59,17 +59,21 @@ import java.util.concurrent.atomic.AtomicInteger;
  *  2) 临时还原进入：点击桌面快捷方式 → LaunchProxyActivity → 按原归档方式临时还原
  *     （pm enable 或 cmd package install-existing）→ 记入持久化 temp_awake_map
  *     （列表仍保持「已归档」标志不变）→ 启动目标应用。
- *  3) 退台 10s 自动归档：目标应用离开前台（按 Home / 切到别的应用 / 锁屏）时，
- *     立刻弹出 Toast「10s后该应用自动归档」并启动 10 秒倒计时（10 秒内切回原应用则取消）；
- *     倒计时结束仍不在前台 → 按原归档方式（disable-user 或 uninstall --user 0）重新归档，
- *     弹出 Toast「已执行10s自动归档」，桌面快捷方式继续保留。
+ *  3) 退台自动归档（默认 30s，设置页可配 1–21600s / 6h）：目标应用离开前台
+ *     （按 Home / 切到别的应用 / 锁屏）时，立刻弹出 Toast「{N}s后该应用自动归档」并启动倒计时
+ *     （倒计时内切回原应用则取消）；倒计时结束仍不在前台 → 按原归档方式
+ *     （disable-user 或 uninstall --user 0）重新归档，弹出 Toast「已执行{N}s自动归档」，
+ *     桌面快捷方式继续保留。
  */
 public final class ArchiveShortcut {
 
     private static final String TAG = "ArchiveShortcut";
     private static final String SP_APP = "app";
     private static final String KEY_TEMP_AWAKE = "temp_awake_map";
-    private static final long REARCHIVE_DELAY_MS = 10_000L;
+    private static final String KEY_KEEP_SEC = "shortcut_keep_sec";
+    static final int DEFAULT_KEEP_SEC = 30;
+    static final int MIN_KEEP_SEC = 1;
+    static final int MAX_KEEP_SEC = 21_600;
     private static final long WATCH_INTERVAL_MS = 1_000L;
     private static final long LAUNCH_GRACE_MS = 4_500L;
 
@@ -100,6 +104,9 @@ public final class ArchiveShortcut {
         long launchedAt;
         boolean everForeground;
         boolean countingDown;
+        int countdownSec;
+        long deadlineElapsed;
+        long deadlineWall;
         Runnable rearchiveRunnable;
 
         WatchEntry(String pkg, String mode, long launchedAt) {
@@ -110,6 +117,36 @@ public final class ArchiveShortcut {
     }
 
     private ArchiveShortcut() { }
+
+    /** 读取建标退台保活时长（秒）：默认 30s，范围 1–21600s（6h）。 */
+    static int getKeepAliveSec(Context ctx) {
+        if (ctx == null) return DEFAULT_KEEP_SEC;
+        try {
+            int v = ctx.getApplicationContext()
+                    .getSharedPreferences(SP_APP, 0)
+                    .getInt(KEY_KEEP_SEC, DEFAULT_KEEP_SEC);
+            if (v < MIN_KEEP_SEC || v > MAX_KEEP_SEC) return DEFAULT_KEEP_SEC;
+            return v;
+        } catch (Throwable ignored) {
+            return DEFAULT_KEEP_SEC;
+        }
+    }
+
+    /** 保存建标退台保活时长（秒）：<=0 恢复默认 30s，合法范围 1–21600s（6h）。 */
+    static int setKeepAliveSec(Context ctx, int sec) {
+        int val = sec <= 0 ? DEFAULT_KEEP_SEC
+                : Math.max(MIN_KEEP_SEC, Math.min(MAX_KEEP_SEC, sec));
+        if (ctx != null) {
+            try {
+                ctx.getApplicationContext()
+                        .getSharedPreferences(SP_APP, 0)
+                        .edit()
+                        .putInt(KEY_KEEP_SEC, val)
+                        .commit();
+            } catch (Throwable ignored) { }
+        }
+        return val;
+    }
 
     static boolean hasActiveEntries() {
         return hasActive;
@@ -285,7 +322,7 @@ public final class ArchiveShortcut {
         return out;
     }
 
-    /** 用户在 MineApp 里手动点「还原」时清掉临时唤醒记录与倒计时，避免 10s 后又被重新归档。 */
+    /** 用户在 MineApp 里手动点「还原」时清掉临时唤醒记录与倒计时，避免倒计时结束后又被重新归档。 */
     static void clearTempAwake(Context ctx, String pkg) {
         if (pkg == null || pkg.isEmpty()) return;
         synchronized (LOCK) {
@@ -701,7 +738,7 @@ public final class ArchiveShortcut {
         }
     }
 
-    // ---------- 临时唤醒与退台 10s 自动归档 ----------
+    // ---------- 临时唤醒与退台自动归档（默认 30s，可设 1–21600s / 6h）----------
 
     /** 仍在临时唤醒/倒计时窗口内再次点击快捷方式：保留原归档模式并刷新监控计时、取消倒计时。 */
     static void refreshTempLaunch(Context ctx, String pkg) {
@@ -736,6 +773,9 @@ public final class ArchiveShortcut {
                 old.launchedAt = now;
                 old.everForeground = false;
                 old.countingDown = false;
+                old.countdownSec = 0;
+                old.deadlineElapsed = 0L;
+                old.deadlineWall = 0L;
             } else {
                 ACTIVE.put(pkg, new WatchEntry(pkg, normMode, now));
             }
@@ -785,7 +825,10 @@ public final class ArchiveShortcut {
                         hit.rearchiveRunnable = null;
                     }
                     hit.countingDown = false;
-                    Log.i(TAG, "用户切回前台，取消 10s 自动归档: " + eventPkg);
+                    hit.countdownSec = 0;
+                    hit.deadlineElapsed = 0L;
+                    hit.deadlineWall = 0L;
+                    Log.i(TAG, "用户切回前台，取消自动归档倒计时: " + eventPkg);
                 }
                 return;
             }
@@ -796,7 +839,7 @@ public final class ArchiveShortcut {
         if (touched) triggerCheckAsync(app);
     }
 
-    /** 锁屏广播回调：锁屏即视为离开前台，立刻触发 10s 自动归档倒计时。 */
+    /** 锁屏广播回调：锁屏即视为离开前台，立刻触发退台自动归档倒计时。 */
     static void onScreenOff(Context ctx) {
         if (!hasActive || ctx == null) return;
         Context app = ctx.getApplicationContext();
@@ -859,6 +902,34 @@ public final class ArchiveShortcut {
         });
     }
 
+    /**
+     * 供 KeepAliveService 周期性检查到期的长倒计时（如 300s / 3000s / 21600s）：
+     * Handler.postDelayed 基于 uptimeMillis，息屏深睡期间会暂停计时；
+     * 这里按 elapsedRealtime / wallClock 兜底触发，确保最长 6 小时的保活时间也不会漂移漏归档。
+     */
+    static void checkDueDeadlines(Context ctx) {
+        if (!hasActive || ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        long nowEl = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        List<WatchEntry> due = new ArrayList<WatchEntry>();
+        synchronized (LOCK) {
+            for (WatchEntry e : ACTIVE.values()) {
+                if (e.countingDown && ((e.deadlineElapsed > 0L && nowEl >= e.deadlineElapsed)
+                        || (e.deadlineWall > 0L && nowWall >= e.deadlineWall))) {
+                    due.add(e);
+                }
+            }
+        }
+        for (final WatchEntry e : due) {
+            WATCH_EXEC.execute(new Runnable() {
+                @Override public void run() {
+                    executeRearchive(app, e);
+                }
+            });
+        }
+    }
+
     private static void checkForegroundState(Context app) {
         List<WatchEntry> snapshot;
         synchronized (LOCK) {
@@ -870,10 +941,12 @@ public final class ArchiveShortcut {
         if (fg == null || fg.isEmpty()) return;
 
         long now = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
         boolean locked = "__LOCKED__".equals(fg);
         String selfPkg = app.getPackageName();
 
         List<WatchEntry> toStart = new ArrayList<WatchEntry>();
+        List<WatchEntry> dueNow = new ArrayList<WatchEntry>();
         synchronized (LOCK) {
             for (WatchEntry e : snapshot) {
                 if (!ACTIVE.containsKey(e.pkg)) continue;
@@ -885,6 +958,9 @@ public final class ArchiveShortcut {
                             e.rearchiveRunnable = null;
                         }
                         e.countingDown = false;
+                        e.countdownSec = 0;
+                        e.deadlineElapsed = 0L;
+                        e.deadlineWall = 0L;
                         Log.i(TAG, "检测到回到前台，取消倒计时: " + e.pkg);
                     }
                     continue;
@@ -901,6 +977,9 @@ public final class ArchiveShortcut {
                     e.everForeground = true;
                     e.countingDown = true;
                     toStart.add(e);
+                } else if ((e.deadlineElapsed > 0L && now >= e.deadlineElapsed)
+                        || (e.deadlineWall > 0L && nowWall >= e.deadlineWall)) {
+                    dueNow.add(e);
                 }
             }
         }
@@ -908,11 +987,18 @@ public final class ArchiveShortcut {
         for (WatchEntry e : toStart) {
             startCountdown(app, e, "fg=" + fg);
         }
+        for (WatchEntry e : dueNow) {
+            executeRearchive(app, e);
+        }
     }
 
     private static void startCountdown(final Context app, final WatchEntry e, String reason) {
-        Log.i(TAG, "离开前台(" + reason + ")，开始 10s 自动归档倒计时: " + e.pkg);
-        showToast(app, "10s后该应用自动归档");
+        final int sec = getKeepAliveSec(app);
+        final long delayMs = sec * 1000L;
+        long nowEl = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        Log.i(TAG, "离开前台(" + reason + ")，开始 " + sec + "s 自动归档倒计时: " + e.pkg);
+        showToast(app, sec + "s后该应用自动归档");
 
         final Runnable task = new Runnable() {
             @Override public void run() {
@@ -926,22 +1012,34 @@ public final class ArchiveShortcut {
         synchronized (LOCK) {
             if (!ACTIVE.containsKey(e.pkg) || !e.countingDown) return;
             if (e.rearchiveRunnable != null) MAIN.removeCallbacks(e.rearchiveRunnable);
+            e.countdownSec = sec;
+            e.deadlineElapsed = nowEl + delayMs;
+            e.deadlineWall = nowWall + delayMs;
             e.rearchiveRunnable = task;
         }
-        MAIN.postDelayed(task, REARCHIVE_DELAY_MS);
+        MAIN.postDelayed(task, delayMs);
     }
 
     private static void executeRearchive(Context app, WatchEntry e) {
+        final int sec;
         synchronized (LOCK) {
             WatchEntry cur = ACTIVE.get(e.pkg);
             if (cur == null || !cur.countingDown) return;
+            if (cur.rearchiveRunnable != null) {
+                MAIN.removeCallbacks(cur.rearchiveRunnable);
+                cur.rearchiveRunnable = null;
+            }
+            sec = cur.countdownSec > 0 ? cur.countdownSec : getKeepAliveSec(app);
         }
 
-        // 最终复核：若用户在第 9.9 秒刚好切回目标应用且屏幕亮着，取消归档
+        // 最终复核：若用户在倒计时终点刚好切回目标应用且屏幕亮着，取消归档
         String fg = detectForegroundPkg(app);
         if (e.pkg.equals(fg)) {
             synchronized (LOCK) {
                 e.countingDown = false;
+                e.countdownSec = 0;
+                e.deadlineElapsed = 0L;
+                e.deadlineWall = 0L;
                 e.rearchiveRunnable = null;
             }
             Log.i(TAG, "倒计时终点检测到已回前台，中止归档: " + e.pkg);
@@ -959,18 +1057,21 @@ public final class ArchiveShortcut {
                 hasActive = !ACTIVE.isEmpty();
                 saveTempMapLocked(app);
             }
-            Log.i(TAG, "已执行 10s 自动归档: " + e.pkg + " mode=" + e.mode);
-            showToast(app, "已执行10s自动归档");
+            Log.i(TAG, "已执行 " + sec + "s 自动归档: " + e.pkg + " mode=" + e.mode);
+            showToast(app, "已执行" + sec + "s自动归档");
         } else {
             // 通道短暂波动：重置标记让下一轮监控重试，避免漏回档
             synchronized (LOCK) {
                 WatchEntry cur = ACTIVE.get(e.pkg);
                 if (cur != null) {
                     cur.countingDown = false;
+                    cur.countdownSec = 0;
+                    cur.deadlineElapsed = 0L;
+                    cur.deadlineWall = 0L;
                     cur.rearchiveRunnable = null;
                 }
             }
-            Log.w(TAG, "10s 自动归档失败，将稍后重试: " + e.pkg);
+            Log.w(TAG, sec + "s 自动归档失败，将稍后重试: " + e.pkg);
         }
     }
 

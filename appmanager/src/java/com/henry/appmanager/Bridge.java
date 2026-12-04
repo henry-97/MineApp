@@ -4545,6 +4545,32 @@ public class Bridge {
         });
     }
 
+    /** 读取或设置「建标保活时间」（秒）：空参数为读取，0 恢复默认 30s，范围 1–21600s（6h）。 */
+    @JavascriptInterface
+    public void shortcutkeep(final int id, final String arg) {
+        dispatch(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web.getContext();
+                String s = arg == null ? "" : arg.trim();
+                if (s.isEmpty()) {
+                    return "{\"ok\":true,\"sec\":" + ArchiveShortcut.getKeepAliveSec(ctx) + "}";
+                }
+                int v;
+                try {
+                    v = Integer.parseInt(s);
+                } catch (Throwable t) {
+                    return "{\"ok\":false,\"sec\":" + ArchiveShortcut.getKeepAliveSec(ctx) + "}";
+                }
+                if (v < 0 || v > ArchiveShortcut.MAX_KEEP_SEC) {
+                    return "{\"ok\":false,\"sec\":" + ArchiveShortcut.getKeepAliveSec(ctx) + "}";
+                }
+                int saved = ArchiveShortcut.setKeepAliveSec(ctx, v);
+                return "{\"ok\":true,\"sec\":" + saved + "}";
+            }
+        });
+    }
+
     @JavascriptInterface
     public void restrict(int id, String pkgs) {
         batch(id, pkgs, "restrict");

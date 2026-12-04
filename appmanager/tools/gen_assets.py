@@ -51,6 +51,7 @@ SHIM = r"""
     else if (path === '/api/freeze') p = call('freeze', pkgs);
     else if (path === '/api/unfreeze') p = call('unfreeze', pkgs);
     else if (path === '/api/shortcut') p = call('shortcut', pkgs);
+    else if (path === '/api/shortcutkeep') p = call('shortcutkeep', body.sec == null ? '' : String(body.sec));
     else if (path === '/api/restrict') p = call('restrict', pkgs);
     else if (path === '/api/unrestrict') p = call('unrestrict', pkgs);
     else if (path === '/api/perf') p = call('perf', body.on ? '1' : '0');

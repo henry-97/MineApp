@@ -15,7 +15,7 @@ import android.util.Log;
  *  1) 不展示任何界面、不进最近任务；
  *  2) 按目标应用的原归档方式（disable-user → pm enable；系统 uninstall --user 0 →
  *     cmd package install-existing）临时还原并登记到 ArchiveShortcut；
- *  3) 立刻拉起目标应用，随后销毁自身；退出前台 10 秒后由后台自动按原方式重新归档。
+ *  3) 立刻拉起目标应用，随后销毁自身；退出前台后按设置的保活时长（默认 30 秒，最高 6 小时）自动按原方式重新归档。
  */
 public class LaunchProxyActivity extends Activity {
 
