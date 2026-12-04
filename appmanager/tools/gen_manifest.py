@@ -25,8 +25,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="253"
-    android:versionName="5.5.3">
+    android:versionCode="260"
+    android:versionName="5.6">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -36,6 +36,7 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
     <!-- 应用管理器必须能列出全部应用才能取到真实应用名（否则 Android 11+ 只返回
          与自身有交互的少数包，绝大多数应用只能显示包名） -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
@@ -67,6 +68,16 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
             android:name="com.henry.appmanager.MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 归档快捷方式（「建标」）的透明中转页：点击后按原归档方式临时还原并拉起应用，
+             不进最近任务、不闪现主界面；全限定类名兼容多通道版 rename-manifest-package。 -->
+        <activity
+            android:name="com.henry.appmanager.LaunchProxyActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- 命令中继：给同签名的 Lighto 复用 shell 通道。
              🔴 authority 只能各版本写一个（__RELAY_AUTHORITY__ 由脚本按版本拼）：

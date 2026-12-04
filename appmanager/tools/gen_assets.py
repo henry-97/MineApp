@@ -43,61 +43,62 @@ SHIM = r"""
     var body = {};
     if (opts && opts.body) { try { body = JSON.parse(opts.body); } catch (e) {} }
     var pkgs = JSON.stringify(body.pkgs || []);
+    // 按精确路径匹配（先剥离 ?query），彻底杜绝 '/api/aot' 吃掉 '/api/aotkeep'、'/api/aotstate'
+    // 或 '/api/history' 吃掉 '/api/historyclear' 这类前缀覆盖问题。
+    var path = String(url || '').split('?')[0];
     var p;
-    if (url.indexOf('/api/list') === 0) p = call('list', '');
-    else if (url.indexOf('/api/freeze') === 0) p = call('freeze', pkgs);
-    else if (url.indexOf('/api/unfreeze') === 0) p = call('unfreeze', pkgs);
-    else if (url.indexOf('/api/restrict') === 0) p = call('restrict', pkgs);
-    else if (url.indexOf('/api/unrestrict') === 0) p = call('unrestrict', pkgs);
-    else if (url.indexOf('/api/perf') === 0) p = call('perf', body.on ? '1' : '0');
-    else if (url.indexOf('/api/usage') === 0) p = call('usage', '');
-    else if (url.indexOf('/api/tune') === 0) p = call('tune', body.k || '');
-    else if (url.indexOf('/api/millet') === 0) p = call('millet', body.csv || '');
-    else if (url.indexOf('/api/name') === 0) p = call('name', body.name || '');
-    else if (url.indexOf('/api/icon') === 0) p = call('icon', body.key || '');
-    else if (url.indexOf('/api/kill') === 0) p = call('kill', (body.pkg || '') + '|' + (body.pss || 0));
+    if (path === '/api/list') p = call('list', '');
+    else if (path === '/api/freeze') p = call('freeze', pkgs);
+    else if (path === '/api/unfreeze') p = call('unfreeze', pkgs);
+    else if (path === '/api/shortcut') p = call('shortcut', pkgs);
+    else if (path === '/api/restrict') p = call('restrict', pkgs);
+    else if (path === '/api/unrestrict') p = call('unrestrict', pkgs);
+    else if (path === '/api/perf') p = call('perf', body.on ? '1' : '0');
+    else if (path === '/api/usage') p = call('usage', '');
+    else if (path === '/api/tune') p = call('tune', body.k || '');
+    else if (path === '/api/millet') p = call('millet', body.csv || '');
+    else if (path === '/api/name') p = call('name', body.name || '');
+    else if (path === '/api/icon') p = call('icon', body.key || '');
+    else if (path === '/api/kill') p = call('kill', (body.pkg || '') + '|' + (body.pss || 0));
     // 🔴 查找应用相关：这两个接口漏了会让「点定位没反应」—— shim 匹配不到就走
     //    else 分支返回空对象，前端拿 d.found === undefined 后什么都不做，完全静默
-    else if (url.indexOf('/api/locate') === 0) p = call('locate',
+    else if (path === '/api/locate') p = call('locate',
         (body.label || '') + '|' + (body.hint || '') + '|' +
         (body.page == null ? -1 : body.page) + '|' +
         (body.found || '') + '|' + (body.nf || '') + '|' + (body.pkg || ''));
-    else if (url.indexOf('/api/buildindex') === 0) p = call('buildindex', body.classic ? 'classic' : '');
-    // 🔴 aotsync 必须排在 aot 前面：'/api/aotsync'.indexOf('/api/aot') === 0，
-    // 顺序反了会被当成 aot 接口（编译），拿到的是 ok/aot/skipped/status/msg
-    else if (url.indexOf('/api/aotsync') === 0) p = call('aotsync', '');
-    else if (url.indexOf('/api/aot') === 0) p = call('aot', (body.pkg || '') + '|' + (body.on ? '1' : '0'));
-    else if (url.indexOf('/api/setport') === 0) p = call('setport', String(body.port == null ? '' : body.port));
-    else if (url.indexOf('/api/chanstate') === 0) p = call('chanstate', '');
-    else if (url.indexOf('/api/setchan') === 0) p = call('setchan', body.chan || '');
-    else if (url.indexOf('/api/shizukustate') === 0) p = call('shizukustate', '');
-    else if (url.indexOf('/api/shizukuask') === 0) p = call('shizukuask', '');
-    else if (url.indexOf('/api/a11ystate') === 0) p = call('a11ystate', '');
-    else if (url.indexOf('/api/a11ysettings') === 0) p = call('a11ysettings', '');
-    else if (url.indexOf('/api/wifisettings') === 0) p = call('wifisettings', '');
-    else if (url.indexOf('/api/setnight') === 0) p = call('setnight', body.dark ? '1' : '0');
-    else if (url.indexOf('/api/refreshstat') === 0) p = call('refreshstat', '');
-    else if (url.indexOf('/api/riskok') === 0) p = call('riskok', '');
-    else if (url.indexOf('/api/procs') === 0) p = call('procs', String(body.pkg || ''));
-    else if (url.indexOf('/api/riskagree') === 0) p = call('riskagree', '');
-    // 注意顺序：historylimit / historyclear 必须先于 history 匹配，
-    // 否则会被 '/api/history' 前缀吃掉
-    else if (url.indexOf('/api/historylimit') === 0) p = call('historylimit', String(body.limit === undefined ? '' : body.limit));
-    else if (url.indexOf('/api/historyclear') === 0) p = call('historyclear', '');
-    else if (url.indexOf('/api/history') === 0) p = call('history', '');
-    else if (url.indexOf('/api/relaylist') === 0) p = call('relaylist', '');
-    else if (url.indexOf('/api/relayset') === 0) p = call('relayset', String((body.pkg || '') + '|' + (body.on ? '1' : '0')));
-    else if (url.indexOf('/api/update') === 0) p = call('update', '');
-    else if (url.indexOf('/api/notice') === 0) p = call('notice', '');
-    else if (url.indexOf('/api/aotkeep') === 0) p = call('aotkeep', body.on ? '1' : '0');
-    else if (url.indexOf('/api/aotstate') === 0) p = call('aotstate', '');
-    else if (url.indexOf('/api/design') === 0) p = call('design', String(body.mah || 0));
-    else if (url.indexOf('/api/opensetting') === 0) p = call('opensetting', String(body.k || ''));
-    else if (url.indexOf('/api/battsettings') === 0) p = call('battSettings', '');
-    else if (url.indexOf('/api/keepalive') === 0) p = call('keepalive', '');
-    else if (url.indexOf('/api/installupdate') === 0) p = call('installupdate', String(body.url || ''));
-    else if (url.indexOf('/api/installprogress') === 0) p = call('installprogress', '');
-    else if (url.indexOf('/api/hiderecents') === 0) p = call('hiderecents', body.on ? '1' : '0');
+    else if (path === '/api/buildindex') p = call('buildindex', body.classic ? 'classic' : '');
+    else if (path === '/api/aotsync') p = call('aotsync', '');
+    else if (path === '/api/aotkeep') p = call('aotkeep', body.on ? '1' : '0');
+    else if (path === '/api/aotstate') p = call('aotstate', '');
+    else if (path === '/api/aot') p = call('aot', (body.pkg || '') + '|' + (body.on ? '1' : '0'));
+    else if (path === '/api/setport') p = call('setport', String(body.port == null ? '' : body.port));
+    else if (path === '/api/chanstate') p = call('chanstate', '');
+    else if (path === '/api/setchan') p = call('setchan', body.chan || '');
+    else if (path === '/api/shizukustate') p = call('shizukustate', '');
+    else if (path === '/api/shizukuask') p = call('shizukuask', '');
+    else if (path === '/api/a11ykeep') p = call('a11ykeep', body.on ? '1' : '0');
+    else if (path === '/api/a11ystate') p = call('a11ystate', '');
+    else if (path === '/api/a11ysettings') p = call('a11ysettings', '');
+    else if (path === '/api/wifisettings') p = call('wifisettings', '');
+    else if (path === '/api/setnight') p = call('setnight', body.dark ? '1' : '0');
+    else if (path === '/api/refreshstat') p = call('refreshstat', '');
+    else if (path === '/api/riskok') p = call('riskok', '');
+    else if (path === '/api/procs') p = call('procs', String(body.pkg || ''));
+    else if (path === '/api/riskagree') p = call('riskagree', '');
+    else if (path === '/api/historylimit') p = call('historylimit', String(body.limit === undefined ? '' : body.limit));
+    else if (path === '/api/historyclear') p = call('historyclear', '');
+    else if (path === '/api/history') p = call('history', '');
+    else if (path === '/api/relaylist') p = call('relaylist', '');
+    else if (path === '/api/relayset') p = call('relayset', String((body.pkg || '') + '|' + (body.on ? '1' : '0')));
+    else if (path === '/api/update') p = call('update', '');
+    else if (path === '/api/notice') p = call('notice', '');
+    else if (path === '/api/design') p = call('design', String(body.mah || 0));
+    else if (path === '/api/opensetting') p = call('opensetting', String(body.k || ''));
+    else if (path === '/api/battsettings') p = call('battSettings', '');
+    else if (path === '/api/keepalive') p = call('keepalive', '');
+    else if (path === '/api/installupdate') p = call('installupdate', String(body.url || ''));
+    else if (path === '/api/installprogress') p = call('installprogress', '');
+    else if (path === '/api/hiderecents') p = call('hiderecents', body.on ? '1' : '0');
     else p = Promise.resolve({});
     return p.then(function(d){
       return { ok: true, json: function(){ return Promise.resolve(d); } };

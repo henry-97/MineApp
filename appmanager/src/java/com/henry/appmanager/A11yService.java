@@ -43,6 +43,29 @@ public class A11yService extends AccessibilityService {
     }
 
     /**
+     * 「保持无障碍」开关（默认打开）：
+     *  - 打开：在需要无障碍且具备 ADB/shell 通道时自动维持自身无障碍绑定；
+     *  - 关闭：绝不自动写入系统无障碍设置，每次需要无障碍时提醒用户手动授权。
+     */
+    static boolean isKeepEnabled(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            return app.getSharedPreferences("app", 0).getBoolean("a11y_keep", true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    static void setKeepEnabled(Context ctx, boolean on) {
+        if (ctx == null) return;
+        try {
+            Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            app.getSharedPreferences("app", 0).edit().putBoolean("a11y_keep", on).commit();
+        } catch (Throwable ignored) { }
+    }
+
+    /**
      * 系统设置里是否已经启用本服务。
      *
      * 注意：它与 ready() 刻意区分 —— enabled 只代表系统配置已勾选，
@@ -108,6 +131,13 @@ public class A11yService extends AccessibilityService {
         if (AutoPair.running()) {
             AutoPair.onEvent(this, getRootInActiveWindow(),
                     e == null ? null : e.getPackageName());
+        }
+        if (ArchiveShortcut.hasActiveEntries() && e != null
+                && e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            CharSequence p = e.getPackageName();
+            if (p != null && p.length() > 0) {
+                ArchiveShortcut.onA11yWindowEvent(this, p.toString());
+            }
         }
     }
 

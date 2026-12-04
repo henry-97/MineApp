@@ -1,0 +1,1010 @@
+package com.henry.appmanager;
+
+import android.app.KeyguardManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Icon;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.util.Log;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 归档快捷方式（「建标」）与临时唤醒自动回档引擎。
+ *
+ * 完整闭环：
+ *  1) 「建标」：只对「桌面上有启动图标」的已归档应用生效（支持普通 disable-user 与
+ *     系统组件 uninstall --user 0 两种归档方式；无桌面图标的纯后台组件拒绝建标）。
+ *     动态抓取原应用图标，在中心叠加纯矢量「镂空锁头」并以自适应图标（108dp/72dp）输出，
+ *     避开系统右下角自动贴的 MineApp 角标。每次成功建标写入 OpHistory（action="shortcut"）。
+ *  2) 临时还原进入：点击桌面快捷方式 → LaunchProxyActivity → 按原归档方式临时还原
+ *     （pm enable 或 cmd package install-existing）→ 记入持久化 temp_awake_map
+ *     （列表仍保持「已归档」标志不变）→ 启动目标应用。
+ *  3) 退台 10s 自动归档：目标应用离开前台（按 Home / 切到别的应用 / 锁屏）时，
+ *     立刻弹出 Toast「10s后该应用自动归档」并启动 10 秒倒计时（10 秒内切回原应用则取消）；
+ *     倒计时结束仍不在前台 → 按原归档方式（disable-user 或 uninstall --user 0）重新归档，
+ *     弹出 Toast「已执行10s自动归档」，桌面快捷方式继续保留。
+ */
+public final class ArchiveShortcut {
+
+    private static final String TAG = "ArchiveShortcut";
+    private static final String SP_APP = "app";
+    private static final String KEY_TEMP_AWAKE = "temp_awake_map";
+    private static final long REARCHIVE_DELAY_MS = 10_000L;
+    private static final long WATCH_INTERVAL_MS = 1_000L;
+    private static final long LAUNCH_GRACE_MS = 4_500L;
+
+    static final String MODE_DISABLE = "disable";
+    static final String MODE_UNINSTALL = "uninstall";
+    static final String EXTRA_PKG = "pkg";
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService WATCH_EXEC = Executors.newSingleThreadExecutor();
+    private static final AtomicInteger PIN_SEQ = new AtomicInteger(1);
+
+    private static final Object LOCK = new Object();
+    private static final Map<String, WatchEntry> ACTIVE = new HashMap<String, WatchEntry>();
+    private static volatile boolean hasActive = false;
+    private static volatile boolean watchScheduled = false;
+    private static volatile boolean checkRunning = false;
+    private static volatile Context watcherCtx = null;
+
+    /** 批量建标进行中：供 MainActivity.onResume 通知系统弹窗已关闭并避免中途刷列表 */
+    private static volatile boolean pinningBatch = false;
+    private static volatile CountDownLatch hostResumeLatch = null;
+
+    private static Toast lastToast;
+
+    private static final class WatchEntry {
+        final String pkg;
+        final String mode;
+        long launchedAt;
+        boolean everForeground;
+        boolean countingDown;
+        Runnable rearchiveRunnable;
+
+        WatchEntry(String pkg, String mode, long launchedAt) {
+            this.pkg = pkg;
+            this.mode = mode;
+            this.launchedAt = launchedAt;
+        }
+    }
+
+    private ArchiveShortcut() { }
+
+    static boolean hasActiveEntries() {
+        return hasActive;
+    }
+
+    static boolean isPinningBatch() {
+        return pinningBatch;
+    }
+
+    static void onHostActivityResumed() {
+        CountDownLatch l = hostResumeLatch;
+        if (l != null) l.countDown();
+    }
+
+    static String launchAction(Context ctx) {
+        return ctx.getPackageName() + ".ACTION_LAUNCH_ARCHIVED";
+    }
+
+    static String shortcutId(String pkg) {
+        return "arch_" + pkg;
+    }
+
+    /** 检查单个 Activity 在包本身未被整包禁用时是否属于有效桌面启动入口。 */
+    static boolean isActivityLaunchable(PackageManager pm, ActivityInfo ai) {
+        if (ai == null) return false;
+        try {
+            int st = pm.getComponentEnabledSetting(new ComponentName(ai.packageName, ai.name));
+            if (st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) return true;
+            if (st == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    || st == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER) {
+                return false;
+            }
+        } catch (Throwable ignored) { }
+        return ai.enabled;
+    }
+
+    /** 供列表组装一次批量查询所有具备桌面图标的包（含已禁用及已对当前用户卸载的系统应用）。 */
+    static int queryAllLauncherFlags() {
+        return PackageManager.MATCH_DISABLED_COMPONENTS
+                | PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS
+                | PackageManager.MATCH_UNINSTALLED_PACKAGES;
+    }
+
+    /** 查找目标包的桌面启动入口（即使已归档也能找到）；返回 null 表示桌面上无图标。 */
+    static ResolveInfo findLauncherEntry(Context ctx, String pkg) {
+        if (ctx == null || pkg == null || pkg.isEmpty()) return null;
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            Intent it = new Intent(Intent.ACTION_MAIN);
+            it.addCategory(Intent.CATEGORY_LAUNCHER);
+            it.setPackage(pkg);
+            List<ResolveInfo> list = pm.queryIntentActivities(it, queryAllLauncherFlags());
+            if (list == null || list.isEmpty()) return null;
+            for (ResolveInfo ri : list) {
+                if (ri != null && isActivityLaunchable(pm, ri.activityInfo)) {
+                    return ri;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "查桌面入口失败 " + pkg + ": " + t);
+        }
+        return null;
+    }
+
+    static boolean hasLauncherIcon(Context ctx, String pkg) {
+        return findLauncherEntry(ctx, pkg) != null || AdbService.isUninstalledLaunchable(pkg);
+    }
+
+    /** 从 codePath（可能是目录或单个 .apk 路径）解析可读的系统 APK 文件路径。 */
+    static String findApkFile(String codePath) {
+        if (codePath == null) return null;
+        String cp = codePath.trim();
+        if (cp.isEmpty()) return null;
+        java.io.File f = new java.io.File(cp);
+        if (f.isFile() && cp.endsWith(".apk")) return f.getAbsolutePath();
+        if (f.isDirectory()) {
+            java.io.File base = new java.io.File(f, "base.apk");
+            if (base.isFile()) return base.getAbsolutePath();
+            java.io.File same = new java.io.File(f, f.getName() + ".apk");
+            if (same.isFile()) return same.getAbsolutePath();
+            java.io.File[] list = f.listFiles();
+            if (list != null) {
+                for (java.io.File child : list) {
+                    if (child != null && child.isFile() && child.getName().endsWith(".apk")) {
+                        return child.getAbsolutePath();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 从已对当前用户卸载的系统应用原始 APK 中读取本地化名称。 */
+    static String loadLabelFromApk(Context ctx, String apkPath) {
+        if (ctx == null || apkPath == null || apkPath.isEmpty()) return null;
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            android.content.pm.PackageInfo pi = pm.getPackageArchiveInfo(apkPath, 0);
+            if (pi == null || pi.applicationInfo == null) return null;
+            pi.applicationInfo.sourceDir = apkPath;
+            pi.applicationInfo.publicSourceDir = apkPath;
+            CharSequence cs = pi.applicationInfo.loadLabel(pm);
+            if (cs != null) {
+                String s = cs.toString().trim();
+                if (!s.isEmpty() && !s.equals(pi.packageName)) return s;
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    /** 从已对当前用户卸载的系统应用原始 APK 中读取高清原图标（支持 AdaptiveIconDrawable）。 */
+    static Drawable loadIconFromApk(Context ctx, String apkPath) {
+        if (ctx == null || apkPath == null || apkPath.isEmpty()) return null;
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            android.content.pm.PackageInfo pi = pm.getPackageArchiveInfo(apkPath, 0);
+            if (pi == null || pi.applicationInfo == null) return null;
+            pi.applicationInfo.sourceDir = apkPath;
+            pi.applicationInfo.publicSourceDir = apkPath;
+            return pi.applicationInfo.loadIcon(pm);
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    // ---------- 持久化「临时唤醒名单」----------
+
+    private static Map<String, String> readTempMap(Context ctx) {
+        Map<String, String> map = new HashMap<String, String>();
+        if (ctx == null) return map;
+        try {
+            SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(SP_APP, 0);
+            String raw = sp.getString(KEY_TEMP_AWAKE, "");
+            if (raw == null || raw.isEmpty()) return map;
+            JSONObject obj = new JSONObject(raw);
+            Iterator<String> it = obj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                String v = obj.optString(k, MODE_DISABLE);
+                if (k != null && !k.isEmpty()) {
+                    map.put(k, MODE_UNINSTALL.equals(v) ? MODE_UNINSTALL : MODE_DISABLE);
+                }
+            }
+        } catch (Throwable ignored) { }
+        return map;
+    }
+
+    private static void saveTempMapLocked(Context ctx) {
+        if (ctx == null) return;
+        try {
+            JSONObject obj = new JSONObject();
+            for (Map.Entry<String, WatchEntry> e : ACTIVE.entrySet()) {
+                obj.put(e.getKey(), e.getValue().mode);
+            }
+            ctx.getApplicationContext().getSharedPreferences(SP_APP, 0).edit()
+                    .putString(KEY_TEMP_AWAKE, obj.toString()).commit();
+        } catch (Throwable ignored) { }
+    }
+
+    static boolean isTempAwake(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        synchronized (LOCK) {
+            if (ACTIVE.containsKey(pkg)) return true;
+        }
+        return readTempMap(ctx).containsKey(pkg);
+    }
+
+    static Set<String> tempAwakePackages(Context ctx) {
+        Set<String> out = new HashSet<String>();
+        synchronized (LOCK) {
+            out.addAll(ACTIVE.keySet());
+        }
+        out.addAll(readTempMap(ctx).keySet());
+        return out;
+    }
+
+    /** 用户在 MineApp 里手动点「还原」时清掉临时唤醒记录与倒计时，避免 10s 后又被重新归档。 */
+    static void clearTempAwake(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        synchronized (LOCK) {
+            WatchEntry e = ACTIVE.remove(pkg);
+            if (e != null && e.rearchiveRunnable != null) {
+                MAIN.removeCallbacks(e.rearchiveRunnable);
+                e.rearchiveRunnable = null;
+            }
+            hasActive = !ACTIVE.isEmpty();
+            saveTempMapLocked(ctx);
+        }
+    }
+
+    // ---------- 镂空锁头图标合成 ----------
+
+    /**
+     * 基于原应用图标实时合成「镂空锁头」自适应快捷方式图标。
+     *
+     * 采用 216x216（108dp @ 2x）标准自适应画布：外圈 36px 为桌面裁切出血区，
+     * 中心 144x144（72dp）安全区内叠加轻暗纱 + 纯矢量空心锁头（外深描边 + 内白线框），
+     * 在纯白底图标与纯黑底图标上都清晰可辨，且位于正中，完全避开系统右下角的 MineApp 角标。
+     */
+    static Icon buildLockedIcon(Context ctx, String pkg, ResolveInfo ri) {
+        final int size = 216;
+        final int safeInset = 34;
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+
+        Drawable orig = loadOriginalDrawable(ctx, pkg, ri);
+        if (orig != null) {
+            if (Build.VERSION.SDK_INT >= 26 && orig instanceof AdaptiveIconDrawable) {
+                AdaptiveIconDrawable aid = (AdaptiveIconDrawable) orig;
+                Drawable bg = aid.getBackground();
+                Drawable fg = aid.getForeground();
+                if (bg != null) {
+                    bg.setBounds(0, 0, size, size);
+                    bg.draw(canvas);
+                } else {
+                    canvas.drawColor(0xFFF2F2F2);
+                }
+                if (fg != null) {
+                    fg.setBounds(0, 0, size, size);
+                    fg.draw(canvas);
+                }
+            } else {
+                canvas.drawColor(0xFFF4F4F4);
+                orig.setBounds(safeInset, safeInset, size - safeInset, size - safeInset);
+                orig.draw(canvas);
+            }
+        } else {
+            canvas.drawColor(0xFF3E4A59);
+        }
+
+        // 保留原图标明亮色彩，只在右上角安全区内叠加一枚精致小号镂空锁头
+        // （完全不遮挡原图标中心主体，也避开系统强制贴在右下角的 MineApp 角标）
+        drawHollowLock(canvas, 134f, 80f);
+
+        if (Build.VERSION.SDK_INT >= 26) {
+            return Icon.createWithAdaptiveBitmap(bmp);
+        }
+        return Icon.createWithBitmap(bmp);
+    }
+
+    private static Drawable loadOriginalDrawable(Context ctx, String pkg, ResolveInfo ri) {
+        PackageManager pm = ctx.getPackageManager();
+        if (ri != null) {
+            try {
+                Drawable d = ri.loadIcon(pm);
+                if (d != null) return d;
+            } catch (Throwable ignored) { }
+        }
+        try {
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, queryAllLauncherFlags());
+            if (ai != null) return pm.getApplicationIcon(ai);
+        } catch (Throwable ignored) { }
+        Drawable fromApk = loadIconFromApk(ctx, AdbService.getUninstalledApkPath(pkg));
+        if (fromApk != null) return fromApk;
+        return null;
+    }
+
+    /** 纯矢量绘制精致小号「镂空锁头」（锁梁 + 空心锁身 + 锁孔），双层细描边确保明暗底都锐利。 */
+    private static void drawHollowLock(Canvas canvas, float cx, float cy) {
+        // 小巧精致比例（锁身 28x21px，整体高约 33px），落在自适应 72dp 安全圆右上象限内
+        float bodyW = 28f;
+        float bodyH = 21f;
+        float bodyLeft = cx - bodyW / 2f;
+        float bodyTop = cy - 2f;
+        float bodyRight = cx + bodyW / 2f;
+        float bodyBottom = bodyTop + bodyH;
+        float corner = 5.5f;
+
+        // 锁梁（U 形拱）
+        float shackleR = 7.6f;
+        float shackleCy = bodyTop - 6.2f;
+        Path shackle = new Path();
+        shackle.moveTo(cx - shackleR, bodyTop);
+        shackle.lineTo(cx - shackleR, shackleCy);
+        RectF arch = new RectF(cx - shackleR, shackleCy - shackleR,
+                cx + shackleR, shackleCy + shackleR);
+        shackle.arcTo(arch, 180f, 180f, false);
+        shackle.lineTo(cx + shackleR, bodyTop);
+
+        // 空心锁身
+        RectF bodyRect = new RectF(bodyLeft, bodyTop, bodyRight, bodyBottom);
+
+        // 锁孔（精致小圆 + 短竖槽）
+        float holeCy = bodyTop + bodyH * 0.43f;
+        float holeR = 2.3f;
+        float slotTop = holeCy + holeR;
+        float slotBottom = bodyTop + bodyH * 0.77f;
+
+        Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        halo.setStyle(Paint.Style.STROKE);
+        halo.setStrokeCap(Paint.Cap.ROUND);
+        halo.setStrokeJoin(Paint.Join.ROUND);
+        halo.setColor(0x96000000);
+        halo.setStrokeWidth(6.2f);
+
+        Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeCap(Paint.Cap.ROUND);
+        line.setStrokeJoin(Paint.Join.ROUND);
+        line.setColor(0xFAFFFFFF);
+        line.setStrokeWidth(3.3f);
+
+        canvas.drawPath(shackle, halo);
+        canvas.drawRoundRect(bodyRect, corner, corner, halo);
+        canvas.drawCircle(cx, holeCy, holeR, halo);
+        canvas.drawLine(cx, slotTop, cx, slotBottom, halo);
+
+        canvas.drawPath(shackle, line);
+        canvas.drawRoundRect(bodyRect, corner, corner, line);
+        canvas.drawCircle(cx, holeCy, holeR, line);
+        canvas.drawLine(cx, slotTop, cx, slotBottom, line);
+    }
+
+    // ---------- 批量建标（串行队列，兼容 HyperOS 静默与 AOSP 逐个确认）----------
+
+    static String createShortcutsBatch(Context ctx, AdbService service, String pkgsJson) {
+        JSONObject out = new JSONObject();
+        JSONArray fail = new JSONArray();
+        JSONArray skippedNoIcon = new JSONArray();
+        int ok = 0;
+
+        List<String> items = new ArrayList<String>();
+        try {
+            JSONArray in = new JSONArray(pkgsJson);
+            for (int i = 0; i < in.length(); i++) {
+                String p = in.optString(i, "").trim();
+                if (!p.isEmpty()) items.add(p);
+            }
+        } catch (Throwable ignored) { }
+
+        if (ctx == null || Build.VERSION.SDK_INT < 26) {
+            return buildBatchResult(0, items, skippedNoIcon, false);
+        }
+
+        ShortcutManager sm = (ShortcutManager) ctx.getSystemService(Context.SHORTCUT_SERVICE);
+        if (sm == null || !sm.isRequestPinShortcutSupported()) {
+            return buildBatchResult(0, items, skippedNoIcon, false);
+        }
+
+        // 过滤无桌面图标的应用：桌面上没图标的软件不能建标
+        // （含已对当前用户卸载的系统应用：若 PackageManager 查不到，走 dumpsys package 兜底）
+        List<String> validPkgs = new ArrayList<String>();
+        Map<String, ResolveInfo> entryMap = new HashMap<String, ResolveInfo>();
+        for (String pkg : items) {
+            ResolveInfo ri = findLauncherEntry(ctx, pkg);
+            if (ri != null) {
+                validPkgs.add(pkg);
+                entryMap.put(pkg, ri);
+            } else {
+                if (service != null) service.ensureUninstalledProbed(pkg);
+                if (AdbService.isUninstalledLaunchable(pkg)) {
+                    validPkgs.add(pkg);
+                    entryMap.put(pkg, null);
+                } else {
+                    skippedNoIcon.put(pkg);
+                }
+            }
+        }
+
+        if (validPkgs.isEmpty()) {
+            try {
+                out.put("ok", 0);
+                out.put("fail", fail);
+                out.put("skipped_no_icon", skippedNoIcon.length());
+                out.put("supported", true);
+                out.put("adb_ok", true);
+            } catch (Throwable ignored) { }
+            return out.toString();
+        }
+
+        // 小米 HyperOS / MIUI 额外管控「桌面快捷方式」（AppOps 10017）：
+        // 有活跃 shell 通道时尝试静默放行一次（非 MIUI 机型会无害忽略）。
+        if (service != null) {
+            try {
+                service.shellQuick("cmd appops set " + ctx.getPackageName()
+                        + " 10017 allow 2>/dev/null; true", 2000);
+            } catch (Throwable ignored) { }
+        }
+
+        pinningBatch = validPkgs.size() > 1;
+        try {
+            for (int idx = 0; idx < validPkgs.size(); idx++) {
+                String pkg = validPkgs.get(idx);
+                ResolveInfo ri = entryMap.get(pkg);
+                boolean pinned = pinOne(ctx, sm, pkg, ri, idx < validPkgs.size() - 1);
+                if (pinned) {
+                    ok++;
+                    OpHistory.record(ctx, pkg, "shortcut");
+                } else {
+                    fail.put(pkg);
+                }
+            }
+        } finally {
+            pinningBatch = false;
+            hostResumeLatch = null;
+        }
+
+        try {
+            out.put("ok", ok);
+            out.put("fail", fail);
+            out.put("skipped_no_icon", skippedNoIcon.length());
+            out.put("supported", true);
+            out.put("adb_ok", true);
+        } catch (Throwable ignored) { }
+        return out.toString();
+    }
+
+    private static String buildBatchResult(int ok, List<String> failedPkgs,
+                                           JSONArray skippedNoIcon, boolean supported) {
+        JSONObject out = new JSONObject();
+        JSONArray fail = new JSONArray();
+        for (String p : failedPkgs) fail.put(p);
+        try {
+            out.put("ok", ok);
+            out.put("fail", fail);
+            out.put("skipped_no_icon", skippedNoIcon.length());
+            out.put("supported", supported);
+            out.put("adb_ok", true);
+        } catch (Throwable ignored) { }
+        return out.toString();
+    }
+
+    private static boolean pinOne(Context ctx, ShortcutManager sm, String pkg,
+                                  ResolveInfo ri, boolean hasMore) {
+        Context app = ctx.getApplicationContext();
+        String label = resolveLabel(app, pkg, ri);
+        Icon icon = buildLockedIcon(app, pkg, ri);
+
+        Intent launch = new Intent(app, LaunchProxyActivity.class);
+        launch.setAction(launchAction(app));
+        launch.putExtra(EXTRA_PKG, pkg);
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+
+        String id = shortcutId(pkg);
+        ShortcutInfo info = new ShortcutInfo.Builder(app, id)
+                .setShortLabel(label)
+                .setLongLabel(label)
+                .setIcon(icon)
+                .setIntent(launch)
+                .build();
+
+        // 若该快捷方式已经钉在桌面上，直接刷新图标/名称即可，避免重复堆叠或被系统拒绝
+        if (isAlreadyPinned(sm, id)) {
+            try {
+                sm.enableShortcuts(Collections.singletonList(id));
+                sm.updateShortcuts(Collections.singletonList(info));
+                Log.i(TAG, "快捷方式已存在，已刷新图标与入口: " + pkg);
+                return true;
+            } catch (Throwable t) {
+                Log.w(TAG, "刷新已有快捷方式失败 " + pkg + ": " + t);
+            }
+        }
+
+        final String cbAction = app.getPackageName() + ".PIN_CB." + PIN_SEQ.getAndIncrement();
+        final CountDownLatch cbLatch = new CountDownLatch(1);
+        final CountDownLatch resumeLatch = new CountDownLatch(1);
+        hostResumeLatch = resumeLatch;
+
+        BroadcastReceiver rx = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                cbLatch.countDown();
+            }
+        };
+        try {
+            IntentFilter f = new IntentFilter(cbAction);
+            if (Build.VERSION.SDK_INT >= 33) {
+                app.registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                app.registerReceiver(rx, f);
+            }
+        } catch (Throwable ignored) { }
+
+        boolean requested = false;
+        try {
+            Intent cbIntent = new Intent(cbAction);
+            cbIntent.setPackage(app.getPackageName());
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) piFlags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getBroadcast(app, PIN_SEQ.getAndIncrement(),
+                    cbIntent, piFlags);
+            requested = sm.requestPinShortcut(info, pi.getIntentSender());
+            if (!requested) {
+                Log.w(TAG, "requestPinShortcut 返回 false: " + pkg);
+                return false;
+            }
+
+            // 等待本次建标落定：
+            //  - HyperOS 静默放行：cbLatch 或 isAlreadyPinned 在 100~350ms 内立刻命中；
+            //  - AOSP 弹窗确认：等回调或 MainActivity.onResume()（用户点了「添加」或「取消」）。
+            long deadline = SystemClock.elapsedRealtime() + (hasMore ? 12_000L : 2_000L);
+            boolean confirmed = false;
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (cbLatch.getCount() == 0 || isAlreadyPinned(sm, id)) {
+                    confirmed = true;
+                    break;
+                }
+                if (hasMore && resumeLatch.getCount() == 0) {
+                    // 用户关闭了系统弹窗：给回调最多 350ms 落地再进入下一项
+                    try { cbLatch.await(350, TimeUnit.MILLISECONDS); } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    confirmed = (cbLatch.getCount() == 0 || isAlreadyPinned(sm, id));
+                    break;
+                }
+                try {
+                    if (cbLatch.await(180, TimeUnit.MILLISECONDS)) {
+                        confirmed = true;
+                        break;
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            if (confirmed) return true;
+            // 单选在 AOSP 上弹窗可能还在屏幕上等用户点「添加」，requestPinShortcut 本身已受理
+            return !hasMore || isAlreadyPinned(sm, id);
+        } catch (Throwable t) {
+            Log.w(TAG, "创建快捷方式异常 " + pkg + ": " + t);
+            return false;
+        } finally {
+            hostResumeLatch = null;
+            try { app.unregisterReceiver(rx); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static boolean isAlreadyPinned(ShortcutManager sm, String id) {
+        try {
+            List<ShortcutInfo> pinned = sm.getPinnedShortcuts();
+            if (pinned == null) return false;
+            for (ShortcutInfo si : pinned) {
+                if (si != null && id.equals(si.getId())) return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private static String resolveLabel(Context ctx, String pkg, ResolveInfo ri) {
+        PackageManager pm = ctx.getPackageManager();
+        if (ri != null) {
+            try {
+                CharSequence cs = ri.loadLabel(pm);
+                if (cs != null) {
+                    String s = cs.toString().trim();
+                    if (!s.isEmpty() && !s.equals(pkg)) return s;
+                }
+            } catch (Throwable ignored) { }
+        }
+        try {
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, queryAllLauncherFlags());
+            if (ai != null) {
+                CharSequence cs = ai.loadLabel(pm);
+                if (cs != null) {
+                    String s = cs.toString().trim();
+                    if (!s.isEmpty() && !s.equals(pkg)) return s;
+                }
+            }
+        } catch (Throwable ignored) { }
+        String fromApk = loadLabelFromApk(ctx, AdbService.getUninstalledApkPath(pkg));
+        if (fromApk != null && !fromApk.isEmpty()) return fromApk;
+        String mapped = AppNames.MAP.get(pkg);
+        return (mapped != null && !mapped.isEmpty()) ? mapped : pkg;
+    }
+
+    // ---------- 通道同步（供冷启动的 LaunchProxyActivity / KeepAliveService 复用）----------
+
+    static void syncChannelFromPrefs(Context ctx) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        try {
+            SharedPreferences sp = app.getSharedPreferences(SP_APP, 0);
+            String c = sp.getString("execChannel", "adb");
+            if (!"root".equals(c) && !"shizuku".equals(c) && !"wifi".equals(c)) c = "adb";
+            String pn = app.getPackageName();
+            boolean multi = pn != null && (pn.endsWith(".multi") || pn.endsWith(".next"));
+            ShizukuShell.enabled = multi && "shizuku".equals(c);
+            RootShell.enabled = multi && "root".equals(c);
+            AdbService s = AdbService.shared(app, new AdbClient.Log() {
+                @Override public void line(String msg) { }
+            });
+            boolean wantTls = "wifi".equals(c);
+            if ("wifi".equals(c) && !s.isTlsMode()) {
+                AdbService.enableWirelessMode(app);
+            } else if ("adb".equals(c) && s.isTlsMode()) {
+                AdbService.disableWireless(app);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "同步执行通道失败: " + t);
+        }
+    }
+
+    // ---------- 临时唤醒与退台 10s 自动归档 ----------
+
+    /** 仍在临时唤醒/倒计时窗口内再次点击快捷方式：保留原归档模式并刷新监控计时、取消倒计时。 */
+    static void refreshTempLaunch(Context ctx, String pkg) {
+        if (ctx == null || pkg == null || pkg.isEmpty()) return;
+        String mode = MODE_DISABLE;
+        synchronized (LOCK) {
+            WatchEntry old = ACTIVE.get(pkg);
+            if (old != null) mode = old.mode;
+            else {
+                String saved = readTempMap(ctx).get(pkg);
+                if (saved != null) mode = saved;
+            }
+        }
+        onTempLaunched(ctx, pkg, mode);
+    }
+
+    /** 由 LaunchProxyActivity 在完成临时还原并拉起目标应用后登记监控。 */
+    static void onTempLaunched(Context ctx, String pkg, String mode) {
+        if (ctx == null || pkg == null || pkg.isEmpty()) return;
+        Context app = ctx.getApplicationContext();
+        String normMode = MODE_UNINSTALL.equals(mode) ? MODE_UNINSTALL : MODE_DISABLE;
+        long now = SystemClock.elapsedRealtime();
+
+        synchronized (LOCK) {
+            watcherCtx = app;
+            WatchEntry old = ACTIVE.get(pkg);
+            if (old != null) {
+                if (old.rearchiveRunnable != null) {
+                    MAIN.removeCallbacks(old.rearchiveRunnable);
+                    old.rearchiveRunnable = null;
+                }
+                old.launchedAt = now;
+                old.everForeground = false;
+                old.countingDown = false;
+            } else {
+                ACTIVE.put(pkg, new WatchEntry(pkg, normMode, now));
+            }
+            hasActive = true;
+            saveTempMapLocked(app);
+        }
+        ensureWatcherLoopLocked(app);
+        Log.i(TAG, "登记临时唤醒监控: " + pkg + " mode=" + normMode);
+    }
+
+    /** 进程重启或 KeepAliveService 启动时恢复未完成的临时唤醒监控，防止进程被杀漏回档。 */
+    static void restorePersistedWatchers(Context ctx) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        Map<String, String> saved = readTempMap(app);
+        if (saved.isEmpty()) return;
+        long now = SystemClock.elapsedRealtime();
+        synchronized (LOCK) {
+            watcherCtx = app;
+            for (Map.Entry<String, String> e : saved.entrySet()) {
+                if (!ACTIVE.containsKey(e.getKey())) {
+                    WatchEntry we = new WatchEntry(e.getKey(), e.getValue(), now - LAUNCH_GRACE_MS);
+                    we.everForeground = true;
+                    ACTIVE.put(e.getKey(), we);
+                }
+            }
+            hasActive = !ACTIVE.isEmpty();
+        }
+        if (hasActive) {
+            ensureWatcherLoopLocked(app);
+            Log.i(TAG, "恢复持久化临时唤醒监控数=" + saved.size());
+        }
+    }
+
+    /** 无障碍窗口变化回调：毫秒级捕获切回原应用或离开前台，加速状态检查。 */
+    static void onA11yWindowEvent(Context ctx, String eventPkg) {
+        if (!hasActive || ctx == null || eventPkg == null) return;
+        Context app = ctx.getApplicationContext();
+        boolean touched = false;
+        synchronized (LOCK) {
+            WatchEntry hit = ACTIVE.get(eventPkg);
+            if (hit != null) {
+                hit.everForeground = true;
+                if (hit.countingDown) {
+                    if (hit.rearchiveRunnable != null) {
+                        MAIN.removeCallbacks(hit.rearchiveRunnable);
+                        hit.rearchiveRunnable = null;
+                    }
+                    hit.countingDown = false;
+                    Log.i(TAG, "用户切回前台，取消 10s 自动归档: " + eventPkg);
+                }
+                return;
+            }
+            if (!eventPkg.equals(app.getPackageName())) {
+                touched = !ACTIVE.isEmpty();
+            }
+        }
+        if (touched) triggerCheckAsync(app);
+    }
+
+    /** 锁屏广播回调：锁屏即视为离开前台，立刻触发 10s 自动归档倒计时。 */
+    static void onScreenOff(Context ctx) {
+        if (!hasActive || ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        List<WatchEntry> toStart = new ArrayList<WatchEntry>();
+        synchronized (LOCK) {
+            watcherCtx = app;
+            for (WatchEntry e : ACTIVE.values()) {
+                if (!e.countingDown) {
+                    e.everForeground = true;
+                    e.countingDown = true;
+                    toStart.add(e);
+                }
+            }
+        }
+        for (WatchEntry e : toStart) {
+            startCountdown(app, e, "screen_off");
+        }
+    }
+
+    private static void ensureWatcherLoopLocked(final Context app) {
+        synchronized (LOCK) {
+            watcherCtx = app;
+            if (watchScheduled) return;
+            watchScheduled = true;
+        }
+        MAIN.postDelayed(WATCH_TICK, WATCH_INTERVAL_MS);
+    }
+
+    private static final Runnable WATCH_TICK = new Runnable() {
+        @Override public void run() {
+            Context app;
+            boolean active;
+            synchronized (LOCK) {
+                active = !ACTIVE.isEmpty();
+                app = watcherCtx;
+                if (!active) {
+                    watchScheduled = false;
+                    hasActive = false;
+                    return;
+                }
+            }
+            if (app != null) triggerCheckAsync(app);
+            MAIN.postDelayed(this, WATCH_INTERVAL_MS);
+        }
+    };
+
+    private static void triggerCheckAsync(final Context app) {
+        if (checkRunning) return;
+        checkRunning = true;
+        WATCH_EXEC.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    checkForegroundState(app);
+                } catch (Throwable t) {
+                    Log.w(TAG, "检查前台状态异常: " + t);
+                } finally {
+                    checkRunning = false;
+                }
+            }
+        });
+    }
+
+    private static void checkForegroundState(Context app) {
+        List<WatchEntry> snapshot;
+        synchronized (LOCK) {
+            if (ACTIVE.isEmpty()) return;
+            snapshot = new ArrayList<WatchEntry>(ACTIVE.values());
+        }
+
+        String fg = detectForegroundPkg(app);
+        if (fg == null || fg.isEmpty()) return;
+
+        long now = SystemClock.elapsedRealtime();
+        boolean locked = "__LOCKED__".equals(fg);
+        String selfPkg = app.getPackageName();
+
+        List<WatchEntry> toStart = new ArrayList<WatchEntry>();
+        synchronized (LOCK) {
+            for (WatchEntry e : snapshot) {
+                if (!ACTIVE.containsKey(e.pkg)) continue;
+                if (e.pkg.equals(fg)) {
+                    e.everForeground = true;
+                    if (e.countingDown) {
+                        if (e.rearchiveRunnable != null) {
+                            MAIN.removeCallbacks(e.rearchiveRunnable);
+                            e.rearchiveRunnable = null;
+                        }
+                        e.countingDown = false;
+                        Log.i(TAG, "检测到回到前台，取消倒计时: " + e.pkg);
+                    }
+                    continue;
+                }
+                // 刚拉起目标应用的几秒内，容忍 LaunchProxyActivity 过渡或冷启动尚未进入顶层
+                if (!locked && !e.everForeground && (now - e.launchedAt) < LAUNCH_GRACE_MS) {
+                    continue;
+                }
+                if (!locked && !e.everForeground && selfPkg.equals(fg)
+                        && (now - e.launchedAt) < (LAUNCH_GRACE_MS + 1500L)) {
+                    continue;
+                }
+                if (!e.countingDown) {
+                    e.everForeground = true;
+                    e.countingDown = true;
+                    toStart.add(e);
+                }
+            }
+        }
+
+        for (WatchEntry e : toStart) {
+            startCountdown(app, e, "fg=" + fg);
+        }
+    }
+
+    private static void startCountdown(final Context app, final WatchEntry e, String reason) {
+        Log.i(TAG, "离开前台(" + reason + ")，开始 10s 自动归档倒计时: " + e.pkg);
+        showToast(app, "10s后该应用自动归档");
+
+        final Runnable task = new Runnable() {
+            @Override public void run() {
+                WATCH_EXEC.execute(new Runnable() {
+                    @Override public void run() {
+                        executeRearchive(app, e);
+                    }
+                });
+            }
+        };
+        synchronized (LOCK) {
+            if (!ACTIVE.containsKey(e.pkg) || !e.countingDown) return;
+            if (e.rearchiveRunnable != null) MAIN.removeCallbacks(e.rearchiveRunnable);
+            e.rearchiveRunnable = task;
+        }
+        MAIN.postDelayed(task, REARCHIVE_DELAY_MS);
+    }
+
+    private static void executeRearchive(Context app, WatchEntry e) {
+        synchronized (LOCK) {
+            WatchEntry cur = ACTIVE.get(e.pkg);
+            if (cur == null || !cur.countingDown) return;
+        }
+
+        // 最终复核：若用户在第 9.9 秒刚好切回目标应用且屏幕亮着，取消归档
+        String fg = detectForegroundPkg(app);
+        if (e.pkg.equals(fg)) {
+            synchronized (LOCK) {
+                e.countingDown = false;
+                e.rearchiveRunnable = null;
+            }
+            Log.i(TAG, "倒计时终点检测到已回前台，中止归档: " + e.pkg);
+            return;
+        }
+
+        syncChannelFromPrefs(app);
+        AdbService svc = AdbService.shared(app, new AdbClient.Log() {
+            @Override public void line(String msg) { }
+        });
+        boolean ok = svc.archiveOneWithMode(e.pkg, e.mode);
+        if (ok) {
+            synchronized (LOCK) {
+                ACTIVE.remove(e.pkg);
+                hasActive = !ACTIVE.isEmpty();
+                saveTempMapLocked(app);
+            }
+            Log.i(TAG, "已执行 10s 自动归档: " + e.pkg + " mode=" + e.mode);
+            showToast(app, "已执行10s自动归档");
+        } else {
+            // 通道短暂波动：重置标记让下一轮监控重试，避免漏回档
+            synchronized (LOCK) {
+                WatchEntry cur = ACTIVE.get(e.pkg);
+                if (cur != null) {
+                    cur.countingDown = false;
+                    cur.rearchiveRunnable = null;
+                }
+            }
+            Log.w(TAG, "10s 自动归档失败，将稍后重试: " + e.pkg);
+        }
+    }
+
+    /** 检测当前顶层前台包名；锁屏/息屏返回 "__LOCKED__"。 */
+    private static String detectForegroundPkg(Context app) {
+        try {
+            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return "__LOCKED__";
+        } catch (Throwable ignored) { }
+        try {
+            KeyguardManager km = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) return "__LOCKED__";
+        } catch (Throwable ignored) { }
+
+        syncChannelFromPrefs(app);
+        AdbService svc = AdbService.shared(app, new AdbClient.Log() {
+            @Override public void line(String msg) { }
+        });
+        return svc.detectTopFocusedPkg();
+    }
+
+    static void showToast(final Context ctx, final String msg) {
+        if (ctx == null || msg == null) return;
+        final Context app = ctx.getApplicationContext();
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (lastToast != null) lastToast.cancel();
+                    lastToast = Toast.makeText(app, msg, Toast.LENGTH_SHORT);
+                    lastToast.show();
+                } catch (Throwable t) {
+                    Log.w(TAG, "Toast 弹出失败: " + t);
+                }
+            }
+        });
+    }
+}

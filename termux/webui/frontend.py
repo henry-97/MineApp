@@ -197,10 +197,12 @@ text-overflow:ellipsis;white-space:nowrap}
 .his-op{flex:none;font-size:11px;padding:1.5px 8px;border-radius:8px}
 .op-freeze{color:var(--red);background:var(--redbg)}
 .op-unfreeze{color:var(--green);background:var(--greenbg)}
+.op-shortcut{color:#185fa5;background:#e6f1fb}
 .op-restrict{color:#854f0b;background:#faeeda}
 .op-unrestrict{color:var(--green);background:var(--greenbg)}
 /* 深色模式跟随「已限制」胶囊（.tag.w）的暗色配色 */
 html.dark .op-restrict{background:#3a2a12;color:#fac775}
+html.dark .op-shortcut{background:#162a3d;color:#7ec4ff}
 .his-l2{font-size:11.5px;color:var(--ink3);margin-top:3px;overflow:hidden;
 text-overflow:ellipsis;white-space:nowrap}
 .his-empty{font-size:13.5px;color:var(--ink3);text-align:center;padding:30px 0}
@@ -615,12 +617,22 @@ padding-top:10px;border-top:0.5px solid var(--line)}
       </div>
     </div>
     <div class="info-note" style="border-top:0;padding-top:0;margin-top:4px;margin-bottom:12px">
-      <span id="aotState" style="font-size:11.5px;color:var(--ink3);margin-right:6px;display:none"></span><span data-t="keepNote" data-html="1">本App实测后台能耗低到测不出，而显示卡片易被误杀，按需开启。建议允许&nbsp;&nbsp;<a href="#" id="lnkNotif">通知</a>&nbsp;&nbsp;和&nbsp;&nbsp;<a href="#" id="lnkAuto">自启动</a>&nbsp;&nbsp;，并将&nbsp;&nbsp;<a href="#" id="lnkPower">电源管理设为无限制</a>&nbsp;&nbsp;，以免被杀。</span>
+      <span data-t="keepNote" data-html="1">本App实测后台能耗低到测不出，而显示卡片易被误杀，按需开启。建议允许&nbsp;&nbsp;<a href="#" id="lnkNotif">通知</a>&nbsp;&nbsp;和&nbsp;&nbsp;<a href="#" id="lnkAuto">自启动</a>&nbsp;&nbsp;，并将&nbsp;&nbsp;<a href="#" id="lnkPower">电源管理设为无限制</a>&nbsp;&nbsp;，以免被杀。<br>保持AOT：2-5点息屏满电充电，自动补编更新失效应用。</span><span id="aotState" style="font-size:11.5px;color:var(--ink3);margin-left:4px;display:none"></span>
     </div>
 
-    <div class="setrow" style="gap:12px;margin:12px 0 0;align-items:center">
-      <div class="setrow-lb" data-t="idxTitle" style="width:auto;flex:1;min-width:0;white-space:normal;line-height:1.4">初始化应用查找功能</div>
-      <button class="edit" id="idxBtn" data-t="idxStart" style="padding:0 14px;flex:none">开始</button>
+    <div class="setrow" style="gap:0;margin:12px 0 0;align-items:center">
+      <div style="flex:1;min-width:0;display:flex;align-items:center;padding-right:6px">
+        <span class="setrow-lb" data-t="idxTitle" style="width:auto;flex:none;white-space:normal;line-height:1.3">初始化应用查找</span>
+      </div>
+      <div style="flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-start">
+        <button class="edit" id="idxBtn" data-t="idxStart" style="padding:0 14px;flex:none">开始</button>
+      </div>
+      <div style="flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:6px">
+        <span class="setrow-lb" data-t="a11yKeep" style="width:auto;flex:none;white-space:nowrap">保持无障碍</span>
+        <label class="switch">
+          <input type="checkbox" id="a11yKeepChk" checked><span class="slider"></span>
+        </label>
+      </div>
     </div>
     <div class="idx-note" data-t="idxNote" data-html="1" style="margin:4px 0 0">遍历桌面建立应用位置索引，用于应用查找，可随时打断、续建。推荐无障碍路径，速度更快。</div>
 
@@ -820,7 +832,7 @@ var I18N = {
     searchPh: '搜索应用名或包名，点下方按钮切换排序',
     sortDefault: '默认', sortMem: '运存', sortIdle: '闲置', sortName: '名称',
     sortCpu: 'CPU', sortWake: '唤醒',
-    archive: '归档', release: '还原', restrict: '限制', unrestrict: '解限',
+    archive: '归档', pinShortcut: '建标', release: '还原', restrict: '限制', unrestrict: '解限',
     empty: '没有匹配的应用', adbOff: '调试未连接', loading: '加载中…', connFail: '连接失败',
     battery: '电池', health: '健康', temp: '℃',
     hGood: '良好', hUnknown: '未知', hOverheat: '过热', hDead: '损坏',
@@ -930,7 +942,7 @@ var I18N = {
     hisLimitNote: '0=不保存，最大值10000',
     hisEmpty: '还没有操作记录', hisClear: '清空',
     hisClearAsk: '确定清空全部操作记录？此操作不可撤销。',
-    op_freeze: '归档', op_unfreeze: '还原', op_restrict: '限制', op_unrestrict: '解限',
+    op_freeze: '归档', op_unfreeze: '还原', op_shortcut: '建标', op_restrict: '限制', op_unrestrict: '解限',
     themeAuto: '自动', themeLight: '浅色', themeDark: '深色',
     langAuto: '自动', langZh: '中文', langEn: 'English',
     perfTip: '性能模式',
@@ -939,7 +951,7 @@ var I18N = {
     keepCard: '后台卡片',
     aotKeep: '保持AOT', aotOn: '已开启 AOT 保持', aotOff: '已关闭 AOT 保持',
     aotPending: '待补做 ', aotDone: '已保持 ',
-    keepNote: '本App实测后台能耗低到测不出，而显示卡片易被误杀，按需开启。建议允许&nbsp;&nbsp;<a href="#" id="lnkNotif">通知</a>&nbsp;&nbsp;和&nbsp;&nbsp;<a href="#" id="lnkAuto">自启动</a>&nbsp;&nbsp;，并将&nbsp;&nbsp;<a href="#" id="lnkPower">电源管理设为无限制</a>&nbsp;&nbsp;，以免被杀。',
+    keepNote: '本App实测后台能耗低到测不出，而显示卡片易被误杀，按需开启。建议允许&nbsp;&nbsp;<a href="#" id="lnkNotif">通知</a>&nbsp;&nbsp;和&nbsp;&nbsp;<a href="#" id="lnkAuto">自启动</a>&nbsp;&nbsp;，并将&nbsp;&nbsp;<a href="#" id="lnkPower">电源管理设为无限制</a>&nbsp;&nbsp;，以免被杀。<br>保持AOT：2-5点息屏满电充电，自动补编更新失效应用。',
     keepHidden: '已隐藏后台卡片', keepShown: '已显示后台卡片',
     keepFail: '系统没接受这个设置',
     extRepo: 'GitHub GPL-3.0 开源', extFund: '打赏',
@@ -964,7 +976,10 @@ var I18N = {
     secIcon: '应用图标', iconExpand: '展开', iconCollapse: '折叠', loading: '读取中…',
     secAgo: ' 秒前', minAgo: ' 分钟前', locating: '正在寻找应用（碰屏幕可停止）',
     locFound: '已找到 {n}', locNotFound: '没找到 {n}',
-    idxTitle: '初始化应用查找功能', idxStart: '开始', idxRunning: '遍历中…', cancel: '取消',
+    idxTitle: '初始化应用查找', idxStart: '开始', idxRunning: '遍历中…', cancel: '取消',
+    a11yKeep: '保持无障碍', a11yKeepOn: '已开启：有 ADB 时自动维持无障碍权限', a11yKeepOff: '已关闭：需要无障碍时将每次提醒授权',
+    idxA11yManualTitle: '需要无障碍权限',
+    idxA11yManualBody: '你已关闭「保持无障碍」，本应用不会自动开启无障碍服务。请先前往系统设置手动授权，或选择经典方式（模拟操作 + 截图解析，速度较慢）。',
     chanTitle: '执行通道',
     szTitle: 'Shizuku 授权', szAsk: '授权', szOk: 'Shizuku 已授权', szOff: 'Shizuku 未运行', szNoPerm: 'Shizuku 未授权',
     szNotRunning: 'Shizuku 没在运行：请先打开 Shizuku App，用「无线调试启动」或「root 启动」把它跑起来',
@@ -1004,6 +1019,9 @@ var I18N = {
     tBusy: '正在处理，请稍候',
     tNoArchivable: '所选应用中没有可归档的',
     tNoArchived: '所选应用中没有已归档的',
+    tNoIconShortcut: '所选应用均无桌面图标，无法建标',
+    tShortcutSkip: '（跳过 {n} 个无桌面图标）',
+    tShortcutUnsupported: '当前桌面不支持添加快捷方式，或未授予「桌面快捷方式」权限',
     tPickRestrict: '请先勾选要限制的应用',
     tPickUnrestrict: '请先勾选要解除限制的应用',
     cfmArchive: '归档所选的 {n} 个应用？\n\n普通应用只做禁用，数据完整保留；\n系统应用无法禁用，会卸载当前用户的安装。系统分区里的副本仍在，恢复后相当于重新安装 —— 应用能回来，但数据会丢。',
@@ -1022,7 +1040,7 @@ var I18N = {
     searchPh: 'Search app or package, tap below to sort',
     sortDefault: 'Default', sortMem: 'RAM', sortIdle: 'Idle', sortName: 'Name',
     sortCpu: 'CPU', sortWake: 'Wakeups',
-    archive: 'Archive', release: 'Restore', restrict: 'Restrict', unrestrict: 'Unrestrict',
+    archive: 'Archive', pinShortcut: 'Shortcut', release: 'Restore', restrict: 'Restrict', unrestrict: 'Unrestrict',
     empty: 'No matching apps', adbOff: 'ADB off', loading: 'Loading…', connFail: 'Failed',
     battery: 'Battery', health: 'Health ', temp: '℃',
     hGood: 'Good', hUnknown: 'Unknown', hOverheat: 'Overheat', hDead: 'Dead',
@@ -1129,7 +1147,7 @@ var I18N = {
     hisLimitNote: '0=off, max 10000',
     hisEmpty: 'No operations recorded yet', hisClear: 'Clear',
     hisClearAsk: 'Clear all operation history? This cannot be undone.',
-    op_freeze: 'Archived', op_unfreeze: 'Restored', op_restrict: 'Restricted', op_unrestrict: 'Unrestricted',
+    op_freeze: 'Archived', op_unfreeze: 'Restored', op_shortcut: 'Shortcut', op_restrict: 'Restricted', op_unrestrict: 'Unrestricted',
     themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
     langAuto: 'Auto', langZh: '中文', langEn: 'English',
     perfTip: 'Performance',
@@ -1138,7 +1156,7 @@ var I18N = {
     keepCard: 'Card',
     aotKeep: 'Keep AOT', aotOn: 'AOT keep enabled', aotOff: 'AOT keep disabled',
     aotPending: 'Pending ', aotDone: 'Kept ',
-    keepNote: 'Measured background power use is too low to register, while the recents card makes the app easier to kill — enable it only if needed. We recommend allowing <a href="#" id="lnkNotif">notifications</a> and <a href="#" id="lnkAuto">autostart</a>, and setting <a href="#" id="lnkPower">battery saver to "no restrictions"</a> so the app is not killed.',
+    keepNote: 'Measured background power use is too low to register, while the recents card makes the app easier to kill — enable it only if needed. We recommend allowing <a href="#" id="lnkNotif">notifications</a> and <a href="#" id="lnkAuto">autostart</a>, and setting <a href="#" id="lnkPower">battery saver to "no restrictions"</a> so the app is not killed.<br>Keep AOT: 2–5 AM screen-off &amp; full charge, recompiles updated apps.',
     keepHidden: 'Recents card hidden', keepShown: 'Recents card shown',
     keepFail: 'The system refused this setting',
     extRepo: 'GitHub · GPL-3.0', extFund: 'Sponsor',
@@ -1164,7 +1182,10 @@ var I18N = {
     secIcon: 'App icon', iconExpand: 'More', iconCollapse: 'Less', loading: 'Loading…',
     secAgo: 's ago', minAgo: 'm ago', locating: 'Looking for app (tap to stop)',
     locFound: 'Found {n}', locNotFound: 'Not found: {n}',
-    idxTitle: 'Build app location index', idxStart: 'Start', idxRunning: 'Scanning…', cancel: 'Cancel',
+    idxTitle: 'App lookup index', idxStart: 'Start', idxRunning: 'Scanning…', cancel: 'Cancel',
+    a11yKeep: 'Keep A11y', a11yKeepOn: 'Enabled: auto-maintain Accessibility when ADB is active', a11yKeepOff: 'Disabled: prompt for Accessibility each time when needed',
+    idxA11yManualTitle: 'Accessibility permission needed',
+    idxA11yManualBody: '"Keep A11y" is off, so this app will not enable Accessibility automatically. Please grant it in Settings, or continue with Classic mode (slower).',
     chanTitle: 'Execution channel',
     szTitle: 'Shizuku permission', szAsk: 'Grant', szOk: 'Shizuku granted', szOff: 'Shizuku not running', szNoPerm: 'Shizuku not granted',
     szNotRunning: 'Shizuku is not running — open the Shizuku app and start it via wireless debugging or root',
@@ -1205,6 +1226,9 @@ var I18N = {
     tBusy: 'Working, please wait',
     tNoArchivable: 'None of the selected apps can be archived',
     tNoArchived: 'None of the selected apps is archived',
+    tNoIconShortcut: 'Selected apps have no home-screen icon',
+    tShortcutSkip: ' ({n} without icon skipped)',
+    tShortcutUnsupported: 'Launcher does not support pinned shortcuts or permission was denied',
     tPickRestrict: 'Select apps to restrict first',
     tPickUnrestrict: 'Select apps to unrestrict first',
     cfmArchive: 'Archive {n} selected apps?\n\nNormal apps are only disabled; their data is kept.\nSystem apps cannot be disabled, so the current user\'s install is uninstalled. The copy on the system partition remains, so restoring reinstalls it — the app comes back, but its data is gone.',
@@ -1265,6 +1289,8 @@ function applyLang(){
   applyExtLinks();
   // 「当前版本 / 已是最新 / 发现新版本」是动态文案，data-t 覆盖不到，需要单独重绘
   if (typeof renderUpdState === 'function') renderUpdState();
+  // 「归档 / 建标」按钮会随勾选状态切换文案，切语言后同步重绘
+  if (typeof updateActions === 'function') updateActions();
 }
 
 /* 设置页的 GitHub / 打赏链接：跟着界面语言走。
@@ -1915,8 +1941,12 @@ function applySort(arr, mode){
     // 累计 CPU 时间（毫秒），大的排前面
     arr.sort(function(a, b){ return (b.cpu_ms || 0) - (a.cpu_ms || 0); });
   } else if (mode === 'wake') {
-    // alarm 唤醒次数，大的排前面
-    arr.sort(function(a, b){ return (b.wakeups || 0) - (a.wakeups || 0); });
+    // alarm 唤醒次数，大的排前面；已归档应用无法再唤醒，统一沉底（避免历史累计或 0 唤醒时排到前排）
+    arr.sort(function(a, b){
+      var fa = a.frozen ? 1 : 0, fb = b.frozen ? 1 : 0;
+      if (fa !== fb) return fa - fb;
+      return (b.wakeups || 0) - (a.wakeups || 0);
+    });
   }
 }
 
@@ -1939,7 +1969,7 @@ function fmtAgo(ts){
   return '>24h';
 }
 
-/* 副行：运存占用 + 上次打开时间（主列表与白名单共用） */
+/* 副行：运存占用 + 上次打开时间 + 唤醒次数（主列表与白名单共用） */
 function subline(a){
   var mb = Math.round((a.pss || 0) / 1024);
   var h = '';
@@ -1951,6 +1981,9 @@ function subline(a){
   if (idleMap){
     var ago = fmtAgo(idleMap[a.pkg]) || T('agoNever');
     h += (h ? ' · ' : '') + '<span class="ago">' + ago + '</span>';
+  }
+  if (a.wakeups > 0){
+    h += (h ? ' · ' : '') + '<span class="ago">' + a.wakeups + '/W</span>';
   }
   // 有几条进程就标几条（1 条也标），点开能看是哪条、占多少内存
   var btn = '';
@@ -2228,6 +2261,8 @@ function updateMemOnly(){
 
 /* 底部按钮可用性：按「勾选了哪些应用」判断，把没意义的操作置灰。
      归档   —— 勾选非空，且都不是已归档（已归档的再归档没意义）
+     建标   —— 勾选非空且全部已归档时，「归档」按钮切换为「建标」；
+               仅当其中至少 1 个具备桌面图标（has_icon）时可点，无桌面图标软件不能建标
      还原   —— 勾选非空，且全部已归档
      限制   —— 勾选非空，且都不是已归档、也都不是已限制
      解限   —— 勾选非空，且都不是已归档、且全部已限制
@@ -2238,21 +2273,30 @@ function updateActions(){
       S = document.getElementById('btnRestrict'),
       U = document.getElementById('btnUnrestrict');
   if (!F) return;
-  if (busy || !adbOk){
-    F.disabled = R.disabled = S.disabled = U.disabled = true;
-    return;
-  }
   var sel = apps.filter(function(a){ return keep.has(a.pkg); });
   var n = sel.length;
   var canArchive = n > 0, canRelease = n > 0, canRestrict = n > 0, canUnrestrict = n > 0;
+  var anyHasIcon = false;
   for (var i = 0; i < n; i++){
     var a = sel[i];
     if (a.frozen) canArchive = false;
     if (!a.frozen) canRelease = false;
+    if (a.frozen && a.has_icon) anyHasIcon = true;
     if (a.frozen || a.restricted) canRestrict = false;
     if (a.frozen || !a.restricted) canUnrestrict = false;
   }
-  F.disabled = !canArchive;
+  if (canRelease){
+    F.textContent = T('pinShortcut');
+    F.setAttribute('data-mode', 'shortcut');
+  } else {
+    F.textContent = T('archive');
+    F.setAttribute('data-mode', 'archive');
+  }
+  if (busy || !adbOk){
+    F.disabled = R.disabled = S.disabled = U.disabled = true;
+    return;
+  }
+  F.disabled = canRelease ? !anyHasIcon : !canArchive;
   R.disabled = !canRelease;
   S.disabled = !canRestrict;
   U.disabled = !canUnrestrict;
@@ -2985,12 +3029,61 @@ document.getElementById('q').addEventListener('input', render);
 
 document.getElementById('btnFreezeSel').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
+  if (this.getAttribute('data-mode') === 'shortcut'){
+    var archivedSel = apps.filter(function(a){ return keep.has(a.pkg) && a.frozen; });
+    if (!archivedSel.length){ toast(T('tNoArchived')); return; }
+    var withIcon = archivedSel.filter(function(a){ return !!a.has_icon; });
+    if (!withIcon.length){ toast(T('tNoIconShortcut')); return; }
+    runShortcut(archivedSel.map(function(a){ return a.pkg; }));
+    return;
+  }
   var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen; });
   if (!sel.length){ toast(T('tNoArchivable')); return; }
   askConfirm(T2('cfmArchive', {n: sel.length}), function(){
     run('/api/freeze', sel.map(function(a){ return a.pkg; }), T('archive'));
   });
 });
+
+function runShortcut(pkgs){
+  var word = T('pinShortcut');
+  busy = true;
+  setBusy(true);
+  document.getElementById('stat').textContent = T2('running', {n: pkgs.length});
+  fetch('/api/shortcut', {method:'POST', headers:{'Content-Type':'application/json'},
+                          body: JSON.stringify({pkgs: pkgs})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      busy = false; setBusy(false);
+      if (d && d.supported === false){
+        toast(T('tShortcutUnsupported'), 4500);
+        updateStat();
+        return;
+      }
+      var failed = (d && d.fail) || [];
+      for (var i = 0; i < pkgs.length; i++){
+        if (failed.indexOf(pkgs[i]) < 0) keep.delete(pkgs[i]);
+      }
+      saveKeep();
+      var okCount = (d && d.ok) || 0;
+      var skipCount = (d && d.skipped_no_icon) || 0;
+      if (okCount === 0 && skipCount > 0 && !failed.length){
+        toast(T('tNoIconShortcut'));
+      } else {
+        var msg = T2('tDone', {w: word, ok: okCount});
+        if (failed.length) msg += T2('tDoneFail', {n: failed.length});
+        if (skipCount > 0) msg += T2('tShortcutSkip', {n: skipCount});
+        toast(msg);
+      }
+      updateStat();
+      updateActions();
+      render();
+    })
+    .catch(function(e){
+      busy = false; setBusy(false);
+      updateStat();
+      toast(T2('tRunFail', {w: word, m: e}));
+    });
+}
 
 document.getElementById('btnRestrict').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
@@ -3177,9 +3270,11 @@ var idxRunning = false;
    经典 = 模拟操作 + 截图式解析，慢但兼容；无障碍 = 直读控件树，快很多。 */
 function askA11yChoice(canClassic, onClassic){
   var m = document.getElementById('modal');
+  var keepChk = document.getElementById('a11yKeepChk');
+  var manualMode = keepChk && !keepChk.checked;
   document.getElementById('modal-msg').innerHTML =
-      '<div class="info-title">' + T('idxA11yTitle') + '</div>'
-    + '<div class="info-note">' + T('idxA11yBody') + '</div>'
+      '<div class="info-title">' + T(manualMode ? 'idxA11yManualTitle' : 'idxA11yTitle') + '</div>'
+    + '<div class="info-note">' + T(manualMode ? 'idxA11yManualBody' : 'idxA11yBody') + '</div>'
     + (canClassic ? '' : '<div class="info-note" style="color:var(--red)">'
                       + T('idxClassicOff') + '</div>');
   document.getElementById('modal-opt').style.display = 'none';
@@ -3564,7 +3659,7 @@ function loadNotice(){
   });
 })();
 
-/* AOT 编译保持：息屏 + 充电 + 电量>80% 时自动补做丢失的预编译 */
+/* AOT 编译保持：夜间 02:00-05:00 + 充电满电 + 息屏时，自动补编因更新失效的应用 */
 (function(){
   var c = document.getElementById('aotChk');
   if (!c) return;
@@ -3573,8 +3668,8 @@ function loadNotice(){
     c.checked = !!d.on;
     var el = document.getElementById('aotState');
     if (el) {
-      if (d.pending > 0) { el.textContent = T('aotPending') + d.pending; el.style.display = ''; }
-      else if (d.done > 0) { el.textContent = T('aotDone') + d.done; el.style.display = ''; }
+      if (d.on && d.pending > 0) { el.textContent = '(' + T('aotPending') + d.pending + ')'; el.style.display = ''; }
+      else if (d.on && d.done > 0) { el.textContent = '(' + T('aotDone') + d.done + ')'; el.style.display = ''; }
       else { el.textContent = ''; el.style.display = 'none'; }
     }
   }
@@ -3592,6 +3687,29 @@ function loadNotice(){
         toast(on ? T('aotOn') : T('aotOff'));
         fetch('/api/aotstate', {method:'POST'})
           .then(function(r){ return r.json(); }).then(renderAot).catch(function(){});
+      })
+      .catch(function(){ toast(T('tFail')); c.checked = !c.checked; });
+  });
+})();
+
+/* 「保持无障碍」开关（默认打开）：关闭后不自动写入无障碍设置，需要时每次提醒手动授权 */
+(function(){
+  var c = document.getElementById('a11yKeepChk');
+  if (!c) return;
+  fetch('/api/a11ystate', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (d && d.ok && typeof d.keep === 'boolean') c.checked = d.keep;
+    })
+    .catch(function(){});
+  c.addEventListener('change', function(){
+    var on = c.checked;
+    fetch('/api/a11ykeep', {method:'POST', headers:{'Content-Type':'application/json'},
+                            body: JSON.stringify({on: on})})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok){ toast(T('keepFail')); c.checked = !c.checked; return; }
+        toast(on ? T('a11yKeepOn') : T('a11yKeepOff'));
       })
       .catch(function(){ toast(T('tFail')); c.checked = !c.checked; });
   });

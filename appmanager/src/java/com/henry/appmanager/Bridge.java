@@ -227,6 +227,9 @@ public class Bridge {
      */
     private boolean fixA11y(long waitMs) {
         if (A11yService.ready()) return true;
+        // 用户关闭了「保持无障碍」时，绝不通过 shell 自动开启无障碍，交给用户手动控制
+        android.content.Context checkCtx = web == null ? null : web.getContext();
+        if (!A11yService.isKeepEnabled(checkCtx)) return false;
         long now = System.currentTimeMillis();
         if (now - lastA11yFixAt < 3000) return A11yService.ready();   // 防抖，别每条命令都试
         lastA11yFixAt = now;
@@ -397,8 +400,10 @@ public class Bridge {
     /**
      * AOT 编译保持开关。
      *
-     * 开启后，后台在「息屏 + 充电 + 电量 > 80%」时检查曾经 AOT 编译过的应用，
-     * 发现因重装/升级丢失预编译状态就补做。关闭即视为用户取消，不再补做。
+     * 名单从每次打开开关那一刻重新算起：
+     *  - 打开：清空旧状态并立刻快照当前已 AOT 的第三方应用及其版本号；
+     *  - 关闭：清空名单与待补队列（关闭期间更新过的应用，重开也不会补）；
+     *  - 后台仅在夜间 02:00–05:00、充电且满电、息屏时，为因更新失效的应用依次补编。
      */
     @JavascriptInterface
     public void aotkeep(int id, String arg) {
@@ -407,21 +412,8 @@ public class Bridge {
             @Override
             public String run() {
                 try {
-                    android.content.SharedPreferences sp = web.getContext()
-                            .getSharedPreferences("app", 0);
-                    android.content.SharedPreferences.Editor e = sp.edit()
-                            .putBoolean("aot_keep", on)
-                            .putBoolean("aot_cancel", !on);
-                    if (on) {
-                        // 开启即开始「预设」：从头扫描一遍，把已经 AOT 编译过的应用记进 aot_done
-                        e.putInt("aot_scan_index", 0);
-                    } else {
-                        // 关闭 = 用户主动取消：停止扫描与补做，清空待补队列
-                        e.putInt("aot_scan_index", -1)
-                                .putString("aot_pending", "");
-                    }
-                    e.apply();
-                    return "{\"ok\":true,\"on\":" + on + "}";
+                    boolean ok = AotKeeper.setEnabled(web.getContext(), service, on);
+                    return "{\"ok\":" + ok + ",\"on\":" + on + "}";
                 } catch (Throwable t) {
                     return "{\"ok\":false}";
                 }
@@ -435,18 +427,7 @@ public class Bridge {
         dispatch(id, new Task() {
             @Override
             public String run() {
-                try {
-                    android.content.SharedPreferences sp = web.getContext()
-                            .getSharedPreferences("app", 0);
-                    boolean on = sp.getBoolean("aot_keep", false);
-                    int done = sp.getInt("aot_done_count", 0);
-                    int pending = sp.getInt("aot_pending_count", 0);
-                    int fail = sp.getInt("aot_fail_count", 0);
-                    return "{\"ok\":true,\"on\":" + on + ",\"done\":" + done
-                            + ",\"pending\":" + pending + ",\"fail\":" + fail + "}";
-                } catch (Throwable t) {
-                    return "{\"ok\":false}";
-                }
+                return AotKeeper.stateJson(web.getContext());
             }
         });
     }
@@ -1700,7 +1681,12 @@ public class Bridge {
                 // 说成了用户操作（issue #3）。入口处先拦一道，让前端弹可操作的提示。
                 // 无障碍是首选通道；没开时先尝试自愈（有 shell 通道就静默绑上），
                 // 自愈不成才走注入 + uiautomator，两条都不通再提示用户手动开。
-                boolean a11y = A11yService.ready() || fixA11y(1500);
+                boolean keepA11y = A11yService.isKeepEnabled(web == null ? null : web.getContext());
+                boolean a11y = A11yService.ready() || (keepA11y && fixA11y(1500));
+                if (!a11y && !keepA11y) {
+                    dbg("用户已关闭「保持无障碍」且当前未开启：提醒手动授权（needA11y）");
+                    return "{\"ok\":false,\"needA11y\":true}";
+                }
                 Boolean canInject = a11y ? Boolean.TRUE : injectAllowed();
                 if (canInject != null && !canInject) {
                     dbg("无障碍与注入都不可用：中止（needA11y）");
@@ -3396,6 +3382,8 @@ public class Bridge {
                 AdbService.enableWirelessMode(ctx);
             } else if ("adb".equals(c)) {
                 AdbService.disableWireless(ctx);
+            } else if ("shizuku".equals(c) && ShizukuShell.enabled) {
+                AdbService.promoteFromShizukuAsync(ctx, false);
             }
         } catch (Throwable e) {
             ShizukuShell.enabled = false;
@@ -3452,6 +3440,7 @@ public class Bridge {
                     // 用 usable 而不是 granted：撤销后 checkSelfPermission 仍可能回 GRANTED，
                     // 那样点「授权」会直接返回「已授权」，用户永远修不好。
                     if (ShizukuShell.usable()) {
+                        AdbService.promoteFromShizukuAsync(web.getContext(), true);
                         o.put("ok", true); o.put("granted", true);
                         return o.toString();
                     }
@@ -3586,6 +3575,10 @@ public class Bridge {
             permListener = new rikka.shizuku.Shizuku.OnRequestPermissionResultListener() {
                 @Override
                 public void onRequestPermissionResult(int requestCode, int grantResult) {
+                    if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            && web != null && web.getContext() != null) {
+                        AdbService.promoteFromShizukuAsync(web.getContext(), true);
+                    }
                     // 授权回调在 binder 线程，摘监听要回主线程
                     main.post(new Runnable() {
                         @Override public void run() {
@@ -3981,10 +3974,12 @@ public class Bridge {
             android.content.Context ctx = web.getContext();
             boolean enabled = A11yService.configured(ctx);
             boolean ready = A11yService.ready();
+            boolean keep = A11yService.isKeepEnabled(ctx);
             o.put("ok", true);
             o.put("enabled", enabled);
             o.put("ready", ready);
-            android.util.Log.i("Bridge", "a11ystate enabled=" + enabled + " ready=" + ready);
+            o.put("keep", keep);
+            android.util.Log.i("Bridge", "a11ystate enabled=" + enabled + " ready=" + ready + " keep=" + keep);
         } catch (Throwable t) {
             try {
                 o.put("ok", false);
@@ -3992,6 +3987,25 @@ public class Bridge {
                 o.put("ready", false);
             } catch (Exception ignored) { }
         }
+        replyNow(id, o.toString());
+    }
+
+    /** 切换「保持无障碍」开关（默认开）：关闭后永不自动写入无障碍设置，需要时每次提醒手动授权。 */
+    @JavascriptInterface
+    public void a11ykeep(final int id, final String arg) {
+        final boolean on = "1".equals(arg);
+        android.content.Context ctx = web == null ? null : web.getContext();
+        A11yService.setKeepEnabled(ctx, on);
+        if (on && !A11yService.ready()) {
+            new Thread(new Runnable() {
+                @Override public void run() { fixA11y(2500); }
+            }, "a11y-keep-on").start();
+        }
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true);
+            o.put("on", on);
+        } catch (Throwable ignored) { }
         replyNow(id, o.toString());
     }
 
@@ -4518,6 +4532,17 @@ public class Bridge {
     @JavascriptInterface
     public void unfreeze(int id, String pkgs) {
         batch(id, pkgs, "unfreeze");
+    }
+
+    /** 批量为已归档且具备桌面图标的应用创建「镂空锁头」桌面快捷方式（「建标」） */
+    @JavascriptInterface
+    public void shortcut(final int id, final String pkgs) {
+        dispatch(id, new Task() {
+            @Override
+            public String run() {
+                return ArchiveShortcut.createShortcutsBatch(web.getContext(), service, pkgs);
+            }
+        });
     }
 
     @JavascriptInterface

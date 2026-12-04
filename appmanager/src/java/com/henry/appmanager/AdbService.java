@@ -173,6 +173,8 @@ public class AdbService {
     private int lastRediscoverPort = -1;
     /** 避免重复在后台尝试将无线 TLS 升级为 tcpip:5555 */
     private static volatile boolean idlePromoteTried;
+    /** 避免重复在后台尝试由 Shizuku 升级/预热持久 tcpip:5555 保活通道 */
+    private static volatile boolean shizukuPromoteTried;
 
     /**
      * 为明文 TCP 连接装载密钥：优先使用无线配对密钥（files/pair/adb_key.der，
@@ -427,6 +429,14 @@ public class AdbService {
      *   静默探针连接 5555 可零弹窗认证；若个别 ROM 不支持则无损保留无线 TLS 通道。
      */
     public static boolean promoteWirelessToTcpip(android.content.Context ctx) {
+        return promoteWirelessToTcpip(ctx, false);
+    }
+
+    /**
+     * @param keepChannel true 时只把本地 tcpip:5555 升级并预热为保活备用通道，
+     *                    不覆写用户选中的 execChannel（例如 Shizuku 通道保活）。
+     */
+    private static boolean promoteWirelessToTcpip(android.content.Context ctx, boolean keepChannel) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             Log.w(TAG, "主线程不做 tcpip 升级");
             return false;
@@ -441,8 +451,9 @@ public class AdbService {
         // 1) 若 5555 已经在监听且静默认证直接通过，无需重启 adbd，直接切过去
         AdbClient already = s.tryConnectTcpSilent(targetPort);
         if (already != null) {
-            switchToTcpChannel(c, s, targetPort, already);
-            Log.i(TAG, "本地 tcpip:" + targetPort + " 已就绪，直接切到持久本地 ADB 通道");
+            switchToTcpChannel(c, s, targetPort, already, keepChannel);
+            Log.i(TAG, "本地 tcpip:" + targetPort + " 已就绪，"
+                    + (keepChannel ? "已绑定为保活热备通道" : "直接切到持久本地 ADB 通道"));
             return true;
         }
 
@@ -493,18 +504,20 @@ public class AdbService {
             }
             AdbClient tcp = s.tryConnectTcpSilent(targetPort);
             if (tcp != null) {
-                switchToTcpChannel(c, s, targetPort, tcp);
+                switchToTcpChannel(c, s, targetPort, tcp, keepChannel);
                 Log.i(TAG, "tcpip:" + targetPort + " 静默认证成功（第 " + (i + 1)
-                        + " 次探测），已切到持久本地 ADB 通道");
+                        + " 次探测），" + (keepChannel ? "已就绪为保活通道" : "已切到持久本地 ADB 通道"));
                 return true;
             }
         }
 
         // 兜底：若该 ROM 拒绝了 5555 或未静默放行，重发现新的无线 TLS 端口并保持无线通道可用
-        Log.w(TAG, "tcpip:" + targetPort + " 未在 5 秒内静默就绪，回退保持无线 TLS 通道");
-        int freshWifi = s.rediscoverConnectPort();
-        if (freshWifi >= PORT_MIN) {
-            enableWireless(c, freshWifi);
+        if (!keepChannel) {
+            Log.w(TAG, "tcpip:" + targetPort + " 未在 5 秒内静默就绪，回退保持无线 TLS 通道");
+            int freshWifi = s.rediscoverConnectPort();
+            if (freshWifi >= PORT_MIN) {
+                enableWireless(c, freshWifi);
+            }
         }
         return false;
     }
@@ -529,6 +542,161 @@ public class AdbService {
         }, "tcpip-promote").start();
     }
 
+    /**
+     * 获得 Shizuku 授权后，后台自动升级并预热持久 tcpip:5555 保活通道：
+     * 这样即便 Shizuku 稍后被系统杀掉或用户手动退出，AdbService 也能零弹窗无缝切到
+     * 127.0.0.1:5555 继续保活（包括归档快捷方式 10s 自动回档与后台守护）。
+     *
+     * 三路自适应：
+     *  1) 本地 5555 已通且静默认证通过 → 直接绑定为保活热备；
+     *  2) Shizuku 以 Root（uid=0）运行 → 幂等写入 MineApp 公钥至 /data/misc/adb/adb_keys
+     *     并 setprop service.adb.tcp.port 5555 + ctl.restart adbd → 静默认证验证通过；
+     *  3) Shizuku 以非 Root shell（uid=2000）运行且本机已有无线配对密钥 → 若无线调试关闭
+     *     且已连 Wi-Fi，临时借 WRITE_SECURE_SETTINGS 拉起 adb_wifi_enabled=1，走协议级
+     *     tcpip:5555 升级后再恢复原开关状态。
+     */
+    public static void promoteFromShizukuAsync(android.content.Context ctx, boolean force) {
+        if (ctx == null || compilingPkg != null) return;
+        if (!force && shizukuPromoteTried) return;
+        if (!ShizukuShell.enabled) return;
+        shizukuPromoteTried = true;
+        final android.content.Context app = ctx.getApplicationContext() != null
+                ? ctx.getApplicationContext() : ctx;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    promoteFromShizuku(app);
+                } catch (Throwable t) {
+                    Log.w(TAG, "Shizuku 升级 tcpip:5555 异常: " + t);
+                }
+            }
+        }, "shizuku-tcpip-promote").start();
+    }
+
+    public static void promoteIfShizukuIdle(android.content.Context ctx) {
+        if (shizukuPromoteTried || compilingPkg != null) return;
+        if (ctx == null || !ShizukuShell.active()) return;
+        promoteFromShizukuAsync(ctx, false);
+    }
+
+    public static boolean promoteFromShizuku(android.content.Context ctx) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false;
+        AdbService s = shared;
+        if (s == null || ctx == null) return false;
+        if (!ShizukuShell.usable()) return false;
+
+        android.content.Context app = ctx.getApplicationContext() != null
+                ? ctx.getApplicationContext() : ctx;
+        int targetPort = s.tcpPort();
+        if (targetPort < PORT_MIN || targetPort > PORT_MAX) targetPort = 5555;
+
+        // 1) 5555 已经就绪且静默认证直接通过：绑定热备，确保 Shizuku 退出后立刻接管
+        AdbClient already = s.tryConnectTcpSilent(targetPort);
+        if (already != null) {
+            switchToTcpChannel(app, s, targetPort, already, true);
+            Log.i(TAG, "Shizuku 保活检查：tcpip:" + targetPort + " 已就绪，Shizuku 退出后将无缝接管");
+            return true;
+        }
+
+        // 2) 检查 Shizuku 实际运行身份（uid=0 Root 模式 vs uid=2000 ADB Shell 模式）
+        String uid = "";
+        try {
+            uid = ShizukuShell.run("id -u", 3000).trim();
+        } catch (Throwable ignored) { }
+
+        if ("0".equals(uid)) {
+            // Root 模式 Shizuku：可直接写入本机公钥（零弹窗）并开启 tcpip:<targetPort>
+            String pubLine = s.exportAdbPubKeyLine();
+            if (pubLine != null && !pubLine.isEmpty()) {
+                String safePub = pubLine.replace("'", "'\"'\"'");
+                try {
+                    ShizukuShell.run(
+                            "mkdir -p /data/misc/adb && "
+                            + "touch /data/misc/adb/adb_keys && "
+                            + "(grep -Fq '" + safePub + "' /data/misc/adb/adb_keys "
+                            + "|| printf '%s\\n' '" + safePub + "' >> /data/misc/adb/adb_keys) && "
+                            + "chown system:shell /data/misc/adb/adb_keys 2>/dev/null; "
+                            + "chmod 0640 /data/misc/adb/adb_keys 2>/dev/null; true", 5000);
+                } catch (Throwable t) {
+                    Log.w(TAG, "Shizuku(root) 写入 adb_keys 失败: " + t);
+                }
+            }
+            try {
+                ShizukuShell.run("setprop service.adb.tcp.port " + targetPort
+                        + " ; setprop ctl.restart adbd", 8000);
+            } catch (Throwable t) {
+                Log.w(TAG, "Shizuku(root) 重启 adbd 失败: " + t);
+                return false;
+            }
+            for (int i = 0; i < 16; i++) {
+                try { Thread.sleep(i == 0 ? 450 : 300); } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                AdbClient tcp = s.tryConnectTcpSilent(targetPort);
+                if (tcp != null) {
+                    switchToTcpChannel(app, s, targetPort, tcp, true);
+                    Log.i(TAG, "Shizuku(root) 已成功升级持久 tcpip:" + targetPort
+                            + "（第 " + (i + 1) + " 次探测），Shizuku 退出后仍可保活");
+                    return true;
+                }
+            }
+            Log.w(TAG, "Shizuku(root) 已执行 tcpip:" + targetPort + "，但静默认证未在 5s 内就绪");
+            return false;
+        }
+
+        // 3) 非 Root Shizuku（uid=2000）：SELinux 禁止 shell 直接改 service.adb.tcp.port；
+        //    若本机已有无线配对密钥（files/pair/adb_key.der），借助 Shizuku 的 WRITE_SECURE_SETTINGS
+        //    在连 Wi-Fi 时临时拉起无线调试，发送协议级 tcpip:<targetPort>，完成后恢复无线调试原状态。
+        java.io.File pairDir = s.tlsDir != null
+                ? s.tlsDir : new java.io.File(app.getFilesDir(), "pair");
+        if (new java.io.File(pairDir, "adb_key.der").exists() && isWifiConnected(app)) {
+            boolean turnedWifiAdbOn = false;
+            try {
+                String cur = ShizukuShell.run("settings get global adb_wifi_enabled", 3000).trim();
+                if (!"1".equals(cur)) {
+                    ShizukuShell.run("settings put global adb_wifi_enabled 1", 3000);
+                    turnedWifiAdbOn = true;
+                    try { Thread.sleep(1500); } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                boolean ok = promoteWirelessToTcpip(app, true);
+                if (ok) {
+                    Log.i(TAG, "Shizuku(shell) 已借无线配对密钥静默升级持久 tcpip:" + targetPort
+                            + "，Shizuku 退出后仍可保活");
+                    return true;
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Shizuku(shell) 经无线调试升级 tcpip 失败: " + t);
+            } finally {
+                if (turnedWifiAdbOn) {
+                    try { ShizukuShell.run("settings put global adb_wifi_enabled 0", 3000); }
+                    catch (Throwable ignored) { }
+                }
+            }
+        } else {
+            Log.i(TAG, "Shizuku 为非 Root(uid=" + uid
+                    + ") 且缺少本地无线配对密钥，SELinux 不允许 shell 直接开 5555（无线配对一次即可支持自动保活）");
+        }
+        return false;
+    }
+
+    /** 构造本应用标准 adb_keys 公钥行（用于 Root Shizuku 静默预授权 5555）。 */
+    private String exportAdbPubKeyLine() {
+        try {
+            if (key != null) {
+                if (key.pubStr != null && !key.pubStr.trim().isEmpty()) {
+                    return key.pubStr.trim();
+                }
+                if (key.blob != null && key.blob.length > 0) {
+                    return java.util.Base64.getEncoder().encodeToString(key.blob) + " app@android";
+                }
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
     private AdbClient tryConnectTcpSilent(int tcpPort) {
         AdbClient c = new AdbClient(log);
         try {
@@ -543,6 +711,11 @@ public class AdbService {
 
     private static void switchToTcpChannel(android.content.Context c, AdbService s,
                                            int tcpPort, AdbClient liveConn) {
+        switchToTcpChannel(c, s, tcpPort, liveConn, false);
+    }
+
+    private static void switchToTcpChannel(android.content.Context c, AdbService s,
+                                           int tcpPort, AdbClient liveConn, boolean keepChannel) {
         synchronized (s.lock) {
             s.drop();
             s.tlsMode = false;
@@ -550,13 +723,13 @@ public class AdbService {
             s.conn = liveConn;
         }
         try {
-            c.getSharedPreferences("app", 0).edit()
+            android.content.SharedPreferences.Editor ed = c.getSharedPreferences("app", 0).edit()
                     .putBoolean("adb_tls", false)
                     .putBoolean("adb_pair_ok", true)
                     .putInt("tcp_port", tcpPort)
-                    .putInt("adb_port", tcpPort)
-                    .putString("execChannel", "adb")
-                    .commit();
+                    .putInt("adb_port", tcpPort);
+            if (!keepChannel) ed.putString("execChannel", "adb");
+            ed.commit();
         } catch (Throwable ignored) { }
     }
 
@@ -622,6 +795,103 @@ public class AdbService {
             s.port = saved;          // 0 表示待发现
             synchronized (s.lock) { s.drop(); }
             Log.i(TAG, "已切到无线 ADB 通道，缓存端口=" + saved);
+        }
+    }
+
+    /** 当前是否处于无线 TLS 模式（供冷启动中转页判断通道状态，避免无故断开已有连接）。 */
+    boolean isTlsMode() {
+        return tlsMode;
+    }
+
+    /**
+     * 临时还原已归档应用（用于「建标」创建的桌面快捷方式）：
+     *   - 已通过 disable-user 归档 → pm enable，返回 "disable"
+     *   - 系统应用通过 uninstall --user 0 归档 → cmd package install-existing，返回 "uninstall"
+     *   - 本身已处于启用状态 → 返回 "already_active"
+     *   - 调试通道未连接或执行失败 → 返回 null
+     */
+    String wakeTempArchived(String pkg) {
+        if (pkg == null || pkg.isEmpty() || !pkg.matches("[a-zA-Z0-9._]+")) return null;
+        if (!"ok".equals(state())) return null;
+        try {
+            String probe = sh("pm list packages -d --user 0 " + pkg
+                    + " ; echo ===ACTIVE=== ; pm list packages --user 0 " + pkg);
+            boolean isDisabled = false;
+            boolean isActive = false;
+            boolean inActiveSection = false;
+            String want = "package:" + pkg;
+            if (probe != null) {
+                for (String raw : probe.split("\n")) {
+                    String line = raw.trim();
+                    if ("===ACTIVE===".equals(line)) { inActiveSection = true; continue; }
+                    if (want.equals(line)) {
+                        if (inActiveSection) isActive = true;
+                        else isDisabled = true;
+                    }
+                }
+            }
+            if (isDisabled) {
+                String r = sh("pm enable " + pkg).toLowerCase(java.util.Locale.ROOT);
+                if (r.contains("enabled") || r.contains("success")) {
+                    return ArchiveShortcut.MODE_DISABLE;
+                }
+                return null;
+            }
+            if (!isActive) {
+                String r = sh("cmd package install-existing " + pkg).toLowerCase(java.util.Locale.ROOT);
+                if (r.contains("installed for user") || r.contains("success")) {
+                    return ArchiveShortcut.MODE_UNINSTALL;
+                }
+                return null;
+            }
+            return "already_active";
+        } catch (Throwable t) {
+            Log.w(TAG, "临时还原失败 " + pkg + ": " + t);
+            return null;
+        }
+    }
+
+    /** 按原归档方式重新归档（供退台 10s 自动归档调用，不写操作历史、不影响桌面快捷方式）。 */
+    boolean archiveOneWithMode(String pkg, String mode) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        if (appCtx != null && pkg.equals(appCtx.getPackageName())) return false;
+        if (!"ok".equals(state())) return false;
+        try {
+            if (ArchiveShortcut.MODE_UNINSTALL.equals(mode)) {
+                String r = sh("pm uninstall --user 0 " + pkg).toLowerCase(java.util.Locale.ROOT);
+                // 已不在 user 0（例如外部已卸载）同样视为归档已完成，避免反复重试
+                return r.contains("success") || r.contains("not installed for");
+            }
+            String r = sh("pm disable-user --user 0 " + pkg).toLowerCase(java.util.Locale.ROOT);
+            if (r.contains("disabled") || r.contains("success") || r.contains("already")) return true;
+            // 个别系统组件禁用被拒时回退原卸载当前用户方式
+            r = sh("pm uninstall --user 0 " + pkg).toLowerCase(java.util.Locale.ROOT);
+            return r.contains("success") || r.contains("not installed for");
+        } catch (Throwable t) {
+            Log.w(TAG, "自动重归档失败 " + pkg + ": " + t);
+            return false;
+        }
+    }
+
+    /** 读取当前顶层焦点的 Activity 包名（抗输入法/音量条/Toast 干扰）；读不到返回 null。 */
+    String detectTopFocusedPkg() {
+        try {
+            String out = sh("dumpsys window displays 2>/dev/null | grep -E 'mFocusedApp|mCurrentFocus'");
+            if (out == null || out.isEmpty()) return null;
+            String fromFocus = null;
+            Pattern pat = Pattern.compile("\\bu\\d+\\s+([a-zA-Z0-9._]+)/");
+            for (String line : out.split("\n")) {
+                if (line.contains("mFocusedApp=")) {
+                    Matcher m = pat.matcher(line);
+                    if (m.find()) return m.group(1);
+                } else if (fromFocus == null && line.contains("mCurrentFocus=")) {
+                    Matcher m = pat.matcher(line);
+                    if (m.find()) fromFocus = m.group(1);
+                }
+            }
+            return fromFocus;
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -823,10 +1093,15 @@ public class AdbService {
      *              写命令绝不能重试，否则可能重复执行。
      */
     private String sh(String cmd, int timeoutMs, boolean retry) throws Exception {
-        // 多通道版选了 Shizuku 通道且已授权 → 不碰 ADB，直接经 Shizuku 执行。
-        // 这样手机重启后不必再 `adb tcpip 5555`，也不需要 root。
+        // 多通道版选了 Shizuku 通道且已授权 → 优先走 Shizuku；
+        // 若 Shizuku 恰好在中途退出（binder 断开），无缝回退到已预热的本地 tcpip:5555 保活通道。
         if (ShizukuShell.active()) {
-            return ShizukuShell.run(cmd, timeoutMs);
+            try {
+                return ShizukuShell.run(cmd, timeoutMs);
+            } catch (Exception se) {
+                if (ShizukuShell.alive() || !retry) throw se;
+                Log.w(TAG, "Shizuku 已退出，自动切回持久本地 ADB 保活通道: " + se);
+            }
         }
         // 选了 Root 通道 → 走本机 su，同样不依赖 ADB（以前只给 launcher.db 提权，
         // 其余命令仍走 ADB，没连 ADB 时 Root 通道等于不可用）
@@ -1197,10 +1472,11 @@ public class AdbService {
     }
 
     /**
-     * 每个包的 alarm 唤醒次数。
+     * 每个包的 alarm 唤醒次数（开机以来累计）。
      *
-     * 数据来自 `dumpsys alarm` 的 Alarm Stats 区：
+     * 数据来自 `dumpsys alarm` 的 Alarm Stats 区，例如：
      *   1000:com.android.settings +1s99ms running, 48 wakeups:
+     *   u0a327:com.google.android.gms +11s852ms running, 528 wakeups:
      * 只统计走过 AlarmManager 的唤醒，不是 wakelock 总数 —— 但对「谁在偷偷定时醒来」
      * 这个用途足够了，而且无需 root。
      */
@@ -1215,17 +1491,21 @@ public class AdbService {
                 int c1 = t.indexOf(':');
                 if (c1 <= 0) continue;
                 String uid = t.substring(0, c1);
-                if (!uid.matches("\\d+")) continue;
+                // 系统 UID (<10000) 是纯数字（如 1000 / 1073），
+                // 普通应用、双开及多数系统组件是 u0a234 / u999a123 / u0i15 / u0s1000。
+                if (!uid.matches("\\d+|u\\d+[a-z]+\\d+")) continue;
                 int sp = t.indexOf(' ', c1 + 1);
                 if (sp < 0) continue;
                 String pkg = t.substring(c1 + 1, sp);
                 if (pkg.indexOf('.') < 0) continue;
-                int w = t.indexOf(" wakeups");
+                if (t.indexOf(" running, ", sp) < 0) continue;
+                int w = t.indexOf(" wakeup");
                 if (w < 0) continue;
                 int comma = t.lastIndexOf(',', w);
                 if (comma < 0 || comma > w) continue;
                 try {
                     int n = Integer.parseInt(t.substring(comma + 1, w).trim());
+                    if (n <= 0) continue;
                     Integer oldW = out.get(pkg);
                     out.put(pkg, oldW == null ? n : oldW + n);
                 } catch (Exception ignored) { }
@@ -1528,7 +1808,8 @@ public class AdbService {
                 return o.toString();
             }
             o.put("battery", getBattery());
-            // 归档包含两种：被 disable-user 的，以及被 uninstall --user 0 的
+            // 归档包含两种：被 disable-user 的，以及被 uninstall --user 0 的；
+            // 通过桌面快捷方式临时唤醒的应用仍保持归档计数与标志。
             Set<String> archived = new HashSet<String>(getDisabled());
             Set<String> active = pkgs("--user", "0");
             Set<String> all = pkgs("-u", "--user", "0");
@@ -1536,6 +1817,7 @@ public class AdbService {
             for (String p : all) {
                 if (!active.contains(p)) archived.add(p);
             }
+            archived.addAll(ArchiveShortcut.tempAwakePackages(appCtx));
             o.put("archived", archived.size());
             // 🔴 带版本号写入：getRestricted() 要跑一次 shell（约 0.5 秒），
             //    这期间用户可能刚好点了「限制 / 解限」，本地缓存已经改过。
@@ -1610,6 +1892,25 @@ public class AdbService {
      */
     private static volatile String compilingPkg;
 
+    static boolean isCompiling() {
+        return compilingPkg != null;
+    }
+
+    /** 供 AotKeeper 夜间自动补编占用编译互斥锁，避免与手动 AOT 并发抢 dex2oat。 */
+    static boolean tryBeginAutoCompile(String pkg) {
+        synchronized (AdbService.class) {
+            if (compilingPkg != null) return false;
+            compilingPkg = pkg;
+            return true;
+        }
+    }
+
+    static void endAutoCompile(String pkg) {
+        synchronized (AdbService.class) {
+            if (pkg != null && pkg.equals(compilingPkg)) compilingPkg = null;
+        }
+    }
+
     public String setAot(String pkg, boolean on) {
         JSONObject o = new JSONObject();
         synchronized (AdbService.class) {
@@ -1649,6 +1950,7 @@ public class AdbService {
             // 之前只做了「开」的方向，导致对 speed-profile 的应用点「关」也会跑一次
             // verify 编译，大应用还容易撞 570 秒超时，表现为「一会成功一会失败」。
             if (on && "speed".equals(before)) {
+                AotKeeper.onManualAotOn(appCtx, pkg);
                 o.put("ok", true);
                 o.put("aot", true);
                 o.put("skipped", true);
@@ -1656,6 +1958,7 @@ public class AdbService {
                 return o.toString();
             }
             if (!on && !"speed".equals(before)) {
+                AotKeeper.onManualAotOff(appCtx, pkg);
                 o.put("ok", true);
                 o.put("aot", false);
                 o.put("skipped", true);
@@ -1677,6 +1980,10 @@ public class AdbService {
             o.put("elapsed_ms", elapsedMs);
             String after = aotStatus(pkg);
             boolean ok = on ? "speed".equals(after) : !"speed".equals(after);
+            if (ok) {
+                if (on) AotKeeper.onManualAotOn(appCtx, pkg);
+                else AotKeeper.onManualAotOff(appCtx, pkg);
+            }
             o.put("ok", ok);
             o.put("aot", on && ok);
             o.put("status", after);
@@ -2127,6 +2434,87 @@ public class AdbService {
 
     /** 有启动入口（桌面能放图标）的包；labelMap 里本来就在查，这里留存下来给前端判断 */
     private static Set<String> launchableSet = null;
+    /** 含已禁用/已对当前用户卸载的系统应用在内，凡是声明了桌面启动图标的包（用于「建标」过滤） */
+    private static Set<String> shortcutableSet = null;
+    /** 针对 pm uninstall --user 0 归档的系统应用：缓存其是否含 LAUNCHER 入口与系统分区的 APK 路径 */
+    private static final Map<String, Boolean> uninstalledLauncherCache = new HashMap<String, Boolean>();
+    private static final Map<String, String> uninstalledApkCache = new HashMap<String, String>();
+
+    static boolean isUninstalledLaunchable(String pkg) {
+        if (pkg == null) return false;
+        synchronized (uninstalledLauncherCache) {
+            Boolean v = uninstalledLauncherCache.get(pkg);
+            return v != null && v.booleanValue();
+        }
+    }
+
+    static String getUninstalledApkPath(String pkg) {
+        if (pkg == null) return null;
+        synchronized (uninstalledApkCache) {
+            return uninstalledApkCache.get(pkg);
+        }
+    }
+
+    /** 确保单个已卸载系统应用已探测过 LAUNCHER 入口与原始 APK 路径。 */
+    void ensureUninstalledProbed(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        synchronized (uninstalledLauncherCache) {
+            if (uninstalledLauncherCache.containsKey(pkg)) return;
+        }
+        Set<String> one = new HashSet<String>();
+        one.add(pkg);
+        probeUninstalledPkgs(one);
+    }
+
+    /** 批量探测 pm uninstall --user 0 系统应用的桌面入口与可读 APK 路径（只查差集，开销极小）。 */
+    private void probeUninstalledPkgs(Set<String> targets) {
+        if (targets == null || targets.isEmpty()) return;
+        List<String> todo = new ArrayList<String>();
+        synchronized (uninstalledLauncherCache) {
+            for (String p : targets) {
+                if (p != null && p.matches("[a-zA-Z0-9._]+")
+                        && !uninstalledLauncherCache.containsKey(p)) {
+                    todo.add(p);
+                }
+            }
+        }
+        if (todo.isEmpty()) return;
+        final int step = 20;
+        for (int i = 0; i < todo.size(); i += step) {
+            int end = Math.min(i + step, todo.size());
+            StringBuilder cmd = new StringBuilder("for p in");
+            for (int j = i; j < end; j++) cmd.append(' ').append(todo.get(j));
+            cmd.append("; do d=$(dumpsys package \"$p\" 2>/dev/null); ");
+            cmd.append("has=0; case \"$d\" in *android.intent.category.LAUNCHER*) has=1 ;; esac; ");
+            cmd.append("cp=$(printf '%s\\n' \"$d\" | grep 'codePath=' | sed -n '1p'); ");
+            cmd.append("echo \"${p}|${has}|${cp#*codePath=}\"; done");
+            try {
+                String out = shR(cmd.toString());
+                if (out == null) continue;
+                for (String raw : out.split("\n")) {
+                    String line = raw.trim();
+                    int a = line.indexOf('|');
+                    if (a <= 0) continue;
+                    int b = line.indexOf('|', a + 1);
+                    if (b <= a) continue;
+                    String pkg = line.substring(0, a).trim();
+                    boolean has = "1".equals(line.substring(a + 1, b).trim());
+                    String codePath = line.substring(b + 1).trim();
+                    String apk = ArchiveShortcut.findApkFile(codePath);
+                    synchronized (uninstalledLauncherCache) {
+                        uninstalledLauncherCache.put(pkg, has);
+                    }
+                    if (apk != null) {
+                        synchronized (uninstalledApkCache) {
+                            uninstalledApkCache.put(pkg, apk);
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "探测已卸载系统应用元数据失败: " + t);
+            }
+        }
+    }
 
     private Map<String, String> labelMap(int pkgCount) {
         long now = System.currentTimeMillis();
@@ -2161,6 +2549,33 @@ public class AdbService {
                 Log.w(TAG, "取启动项名称失败: " + e);
             }
             launchableSet = launchable;
+
+            // 第 1b 轮：含已归档应用（disable-user / 系统 uninstall --user 0）在内的桌面图标全集
+            // 仅桌面上原本有图标的软件允许「建标」；顺带给已归档应用补全桌面名称。
+            Set<String> shortcutable = new HashSet<String>(launchable);
+            try {
+                android.content.Intent launcherAll = new android.content.Intent(
+                        android.content.Intent.ACTION_MAIN);
+                launcherAll.addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+                java.util.List<android.content.pm.ResolveInfo> allRis =
+                        pm.queryIntentActivities(launcherAll, ArchiveShortcut.queryAllLauncherFlags());
+                for (android.content.pm.ResolveInfo ri : allRis) {
+                    if (ri == null || ri.activityInfo == null) continue;
+                    if (!ArchiveShortcut.isActivityLaunchable(pm, ri.activityInfo)) continue;
+                    String pkg = ri.activityInfo.packageName;
+                    shortcutable.add(pkg);
+                    if (!m.containsKey(pkg)) {
+                        CharSequence cs = ri.loadLabel(pm);
+                        if (cs != null) {
+                            String nm = cs.toString().trim();
+                            if (!nm.isEmpty() && !nm.equals(pkg)) m.put(pkg, nm);
+                        }
+                    }
+                }
+            } catch (Throwable e) {
+                Log.w(TAG, "取含已归档启动入口失败: " + e);
+            }
+            shortcutableSet = shortcutable;
 
             // 第 2 轮：没有启动入口的包（系统组件、服务类应用）
             // 用 getInstalledPackages 而不是 getInstalledApplications：顺带拿到 versionCode，
@@ -2233,6 +2648,13 @@ public class AdbService {
         Set<String> restricted = getRestricted();
         Map<String, String> labels = labelMap(all.size());
 
+        // 对 pm uninstall --user 0 的系统应用补查 LAUNCHER 入口与系统 APK 路径（PackageManager 会跳过它们）
+        Set<String> uninstalledSys = new HashSet<String>();
+        for (String p : all) {
+            if (!active.contains(p) && !disabled.contains(p)) uninstalledSys.add(p);
+        }
+        probeUninstalledPkgs(uninstalledSys);
+
         // 每个应用当前有几个进程。多进程通常意味着它在后台挂了常驻组件
         // （:pushservice / :channel / :widget / :longlink…），是「偷偷活动」的直接证据。
         // 一次 ps 就够，约 0.5 秒；比前面几条 pm 查询便宜。
@@ -2267,6 +2689,8 @@ public class AdbService {
             }
         } catch (Exception ignored) { }
 
+        Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
+
         for (String pkg : sortedPkgs) {
             if (pkg.equals(selfPkg)) continue;
             JSONObject a = new JSONObject();
@@ -2275,12 +2699,17 @@ public class AdbService {
                 Long vc = verCache.get(pkg);
                 if (vc != null) a.put("ver", vc.longValue());
                 String label = labels.get(pkg);
+                if (label == null) {
+                    String fromApk = ArchiveShortcut.loadLabelFromApk(appCtx, getUninstalledApkPath(pkg));
+                    if (fromApk != null && !fromApk.isEmpty()) label = fromApk;
+                }
                 if (label == null) label = AppNames.MAP.containsKey(pkg) ? AppNames.MAP.get(pkg) : pkg;
                 a.put("pkg", pkg);
                 a.put("label", label);
                 // 两种「归档」状态都要认：新方式 disable-user（数据保留），
-                // 旧方式 uninstall --user 0（仅系统应用可 install-existing 恢复）
-                a.put("frozen", disabled.contains(pkg) || !active.contains(pkg));
+                // 旧方式 uninstall --user 0（仅系统应用可 install-existing 恢复）；
+                // 通过桌面快捷方式临时唤醒的应用仍保持归档标志。
+                a.put("frozen", disabled.contains(pkg) || !active.contains(pkg) || tempAwake.contains(pkg));
                 a.put("system", system.contains(pkg));
                 Long v = pss.get(pkg);
                 a.put("pss", v == null ? 0 : v);
@@ -2295,6 +2724,10 @@ public class AdbService {
                 if (pc != null && pc.intValue() > 0) a.put("procs", pc.intValue());
                 // 只有桌面能放图标的才显示「定位」按钮；纯服务类应用没有启动入口
                 a.put("launcher", launchableSet != null && launchableSet.contains(pkg));
+                // 含已归档应用（含系统 uninstall --user 0）在内，凡桌面上原本有图标的软件才允许「建标」
+                boolean hasIcon = (shortcutableSet != null && shortcutableSet.contains(pkg))
+                        || isUninstalledLaunchable(pkg);
+                a.put("has_icon", hasIcon);
                 // 桌面索引里没有这个名字 = 桌面上没有它的图标，定位必然失败 → 不显示按钮
                 a.put("in_index", locIndexKeys != null && locIndexKeys.contains(label));
                 a.put("idx_ready", locIndexReady);
@@ -2469,6 +2902,8 @@ public class AdbService {
                 return r.contains("success");
             }
             if ("unfreeze".equals(action)) {
+                // 用户显式点「还原」：无论是否处于临时唤醒窗口，都清掉临时唤醒记录与 10s 倒计时
+                ArchiveShortcut.clearTempAwake(appCtx, p);
                 // 注意：对「已卸载当前用户」的应用，pm enable 会返回
                 // "new state: enabled" 却并不真正恢复 —— 必须按状态选命令。
                 if (disabled != null && disabled.contains(p)) {

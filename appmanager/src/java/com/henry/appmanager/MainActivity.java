@@ -361,10 +361,12 @@ public class MainActivity extends Activity {
      *  2. 当前绑定为空 —— 用户开着 TalkBack 等别的服务时绝不覆盖。
      */
     private void healA11yBinding() {
+        if (!A11yService.isKeepEnabled(this)) return;
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
                     Thread.sleep(2500);                     // 别和首屏抢资源
+                    if (!A11yService.isKeepEnabled(MainActivity.this)) return;
                     if (A11yService.ready()) return;         // 还开着，没事
                     if (getSharedPreferences("app", 0).getLong("locIndexAt", 0L) <= 0L) return;
                     if (service == null || !"ok".equals(service.state())) return;
@@ -411,6 +413,9 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Bridge.FOREGROUND = true;
+        ArchiveShortcut.onHostActivityResumed();
+        // 批量建标期间系统确认弹窗关闭会频繁触发 onResume，此时跳过整表刷新避免干扰队列
+        if (ArchiveShortcut.isPinningBatch()) return;
         // 配对完成后从 Settings 返回时，页面可能仍是旧的“调试未连接”状态。
         // 这里主动拉一次列表；onCreate 初次启动时 web/bridge 尚未准备好，判空跳过。
         if (web != null && bridge != null) {
