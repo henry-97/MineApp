@@ -60,10 +60,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  *     （pm enable 或 cmd package install-existing）→ 记入持久化 temp_awake_map
  *     （列表仍保持「已归档」标志不变）→ 启动目标应用。
  *  3) 退台自动归档（默认 30s，设置页可配 1–21600s / 6h）：目标应用离开前台
- *     （按 Home / 切到别的应用 / 锁屏）时，立刻弹出 Toast「{N}s后该应用自动归档」并启动倒计时
- *     （倒计时内切回原应用则取消）；倒计时结束仍不在前台 → 按原归档方式
- *     （disable-user 或 uninstall --user 0）重新归档，弹出 Toast「已执行{N}s自动归档」，
- *     桌面快捷方式继续保留。
+ *     （按 Home / 切到别的应用 / 锁屏）时启动倒计时（倒计时内切回原应用则取消）；
+ *     同一应用在保活时长未变化的前提下，仅首次亮屏退台弹出 Toast
+ *     「{N}s后该应用自动归档，后续不重复提示」，保活时长变更后再提示一次；
+ *     倒计时结束仍不在前台 → 按原归档方式（disable-user 或 uninstall --user 0）重新归档，
+ *     弹出 Toast「已执行{N}s自动归档」，桌面快捷方式继续保留。
  */
 public final class ArchiveShortcut {
 
@@ -71,6 +72,7 @@ public final class ArchiveShortcut {
     private static final String SP_APP = "app";
     private static final String KEY_TEMP_AWAKE = "temp_awake_map";
     private static final String KEY_KEEP_SEC = "shortcut_keep_sec";
+    private static final String KEY_TOAST_PROMPTED = "shortcut_toast_prompted_sec";
     static final int DEFAULT_KEEP_SEC = 30;
     static final int MIN_KEEP_SEC = 1;
     static final int MAX_KEEP_SEC = 21_600;
@@ -992,13 +994,55 @@ public final class ArchiveShortcut {
         }
     }
 
+    /**
+     * 按「包名 + 当前保活时长」判定是否需要弹出退台倒计时提示：
+     *  - 同一应用在保活时长未变化的前提下只提示一次（持久化到 SharedPreferences）；
+     *  - 保活时长变更后（与该应用上次已提示时长不同）再次提示一次并刷新记录；
+     *  - 息屏 / 锁屏触发时不弹窗也不消耗本次提示机会，避免用户未看到就被吞掉。
+     */
+    private static boolean consumeCountdownToastPrompt(Context app, String pkg, int sec, String reason) {
+        if (app == null || pkg == null || pkg.isEmpty() || sec <= 0) return false;
+        if ("screen_off".equals(reason) || "fg=__LOCKED__".equals(reason)) return false;
+        try {
+            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return false;
+        } catch (Throwable ignored) { }
+        synchronized (LOCK) {
+            try {
+                SharedPreferences sp = app.getApplicationContext().getSharedPreferences(SP_APP, 0);
+                String raw = sp.getString(KEY_TOAST_PROMPTED, "");
+                JSONObject obj;
+                try {
+                    obj = (raw != null && !raw.isEmpty()) ? new JSONObject(raw) : new JSONObject();
+                } catch (Throwable ignored) {
+                    obj = new JSONObject();
+                }
+                int prev = obj.optInt(pkg, -1);
+                if (prev == sec) {
+                    return false;
+                }
+                obj.put(pkg, sec);
+                sp.edit().putString(KEY_TOAST_PROMPTED, obj.toString()).commit();
+                return true;
+            } catch (Throwable t) {
+                Log.w(TAG, "读写退台提示去重状态失败: " + t);
+                return true;
+            }
+        }
+    }
+
     private static void startCountdown(final Context app, final WatchEntry e, String reason) {
         final int sec = getKeepAliveSec(app);
         final long delayMs = sec * 1000L;
         long nowEl = SystemClock.elapsedRealtime();
         long nowWall = System.currentTimeMillis();
-        Log.i(TAG, "离开前台(" + reason + ")，开始 " + sec + "s 自动归档倒计时: " + e.pkg);
-        showToast(app, sec + "s后该应用自动归档");
+        boolean showPrompt = consumeCountdownToastPrompt(app, e.pkg, sec, reason);
+        if (showPrompt) {
+            Log.i(TAG, "离开前台(" + reason + ")，开始 " + sec + "s 自动归档倒计时(首次提示): " + e.pkg);
+            showToast(app, sec + "s后该应用自动归档，后续不重复提示");
+        } else {
+            Log.i(TAG, "离开前台(" + reason + ")，开始 " + sec + "s 自动归档倒计时(静默): " + e.pkg);
+        }
 
         final Runnable task = new Runnable() {
             @Override public void run() {
