@@ -254,14 +254,21 @@ li.restricted{background:#fdf8ec}
 display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff;transition:background .12s}
 li.on .chk{background:var(--blue);border-color:var(--blue)}
 .meta{flex:1;min-width:0}
-.name{display:flex;align-items:center;gap:7px;font-size:17px;min-width:0}
+.row-body{flex:1;min-width:0;display:flex;flex-direction:column}
+.row-top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.row-bot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:3px;min-width:0}
+.bot-l{flex:1;min-width:0}
+.name{flex:1;display:flex;align-items:center;gap:7px;font-size:17px;min-width:0}
 .name .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pkg{font-size:12.5px;color:var(--ink3);font-family:ui-monospace,monospace;white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis;margin-top:1px}
-.mem{position:relative;font-size:12px;color:var(--ink2);margin-top:2px;white-space:nowrap}
-/* 文本单独包一层：省略号只在左边文字上做，右侧「N 进程 ›」永远完整显示 */
-.mem-t{display:flex;align-items:center;min-width:0}
-.mem-x{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mem{position:relative;font-size:12px;color:var(--ink2);margin-top:2px;line-height:1.45}
+/* 副行按独立信息项自动换行，绝不把唤醒次数或进程数截成省略号；
+   负左边距 + 外层裁剪隐藏每行首项左侧的「·」，换行后第二行行首不会出现孤立圆点 */
+.mem-w{overflow:hidden}
+.mem-t{display:flex;flex-wrap:wrap;align-items:center;row-gap:1px;margin-left:-10px}
+.mem-i{display:inline-flex;align-items:center;white-space:nowrap;flex:none}
+.mem-i::before{content:'·';width:10px;text-align:center;color:var(--ink3);flex:none}
 .mem .ago{color:var(--ink3);font-family:ui-monospace,monospace}
 /* 多进程标记：蓝色可点，点开看进程明细。
    用 inline-flex 让文字和箭头自动垂直居中 —— 之前靠 vertical-align 微调，
@@ -270,7 +277,6 @@ overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 color:var(--blue);font-family:ui-monospace,monospace;cursor:pointer}
 .mem .proc-btn .chev{width:12px;height:12px;margin-left:2px;flex:none;
 transition:transform .15s}
-.mem .sep{flex:none;margin:0 4px;color:var(--ink3)}
 .mem .proc-btn.open{color:var(--ink3)}
 .mem .proc-btn.open .chev{transform:rotate(90deg)}
 /* 进程展开区：必须 display:block —— 全局 li 是 flex，不覆盖的话
@@ -315,8 +321,8 @@ color:#0b3b2e;font-family:ui-monospace,monospace;letter-spacing:-.4px;line-heigh
 .aot-sw.busy .pct{display:flex}
 /* 活跃指示：有内存占用、未被限制/归档、且还有非缓存进程 */
 /* 绿点绝对定位到文字列左边的空隙里（li 的 gap=14px），
-   完全不参与文本流 —— 所以内存数字和上一行的应用名左边缘对齐 */
-.dot-live{position:absolute;left:-11px;top:50%;margin-top:-3px;
+   完全不参与文本流 —— 用 0.72em 锚在首行中线，副行自动换行时仍稳稳对齐第一行 */
+.dot-live{position:absolute;left:-11px;top:0.72em;margin-top:-3px;
 width:6px;height:6px;border-radius:50%;background:#12b76a;
 box-shadow:0 0 0 2px rgba(18,183,106,.16);
 animation:dotPulse 2.2s ease-in-out infinite}
@@ -339,7 +345,7 @@ user-select:none;-webkit-tap-highlight-color:transparent;transition:background .
 .refresh.spinning{color:#0f6e56}
 .aot-lb{flex:none;font-size:11px;color:var(--ink3);font-family:ui-monospace,monospace;
 min-width:22px;text-align:right}
-.rt-top{display:flex;align-items:center;gap:7px}
+.rt-top{flex:none;display:flex;align-items:center;gap:7px}
 .tag.sys{flex:none;background:var(--bluebg);color:var(--blue);font-size:10px;
 padding:1px 6px;border-radius:5px;line-height:1.6;font-weight:400}
 footer{position:relative;flex:none;z-index:20;background:var(--card);
@@ -1969,39 +1975,38 @@ function fmtAgo(ts){
   return '>24h';
 }
 
-/* 副行：运存占用 + 上次打开时间 + 唤醒次数（主列表与白名单共用） */
+/* 副行：运存占用 + 上次打开时间 + 唤醒次数 + 进程数（按单项自动换行，绝不省略截断） */
 function subline(a){
   var mb = Math.round((a.pss || 0) / 1024);
-  var h = '';
+  var items = [];
   if (mb > 0){
-    h = mb + 'M';
+    items.push('<span class="mem-i">' + mb + 'M</span>');
     var pct = memTotal ? (a.pss * 100.0 / memTotal) : 0;
-    if (pct >= 0.1) h += ' · ' + pct.toFixed(1) + '%';
+    if (pct >= 0.1) items.push('<span class="mem-i">' + pct.toFixed(1) + '%</span>');
   }
   if (idleMap){
     var ago = fmtAgo(idleMap[a.pkg]) || T('agoNever');
-    h += (h ? ' · ' : '') + '<span class="ago">' + ago + '</span>';
+    items.push('<span class="mem-i ago">' + ago + '</span>');
   }
   if (a.wakeups > 0){
-    h += (h ? ' · ' : '') + '<span class="ago">' + a.wakeups + '/W</span>';
+    items.push('<span class="mem-i ago">' + a.wakeups + '/W</span>');
   }
   // 有几条进程就标几条（1 条也标），点开能看是哪条、占多少内存
-  var btn = '';
   if (a.procs > 0){
-    btn = (h ? '<span class="sep">·</span>' : '') + '<span class="proc-btn" data-procbtn="' + a.pkg + '">'
+    items.push('<span class="mem-i"><span class="proc-btn" data-procbtn="' + a.pkg + '">'
         + a.procs + T('procs')
         + '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
         +   ' stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        +   '<path d="M9 5l7 7-7 7"/></svg></span>';
+        +   '<path d="M9 5l7 7-7 7"/></svg></span></span>');
   }
-  if (!h && !btn) return '';
+  if (!items.length) return '';
   // 绿点 = 真正还在活动：有内存占用、未被归档，且系统里还有 cached/empty
   // 之外的进程（只被缓存着的应用不点绿点，避免满屏都是点）。
   // 🔴 不再排除「已限制」的应用：限制只是压后台，它现在有进程在跑就是活动，
   //    不亮会出现「进程有绿点、包名没绿点」的矛盾。
   var live = mb > 0 && a.active && !a.frozen;
   return '<div class="mem">' + (live ? '<i class="dot-live"></i>' : '')
-       + '<span class="mem-t"><span class="mem-x">' + h + '</span>' + btn + '</span></div>';
+       + '<div class="mem-w"><div class="mem-t">' + items.join('') + '</div></div></div>';
 }
 
 /* ---- 进程明细：点「N 进程 ›」才查，后台不主动刷 ---- */
@@ -2105,18 +2110,25 @@ function rowHtml(a){
       : '';
   return '<li class="' + cls + '" data-pkg="' + a.pkg + '">'
        +  '<span class="chk">' + (on ? '✓' : '') + '</span>'
-       +  '<div class="meta"><div class="name"><span class="nm">' + a.label + '</span>'
-       +    locBtn
-       +    sysTag(a)
-       +  '</div>'
-       +  '<div class="pkg">' + a.pkg + '</div>' + subline(a) + '</div>'
-       +  '<div class="rt"><div class="rt-top">'
-       +    (a.pss > 0 ? '<span class="kill-x" data-kill="' + a.pkg + '">×</span>' : '')
-       +    '<span class="aot-lb">AOT</span>'
-       +    '<span class="aot-sw' + (aotOn ? ' on' : '')
-       +      ((aotBusy && aotPkg === a.pkg) ? ' busy' : '') + '" data-pkg="' + a.pkg
-       +      '" data-aot="' + (aotOn ? '1' : '0') + '"><i class="fill"></i><b class="pct"></b></span>'
-       +  '</div>' + stateTag(a) + '</div></li>';
+       +  '<div class="row-body">'
+       +    '<div class="row-top">'
+       +      '<div class="name"><span class="nm">' + a.label + '</span>'
+       +        locBtn
+       +        sysTag(a)
+       +      '</div>'
+       +      '<div class="rt-top">'
+       +        (a.pss > 0 ? '<span class="kill-x" data-kill="' + a.pkg + '">×</span>' : '')
+       +        '<span class="aot-lb">AOT</span>'
+       +        '<span class="aot-sw' + (aotOn ? ' on' : '')
+       +          ((aotBusy && aotPkg === a.pkg) ? ' busy' : '') + '" data-pkg="' + a.pkg
+       +          '" data-aot="' + (aotOn ? '1' : '0') + '"><i class="fill"></i><b class="pct"></b></span>'
+       +      '</div>'
+       +    '</div>'
+       +    '<div class="row-bot">'
+       +      '<div class="bot-l"><div class="pkg">' + a.pkg + '</div>' + subline(a) + '</div>'
+       +      stateTag(a)
+       +    '</div>'
+       +  '</div></li>';
 }
 
 /* 增量渲染：一次只铺 CHUNK 行，滚到底部再接着铺。
