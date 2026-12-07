@@ -501,6 +501,9 @@ final class AutoPair {
                         Log.i(TAG, promoted
                                 ? "已通过无线调试自动开启持久 tcpip 通道"
                                 : "保持无线调试 TLS 通道");
+                        if (AdbAutoRecover.isEnabled(ctx)) {
+                            AdbAutoRecover.ensurePermission(ctx, AdbService.shared(ctx, null));
+                        }
                         backToApp(ctx, null);
                     }
                 }, "pair-finish").start();

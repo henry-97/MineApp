@@ -270,7 +270,16 @@ public class AdbService {
                 lastRediscoverPort = port;
                 int fresh = rediscoverConnectPort();
                 Log.i(TAG, "重发现端口结果: " + fresh + "（原 " + port + "）");
-                if (fresh <= 0 || fresh == port) throw first;
+                if (fresh <= 0 || fresh == port) {
+                    if (AdbAutoRecover.isEnabled(appCtx)
+                            && AdbAutoRecover.isReady(appCtx)
+                            && isWifiConnected(appCtx)
+                            && AdbAutoRecover.recoverBlocking(appCtx, "conn-tls", false)
+                            && conn != null && conn.isConnected()) {
+                        return conn;
+                    }
+                    throw first;
+                }
                 Log.i(TAG, "端口 " + port + " 连不上，重新发现为 " + fresh);
                 try { c.close(); } catch (Throwable ignored) { }
                 port = fresh;
@@ -298,6 +307,20 @@ public class AdbService {
                         && (lastRediscoverPort != -5555 || nowMs - lastRediscoverAt >= 10000)) {
                     lastRediscoverPort = -5555;
                     lastRediscoverAt = nowMs;
+                    boolean wifiAdbOn = false;
+                    try {
+                        wifiAdbOn = android.provider.Settings.Global.getInt(
+                                appCtx.getContentResolver(), "adb_wifi_enabled", 0) == 1;
+                    } catch (Throwable ignored) { }
+                    // 若无线调试本来就是关的（典型：手机刚重启）且具备自动恢复条件，
+                    // 直接跳过 6 秒无意义的 mDNS 空等，立刻自动拉起无线调试并恢复 tcpip:5555。
+                    if (!wifiAdbOn
+                            && AdbAutoRecover.isEnabled(appCtx)
+                            && AdbAutoRecover.isReady(appCtx)
+                            && AdbAutoRecover.recoverBlocking(appCtx, "conn", false)
+                            && conn != null && conn.isConnected()) {
+                        return conn;
+                    }
                     int fresh = rediscoverConnectPort();
                     if (fresh >= PORT_MIN) {
                         Log.i(TAG, "本地 " + port + " 未开，自动发现无线调试端口 " + fresh + " 接续");
@@ -321,6 +344,11 @@ public class AdbService {
                             try { wc.close(); } catch (Throwable ignored) { }
                             throw ce;
                         }
+                    } else if (AdbAutoRecover.isEnabled(appCtx)
+                            && AdbAutoRecover.isReady(appCtx)
+                            && AdbAutoRecover.recoverBlocking(appCtx, "conn", false)
+                            && conn != null && conn.isConnected()) {
+                        return conn;
                     } else {
                         throw ce;
                     }
@@ -341,6 +369,10 @@ public class AdbService {
      * 这里阻塞等待时主线程仍能处理回调，因此不会死锁；反过来就会。
      */
     private int rediscoverConnectPort() {
+        return discoverFreshWirelessPort(6000);
+    }
+
+    int discoverFreshWirelessPort(long timeoutMs) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             Log.w(TAG, "主线程不做端口重新发现（会死锁）");
             return 0;
@@ -359,8 +391,8 @@ public class AdbService {
             }
         });
         try {
-            mdns.start(6000);
-            latch.await(8, java.util.concurrent.TimeUnit.SECONDS);
+            mdns.start(timeoutMs);
+            latch.await(timeoutMs + 2000L, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
         } catch (Throwable t) {
@@ -437,6 +469,10 @@ public class AdbService {
      *                    不覆写用户选中的 execChannel（例如 Shizuku 通道保活）。
      */
     private static boolean promoteWirelessToTcpip(android.content.Context ctx, boolean keepChannel) {
+        return promoteWirelessToTcpip(ctx, keepChannel, 0);
+    }
+
+    static boolean promoteWirelessToTcpip(android.content.Context ctx, boolean keepChannel, int knownWifiPort) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             Log.w(TAG, "主线程不做 tcpip 升级");
             return false;
@@ -464,7 +500,9 @@ public class AdbService {
             Log.w(TAG, "缺少配对密钥，跳过 tcpip 升级");
             return false;
         }
-        int wifiPort = s.tlsMode ? s.port : c.getSharedPreferences("app", 0).getInt("wifi_port", 0);
+        int wifiPort = knownWifiPort >= PORT_MIN
+                ? knownWifiPort
+                : (s.tlsMode ? s.port : c.getSharedPreferences("app", 0).getInt("wifi_port", 0));
         if (wifiPort < PORT_MIN) wifiPort = s.rediscoverConnectPort();
         if (wifiPort < PORT_MIN) {
             Log.w(TAG, "未发现无线调试端口，跳过 tcpip 升级");
@@ -697,6 +735,14 @@ public class AdbService {
         return null;
     }
 
+    AdbClient probeTcpSilent(int tcpPort) {
+        return tryConnectTcpSilent(tcpPort);
+    }
+
+    void attachLiveTcp(android.content.Context c, int tcpPort, AdbClient liveConn, boolean keepChannel) {
+        switchToTcpChannel(c, this, tcpPort, liveConn, keepChannel);
+    }
+
     private AdbClient tryConnectTcpSilent(int tcpPort) {
         AdbClient c = new AdbClient(log);
         try {
@@ -731,6 +777,7 @@ public class AdbService {
             if (!keepChannel) ed.putString("execChannel", "adb");
             ed.commit();
         } catch (Throwable ignored) { }
+        AdbAutoRecover.ensurePermissionAsync(c);
     }
 
     /**
@@ -2191,6 +2238,13 @@ public class AdbService {
             } else {
                 o.put("freezer", false);
             }
+            o.put("boot_recover_supported", AdbAutoRecover.supported());
+            o.put("boot_recover", AdbAutoRecover.isEnabled(appCtx));
+            o.put("boot_recover_paired", AdbAutoRecover.hasPairKey(appCtx));
+            o.put("boot_recover_perm", AdbAutoRecover.hasWriteSecureSettings(appCtx));
+            o.put("boot_recover_ready", AdbAutoRecover.isReady(appCtx));
+            o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
+            o.put("boot_recover_connected", isLive());
             String millet = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
             o.put("millet_count", millet.isEmpty() || "null".equals(millet)
                     ? 0 : millet.split(",").length);
@@ -2251,6 +2305,11 @@ public class AdbService {
                         sh("settings put global cached_apps_freezer default");
                     }
                 }
+            } else if ("boot_recover".equals(key)) {
+                AdbAutoRecover.setEnabled(appCtx, on);
+                if (on && "ok".equals(state())) {
+                    AdbAutoRecover.ensurePermission(appCtx, this);
+                }
             } else {
                 for (String[] t : TUNABLE) {
                     if (t[0].equals(key)) {
@@ -2287,6 +2346,9 @@ public class AdbService {
      */
     public void ensureSelfWhitelisted() {
         if (appCtx == null) return;
+        if (AdbAutoRecover.isEnabled(appCtx)) {
+            AdbAutoRecover.ensurePermission(appCtx, this);
+        }
         String self = appCtx.getPackageName();
         try {
             String cur = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
@@ -2314,6 +2376,24 @@ public class AdbService {
             Log.i(TAG, "电源管理白名单已规范化并包含本应用");
         } catch (Throwable e) {
             Log.w(TAG, "加入白名单失败: " + e);
+        }
+    }
+
+    /**
+     * 通过当前可用 shell 通道重启手机；若用户开启了「重启自恢复」，
+     * 动手前先补授 WRITE_SECURE_SETTINGS 并预置恢复状态，确保重启联网后自动拉回 tcpip:5555。
+     */
+    public boolean rebootDevice() {
+        if (!"ok".equals(state())) return false;
+        if (appCtx != null && AdbAutoRecover.isEnabled(appCtx)) {
+            AdbAutoRecover.ensurePermission(appCtx, this);
+        }
+        try {
+            shellQuick("svc power reboot || reboot", 6000);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "重启设备失败: " + t);
+            return false;
         }
     }
 
@@ -2796,6 +2876,8 @@ public class AdbService {
             out.put("adb_tcp_port", tcpPort());
             out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
             out.put("wifi_connected", isWifiConnected(appCtx));
+            out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
+            out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
             out.put("idx_at", locIndexAt);
@@ -2843,6 +2925,8 @@ public class AdbService {
             out.put("adb_tcp_port", tcpPort());
             out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
             out.put("wifi_connected", isWifiConnected(appCtx));
+            out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
+            out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
         } catch (Exception ignored) { }

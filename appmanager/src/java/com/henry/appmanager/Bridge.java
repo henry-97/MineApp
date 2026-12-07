@@ -3685,6 +3685,55 @@ public class Bridge {
         replyNow(id, o.toString());
     }
 
+    /** 重启后自动恢复 ADB 5555 的状态快照（微秒级同步读取）。 */
+    @JavascriptInterface
+    public void bootrecoverstate(int id, String arg) {
+        replyNow(id, AdbAutoRecover.stateJson(web.getContext(), service).toString());
+    }
+
+    /** 开关「重启自恢复」：打开时若有可用调试通道则顺手补授 WRITE_SECURE_SETTINGS。 */
+    @JavascriptInterface
+    public void bootrecover(int id, String arg) {
+        final boolean on = "1".equals(arg);
+        dispatch(id, new Task() {
+            @Override public String run() {
+                android.content.Context ctx = web.getContext();
+                AdbAutoRecover.setEnabled(ctx, on);
+                if (on && service != null && "ok".equals(service.state())) {
+                    AdbAutoRecover.ensurePermission(ctx, service);
+                }
+                return AdbAutoRecover.stateJson(ctx, service).toString();
+            }
+        });
+    }
+
+    /** 立即尝试通过 WRITE_SECURE_SETTINGS + 无线配对密钥恢复本地 ADB 5555。 */
+    @JavascriptInterface
+    public void recoveradb(int id, String arg) {
+        dispatch(id, new Task() {
+            @Override public String run() {
+                android.content.Context ctx = web.getContext();
+                boolean ok = AdbAutoRecover.recoverBlocking(ctx, "manual", true);
+                org.json.JSONObject o = AdbAutoRecover.stateJson(ctx, service);
+                try {
+                    o.put("recovered", ok);
+                } catch (Exception ignored) { }
+                return o.toString();
+            }
+        });
+    }
+
+    /** 在应用内重启手机（重启前会自动补授 WRITE_SECURE_SETTINGS）。 */
+    @JavascriptInterface
+    public void rebootdev(int id, String arg) {
+        dispatch(id, new Task() {
+            @Override public String run() {
+                boolean ok = service != null && service.rebootDevice();
+                return "{\"ok\":" + ok + "}";
+            }
+        });
+    }
+
     /** Shizuku 状态：服务是否在跑、本应用是否已获授权。仅多通道版使用 */
     @JavascriptInterface
     public void shizukustate(int id, String arg) {
@@ -3727,6 +3776,19 @@ public class Bridge {
      * 推了只是白白唤醒 JS 引擎。通知栏不受影响，那是 Service 自己直接 notify 的。
      */
     static volatile boolean FOREGROUND = false;
+
+    static void notifyRecovered() {
+        if (!FOREGROUND) return;
+        final WebView w = (LIVE_WEB == null) ? null : LIVE_WEB.get();
+        if (w == null) return;
+        w.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    w.evaluateJavascript("window.__onAdbRecovered&&window.__onAdbRecovered()", null);
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
 
     static void pushMem(final long total, final long avail, final double pct) {
         if (!FOREGROUND) return;          // 后台：只更新通知栏，不推页面

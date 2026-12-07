@@ -75,6 +75,10 @@ SHIM = r"""
     else if (path === '/api/setport') p = call('setport', String(body.port == null ? '' : body.port));
     else if (path === '/api/chanstate') p = call('chanstate', '');
     else if (path === '/api/setchan') p = call('setchan', body.chan || '');
+    else if (path === '/api/bootrecoverstate') p = call('bootrecoverstate', '');
+    else if (path === '/api/bootrecover') p = call('bootrecover', body.on ? '1' : '0');
+    else if (path === '/api/recoveradb') p = call('recoveradb', '');
+    else if (path === '/api/rebootdev') p = call('rebootdev', '');
     else if (path === '/api/shizukustate') p = call('shizukustate', '');
     else if (path === '/api/shizukuask') p = call('shizukuask', '');
     else if (path === '/api/a11ykeep') p = call('a11ykeep', body.on ? '1' : '0');

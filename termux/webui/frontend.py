@@ -879,6 +879,15 @@ var I18N = {
     bannerWifiOffToast: '尚未连接 WLAN：请先连接任意外部 WLAN 或无外网热点，再开始无线配对',
     bannerA11y: '开启无障碍并自动配对',
     bannerAuto: '无线 ADB 自动配对',
+    bannerRecoverTitle: '等待 WLAN 自动恢复本地 ADB',
+    bannerRecoverWifiHint: '重启后连上任意已信任 WLAN 或无外网热点，将自动恢复本地 ADB {p}（恢复后可随时断开 WLAN）。',
+    bannerRecoverReadyTitle: '重启后尚未恢复本地 ADB',
+    bannerRecoverReadyHint: '已具备自动恢复条件，点击下方按钮即可无需电脑恢复本地 ADB {p}。',
+    bannerRecoverUntrustedHint: '当前 WLAN 尚未信任无线调试：点击恢复后请在系统弹窗勾选「始终允许」，或先走一次无线配对。',
+    bannerRecoverNow: '立即恢复本地 ADB',
+    bannerRecovering: '正在恢复本地 ADB…',
+    bannerRecoverOk: '本地 ADB 已恢复',
+    bannerRecoverFail: '自动恢复未完成：{m}',
     bannerA11yPending: '等待无障碍连接…',
     bannerPc: '电脑授权：adb tcpip {p}',
     bannerA11yToast: '请在系统设置中开启本应用的无障碍服务，返回后会自动继续配对',
@@ -1003,6 +1012,18 @@ var I18N = {
     idxA11yManualTitle: '需要无障碍权限',
     idxA11yManualBody: '你已关闭「保持无障碍」，本应用不会自动开启无障碍服务。请先前往系统设置手动授权，或选择经典方式（模拟操作 + 截图解析，速度较慢）。',
     chanTitle: '执行通道',
+    bootRecTitle: '重启自恢复 ADB',
+    bootRecStrong: '强烈建议开启',
+    bootRecNote: '<b style="color:var(--green)">强烈建议开启</b> · 重启连 WLAN 自动恢复',
+    bootRecReady: '已就绪', bootRecNeedPair: '需先无线配对', bootRecNeedPerm: '连接后自动授权',
+    bootRecUntrusted: '需信任当前 WLAN', bootRecBlocked: '系统限制写入',
+    bootRecOn: '已开启重启自动恢复', bootRecOff: '已关闭重启自动恢复',
+    rebootBtn: '重启',
+    rebootAsk: '确定现在重启手机？\n开启「重启自恢复」且已完成无线配对时，重启连上已信任 WLAN 会自动恢复本地 ADB。',
+    rebootAskUnready: '确定现在重启手机？\n当前尚未具备重启自恢复条件（需先完成无线配对并自动授予权限），重启后需重新授权 ADB。',
+    rebootNoAdb: '当前调试通道未连接，无法在应用内重启',
+    rebooting: '正在重启手机…',
+    rebootFail: '重启命令执行失败',
     szTitle: 'Shizuku 授权', szAsk: '授权', szOk: 'Shizuku 已授权', szOff: 'Shizuku 未运行', szNoPerm: 'Shizuku 未授权',
     szNotRunning: 'Shizuku 没在运行：请先打开 Shizuku App，用「无线调试启动」或「root 启动」把它跑起来',
     szAskFail: '申请授权失败，请确认 Shizuku 已启动后重试',
@@ -1095,6 +1116,15 @@ var I18N = {
     bannerWifiOffToast: 'Not connected to Wi-Fi: join any external WLAN or offline hotspot before pairing.',
     bannerA11y: 'Enable accessibility and pair',
     bannerAuto: 'Pair ADB over Wi-Fi',
+    bannerRecoverTitle: 'Waiting for WLAN to restore local ADB',
+    bannerRecoverWifiHint: 'After reboot, connect to any trusted WLAN or offline hotspot to auto-restore local ADB {p} (you can turn WLAN off afterwards).',
+    bannerRecoverReadyTitle: 'Local ADB awaiting post-reboot restore',
+    bannerRecoverReadyHint: 'Auto-recovery is ready — tap below to restore local ADB {p} without a PC.',
+    bannerRecoverUntrustedHint: 'This WLAN is not trusted for Wireless debugging yet — tap restore and tick "Always allow" if prompted, or pair once.',
+    bannerRecoverNow: 'Restore local ADB now',
+    bannerRecovering: 'Restoring local ADB…',
+    bannerRecoverOk: 'Local ADB restored',
+    bannerRecoverFail: 'Auto-restore incomplete: {m}',
     bannerA11yPending: 'Waiting for accessibility…',
     bannerPc: 'Use a PC: adb tcpip {p}',
     bannerA11yToast: 'Enable this app under Accessibility settings; pairing will continue automatically when you return.',
@@ -1217,6 +1247,18 @@ var I18N = {
     idxA11yManualTitle: 'Accessibility permission needed',
     idxA11yManualBody: '"Keep A11y" is off, so this app will not enable Accessibility automatically. Please grant it in Settings, or continue with Classic mode (slower).',
     chanTitle: 'Execution channel',
+    bootRecTitle: 'Auto-recover ADB on reboot',
+    bootRecStrong: 'Strongly recommended',
+    bootRecNote: '<b style="color:var(--green)">Recommended</b> · Auto-restore on WLAN',
+    bootRecReady: 'Ready', bootRecNeedPair: 'Pair wireless first', bootRecNeedPerm: 'Auto-grants when connected',
+    bootRecUntrusted: 'Trust WLAN once', bootRecBlocked: 'Blocked by ROM',
+    bootRecOn: 'Boot auto-recovery enabled', bootRecOff: 'Boot auto-recovery disabled',
+    rebootBtn: 'Reboot',
+    rebootAsk: 'Reboot the phone now?\nWith Auto-recover enabled and wireless paired, local ADB will restore automatically once connected to a trusted WLAN.',
+    rebootAskUnready: 'Reboot the phone now?\nBoot auto-recovery is not ready yet (requires wireless pairing + permission), so you will need to re-authorize ADB after reboot.',
+    rebootNoAdb: 'ADB is not connected — cannot reboot from the app',
+    rebooting: 'Rebooting device…',
+    rebootFail: 'Reboot command failed',
     szTitle: 'Shizuku permission', szAsk: 'Grant', szOk: 'Shizuku granted', szOff: 'Shizuku not running', szNoPerm: 'Shizuku not granted',
     szNotRunning: 'Shizuku is not running — open the Shizuku app and start it via wireless debugging or root',
     szAskFail: 'Permission request failed; make sure Shizuku is running and retry',
@@ -1574,6 +1616,34 @@ function renderChan(){
     })
     .catch(function(){ return null; });
 }
+
+function triggerRecoverAdb(btn){
+  if (btn){ btn.disabled = true; btn.textContent = T('bannerRecovering'); }
+  toast(T('bannerRecovering'));
+  fetch('/api/recoveradb', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (btn){ btn.disabled = false; btn.textContent = T('bannerRecoverNow'); }
+      if (d && d.recovered){
+        toast(T('bannerRecoverOk'));
+        load(true);
+        renderChan();
+        return;
+      }
+      var m = (d && d.msg) ? d.msg : ((d && d.status) ? d.status : '');
+      toast(T2('bannerRecoverFail', {m: m || 'unknown'}), 5000);
+      load(true);
+    })
+    .catch(function(){
+      if (btn){ btn.disabled = false; btn.textContent = T('bannerRecoverNow'); }
+      toast(T2('bannerRecoverFail', {m: 'error'}), 4000);
+    });
+}
+
+window.__onAdbRecovered = function(){
+  renderChan();
+  if (!adbOk) load(true);
+};
 
 /* 切换执行通道并立刻重判连接状态 */
 function switchChan(k){
@@ -2359,17 +2429,35 @@ function updateBanner(d){
   var a11yEnabled = !!d.a11y_enabled;
   var wirelessSupported = wirelessPairSupported(d);
   var wifiConnected = d.wifi_connected !== false;
+  var bootRecReady = !!d.boot_recover_ready;
+  var bootRecStatus = d.boot_recover_status || '';
   var title = T('bannerFirst');
   var hint = T('bannerFirstHint');
   var primary = '';
+  var primaryMode = 'pair';
   if (!wirelessSupported){
     title = T('bannerLegacy');
     hint = T('bannerLegacyHint');
+    pairAfterA11y = false;
+  } else if (bootRecReady && !wifiConnected){
+    title = T('bannerRecoverTitle');
+    hint = T2('bannerRecoverWifiHint', {p: adbPort});
+    primary = T('bannerOpenWifi');
+    primaryMode = 'wifi';
+    pairAfterA11y = false;
+  } else if (bootRecReady && wifiConnected){
+    title = T('bannerRecoverReadyTitle');
+    hint = bootRecStatus === 'untrusted_wifi'
+        ? T('bannerRecoverUntrustedHint')
+        : T2('bannerRecoverReadyHint', {p: adbPort});
+    primary = T('bannerRecoverNow');
+    primaryMode = 'recover';
     pairAfterA11y = false;
   } else if (!wifiConnected){
     title = T('bannerWifiOff');
     hint = T('bannerWifiOffHint');
     primary = T('bannerOpenWifi');
+    primaryMode = 'wifi';
     pairAfterA11y = false;
   } else {
     primary = a11yReady ? T('bannerAuto')
@@ -2389,9 +2477,13 @@ function updateBanner(d){
   el.style.display = 'flex';
   var primaryBtn = document.getElementById('bannerPrimary');
   if (primaryBtn) primaryBtn.onclick = function(){
-    if (!wifiConnected){
+    if (primaryMode === 'wifi' || !wifiConnected){
       toast(T('bannerWifiOffToast'), 5000);
       fetch('/api/wifisettings', {method:'POST'});
+      return;
+    }
+    if (primaryMode === 'recover'){
+      triggerRecoverAdb(primaryBtn);
       return;
     }
     if (a11yReady){ startPairing(); return; }
@@ -3280,6 +3372,27 @@ function renderTune(){
   if (d.freezer_supported !== false) {
     h += trowSwitch('freezer', T('tuneFreezer'), T('tuneFreezerSub'), !!d.freezer);
   }
+  if (d.boot_recover_supported !== false) {
+    var brOn = d.boot_recover !== false;
+    var brTag = '', brCol = 'var(--ink3)';
+    if (brOn){
+      if (d.boot_recover_status === 'write_blocked'){ brTag = T('bootRecBlocked'); brCol = '#b85c00'; }
+      else if (d.boot_recover_paired === false){ brTag = T('bootRecNeedPair'); }
+      else if (d.boot_recover_perm === false){ brTag = T('bootRecNeedPerm'); }
+      else if (d.boot_recover_status === 'untrusted_wifi' && !d.boot_recover_connected){ brTag = T('bootRecUntrusted'); brCol = '#b85c00'; }
+      else { brTag = T('bootRecReady'); brCol = 'var(--green)'; }
+    }
+    h += '<div class="trow"><div style="flex:1;min-width:0;padding-right:8px">'
+       + '<div class="tl" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
+       +   '<span>' + T('bootRecTitle') + '</span>'
+       +   (brTag ? '<span style="font-size:11.5px;font-weight:500;color:' + brCol + '">' + brTag + '</span>' : '')
+       + '</div>'
+       + '<div class="ts">' + T('bootRecNote') + '</div></div>'
+       + '<div style="display:flex;align-items:center;gap:8px;flex:none">'
+       +   '<button class="edit" id="tuneRebootBtn" style="padding:0 11px' + (d.boot_recover_connected === false ? ';opacity:0.45' : '') + '">' + T('rebootBtn') + '</button>'
+       +   '<label class="switch"><input type="checkbox" data-tune="boot_recover"' + (brOn ? ' checked' : '') + '><span class="slider"></span></label>'
+       + '</div></div>';
+  }
   h += '<div class="trow"><div style="flex:1"><div class="tl">' + T('milletTitle') + '</div>'
      + '<div class="ts">' + T2('milletSub', {n: (d.millet_count || 0)}) + '</div></div>'
      + '<button class="edit" id="milletOpen">' + T('edit') + '</button></div>';
@@ -3291,6 +3404,23 @@ function renderTune(){
   document.getElementById('tuneBody').innerHTML = h;
   var mo = document.getElementById('milletOpen');
   if (mo) mo.onclick = openMillet;
+  var rb = document.getElementById('tuneRebootBtn');
+  if (rb) rb.onclick = function(){
+    if (d.boot_recover_connected === false){
+      toast(T('rebootNoAdb'));
+      return;
+    }
+    var msg = (d.boot_recover !== false && d.boot_recover_ready) ? T('rebootAsk') : T('rebootAskUnready');
+    askConfirm(msg, function(){
+      toast(T('rebooting'));
+      fetch('/api/rebootdev', {method:'POST'})
+        .then(function(r){ return r.json(); })
+        .then(function(res){
+          if (!res || !res.ok) toast(T('rebootFail'));
+        })
+        .catch(function(){ toast(T('rebootFail')); });
+    });
+  };
 }
 
 function openTune(){
@@ -3412,6 +3542,8 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
       document.getElementById('perfChk').checked = perfWanted;
     } else if (key === 'freezer'){
       toast(T('tuneFreezerSaved'));
+    } else if (key === 'boot_recover'){
+      toast(cb.checked ? T('bootRecOn') : T('bootRecOff'));
     }
   });
 });

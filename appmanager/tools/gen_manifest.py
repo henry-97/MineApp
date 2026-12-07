@@ -25,8 +25,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="276"
-    android:versionName="5.7.6">
+    android:versionCode="277"
+    android:versionName="5.7.7">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -36,6 +36,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
     <!-- 应用管理器必须能列出全部应用才能取到真实应用名（否则 Android 11+ 只返回
          与自身有交互的少数包，绝大多数应用只能显示包名） -->
@@ -130,6 +132,22 @@ TAIL = '''
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="显示电池与应用状态并保持用户选择的性能模式" />
         </service>
+
+        <!-- 重启后自动恢复本地 ADB 5555：开机登记 WLAN Job，连上任意已信任 WLAN（无需外网）即自动恢复。
+             全限定类名兼容多通道版 rename-manifest-package。 -->
+        <receiver
+            android:name="com.henry.appmanager.BootReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name="com.henry.appmanager.AdbRecoverJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- 无障碍服务：只为「读取桌面控件树」而存在，不订阅事件内容。
              作用是把 uiautomator dump（1.5~3 秒/次）换成直接读节点树（几十毫秒/次）。 -->
