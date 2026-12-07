@@ -368,7 +368,7 @@ public class MainActivity extends Activity {
                     Thread.sleep(2500);                     // 别和首屏抢资源
                     if (!A11yService.isKeepEnabled(MainActivity.this)) return;
                     if (A11yService.ready()) return;         // 还开着，没事
-                    if (getSharedPreferences("app", 0).getLong("locIndexAt", 0L) <= 0L) return;
+                    if (!A11yService.hasBeenUsed(MainActivity.this)) return;
                     if (service == null || !"ok".equals(service.state())) return;
                     String cur = service.shellQuick(
                             "settings get secure enabled_accessibility_services", 3000);
@@ -394,6 +394,7 @@ public class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) injectInsets();
+        else ArchiveShortcut.onHostWindowLostFocus();
     }
 
     @Override
@@ -433,6 +434,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         Bridge.FOREGROUND = false;
+        ArchiveShortcut.onHostActivityPaused();
         super.onPause();
     }
 

@@ -47,10 +47,15 @@ public class Bridge {
         LIVE_WEB = new java.lang.ref.WeakReference<WebView>(web);
         initChannelOnce();      // 仅首次安装时自动判定，之后尊重用户选择
         syncChannel();
-        // 有 shell 通道时静默自愈无障碍：覆盖安装/系统清理会把它解绑，
-        // 用户不该为此再跑一遍「设置 → 无障碍」。
+        // 仅当用户曾使用过无障碍功能（建过桌面索引 / 启用过无障碍）或当前有建标临时唤醒应用时，
+        // 才在启动时静默自愈无障碍绑定；从未用过无障碍的用户绝不擅自拉起无障碍服务。
         new Thread(new Runnable() {
-            @Override public void run() { fixA11y(2500); }
+            @Override public void run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                if (A11yService.hasBeenUsed(ctx) || ArchiveShortcut.hasActiveEntries()) {
+                    fixA11y(2500);
+                }
+            }
         }, "a11y-heal").start();
         cleanupLegacyPackages();       // 清掉历史包及其旧无障碍入口
         reuseChannelAfterMigrate();   // 跨包名升级后把旧通道接回来（见方法注释）
@@ -3269,6 +3274,10 @@ public class Bridge {
                 try {
                     String pkg = web.getContext().getPackageName();
                     String cmd;
+                    if ("shortcut".equals(arg)) {
+                        boolean ok = ArchiveShortcut.openShortcutPermSettings(web.getContext());
+                        return ok ? "{\"ok\":true}" : "{\"ok\":false}";
+                    }
                     if ("power".equals(arg)) {
                         // 直达「电量详情」页（就是带省电策略四个单选项的那页）。
                         // 实测：PowerDetailActivity 必须带 --es package_name，否则自己 finish 掉退回桌面。
@@ -3997,6 +4006,7 @@ public class Bridge {
         android.content.Context ctx = web == null ? null : web.getContext();
         A11yService.setKeepEnabled(ctx, on);
         if (on && !A11yService.ready()) {
+            A11yService.markUsed(ctx);
             new Thread(new Runnable() {
                 @Override public void run() { fixA11y(2500); }
             }, "a11y-keep-on").start();

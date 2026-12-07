@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-NDK="D:/ndk/android-ndk-r28c"
+NDK="D:/deepcode_default/workbuddy/tools_dl/ndk/android-ndk-r28c"
 WS="D:/deepcode_default/workbuddy/tools_dl/wolfssl-5.7.4-stable"
 CLANG_WIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin"
 SRC="src/pair_tls.c"

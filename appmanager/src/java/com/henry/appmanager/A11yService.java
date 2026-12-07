@@ -36,10 +36,42 @@ import java.util.concurrent.TimeUnit;
 public class A11yService extends AccessibilityService {
     private static final String TAG = "MineAppA11y";
     private static volatile A11yService inst;
+    private static final int MODE_UNSET = -1;
+    private static final int MODE_IDLE = 0;
+    private static final int MODE_ARCHIVE = 1;
+    private static final int MODE_AUTOPAIR = 2;
+    private static volatile int appliedMode = MODE_UNSET;
+    private static final String[] AUTOPAIR_PACKAGES = new String[] {
+            "com.android.settings",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.miui.securitycenter",
+            "com.lbe.security.miui"
+    };
 
     /** 服务是否已连接（用户在系统设置里打开之后才是 true）。 */
     static boolean ready() {
         return inst != null;
+    }
+
+    /** 记录用户确实使用过无障碍相关功能，供启动自愈区分“老用户升级掉绑”与“从未用过无障碍”。 */
+    static void markUsed(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            app.getSharedPreferences("app", 0).edit().putBoolean("a11y_used", true).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    static boolean hasBeenUsed(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            android.content.SharedPreferences sp = app.getSharedPreferences("app", 0);
+            return sp.getBoolean("a11y_used", false) || sp.getLong("locIndexAt", 0L) > 0L;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /**
@@ -118,8 +150,64 @@ public class A11yService extends AccessibilityService {
     @Override public void onServiceConnected() {
         super.onServiceConnected();
         inst = this;
+        appliedMode = MODE_UNSET;
+        markUsed(this);
         // 自动配对（AutoPair）需要一个 Service 实例做手势点击与回切
         AutoPair.SvcHolder.svc = this;
+        refreshEventFilter();
+    }
+
+    /**
+     * 按当前实际需求动态调整无障碍事件订阅，避免空闲时被系统持续投递
+     * TYPE_WINDOW_CONTENT_CHANGED 导致 ROM 隐私审计记录数万次「后台读取屏幕」：
+     *  - IDLE（默认 99.9% 时间）：eventTypes=0、flags=0，零事件投递，但仍保留 dumpXml/手势能力；
+     *  - ARCHIVE（有建标临时唤醒应用时）：仅订阅 TYPE_WINDOW_STATE_CHANGED（切应用才触发）；
+     *  - AUTOPAIR（无线调试自动配对期间，最多 120s）：限定仅监听系统设置/授权包。
+     */
+    static void refreshEventFilter() {
+        final A11yService s = inst;
+        if (s == null) return;
+        final int target = AutoPair.running() ? MODE_AUTOPAIR
+                : (ArchiveShortcut.hasActiveEntries() ? MODE_ARCHIVE : MODE_IDLE);
+        if (target == appliedMode) return;
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                A11yService cur = inst;
+                if (cur == null) return;
+                int want = AutoPair.running() ? MODE_AUTOPAIR
+                        : (ArchiveShortcut.hasActiveEntries() ? MODE_ARCHIVE : MODE_IDLE);
+                if (want == appliedMode) return;
+                try {
+                    AccessibilityServiceInfo info = cur.getServiceInfo();
+                    if (info == null) info = new AccessibilityServiceInfo();
+                    info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
+                    if (want == MODE_AUTOPAIR) {
+                        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                                | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+                        info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                                | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+                        info.packageNames = AUTOPAIR_PACKAGES;
+                        info.notificationTimeout = 200;
+                    } else if (want == MODE_ARCHIVE) {
+                        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+                        info.flags = 0;
+                        info.packageNames = null;
+                        info.notificationTimeout = 300;
+                    } else {
+                        info.eventTypes = 0;
+                        info.flags = 0;
+                        info.packageNames = null;
+                        info.notificationTimeout = 1000;
+                    }
+                    cur.setServiceInfo(info);
+                    appliedMode = want;
+                    android.util.Log.i(TAG, "动态调整无障碍事件订阅 mode=" + want
+                            + " eventTypes=" + info.eventTypes);
+                } catch (Throwable t) {
+                    android.util.Log.w(TAG, "调整无障碍事件订阅失败: " + t);
+                }
+            }
+        });
     }
 
     /**
@@ -145,12 +233,14 @@ public class A11yService extends AccessibilityService {
 
     @Override public boolean onUnbind(android.content.Intent intent) {
         inst = null;
+        appliedMode = MODE_UNSET;
         AutoPair.SvcHolder.svc = null;
         return super.onUnbind(intent);
     }
 
     @Override public void onDestroy() {
         inst = null;
+        appliedMode = MODE_UNSET;
         AutoPair.SvcHolder.svc = null;
         super.onDestroy();
     }

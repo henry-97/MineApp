@@ -2413,9 +2413,20 @@ public class AdbService {
     private Map<String, String> labelCache;
     /** 包名 → versionCode。和 labelCache 一起填，用于判断 AOT 记录是否因应用更新而失效 */
     private final Map<String, Long> verCache = new HashMap<String, Long>();
+    /** 第三方（含更新过的系统）应用版本快照，供 AotKeeper 建立基线时优先复用，避免后台重复调 getInstalledPackages */
+    private static volatile Map<String, Long> userVerCache = null;
+    private static volatile long userVerCacheAt = 0L;
     private long labelCacheAt = 0;
     private int labelCacheCount = -1;
-    private static final long LABEL_TTL = 5 * 60 * 1000L;
+    private static final long LABEL_TTL = 30 * 60 * 1000L;
+
+    /** 若最近 30 分钟内已由 labelMap 采集过第三方应用版本号，直接返回副本供 AotKeeper 复用。 */
+    static Map<String, Long> cachedUserAppVersions() {
+        Map<String, Long> snap = userVerCache;
+        if (snap == null || snap.isEmpty()) return null;
+        if (System.currentTimeMillis() - userVerCacheAt >= LABEL_TTL) return null;
+        return new java.util.LinkedHashMap<String, Long>(snap);
+    }
 
     /** 桌面索引是否已建好（buildindex 完成时写 locIndexAt） */
     private boolean locIndexReady = false;
@@ -2527,32 +2538,11 @@ public class AdbService {
         try {
             android.content.pm.PackageManager pm = appCtx.getPackageManager();
 
-            // 第 1 轮：所有带启动入口的应用（一次批量查询，不按包循环）
-            Set<String> launchable = new HashSet<String>();
-            try {
-                android.content.Intent launcher = new android.content.Intent(
-                        android.content.Intent.ACTION_MAIN);
-                launcher.addCategory(android.content.Intent.CATEGORY_LAUNCHER);
-                java.util.List<android.content.pm.ResolveInfo> ris =
-                        pm.queryIntentActivities(launcher, 0);
-                for (android.content.pm.ResolveInfo ri : ris) {
-                    if (ri.activityInfo == null) continue;
-                    String pkg = ri.activityInfo.packageName;
-                    CharSequence cs = ri.loadLabel(pm);
-                    if (cs == null) continue;
-                    String nm = cs.toString().trim();
-                    launchable.add(pkg);
-                    if (nm.isEmpty() || nm.equals(pkg)) continue;
-                    if (!m.containsKey(pkg)) m.put(pkg, nm);
-                }
-            } catch (Throwable e) {
-                Log.w(TAG, "取启动项名称失败: " + e);
-            }
-            launchableSet = launchable;
-
-            // 第 1b 轮：含已归档应用（disable-user / 系统 uninstall --user 0）在内的桌面图标全集
-            // 仅桌面上原本有图标的软件允许「建标」；顺带给已归档应用补全桌面名称。
-            Set<String> shortcutable = new HashSet<String>(launchable);
+            // 第 1 轮：合并查询全部带桌面启动图标的应用（含已启用与已归档/禁用/对当前用户卸载），
+            // 一次 queryIntentActivities 同时产出桌面名称与 shortcutableSet，
+            // buildList 再按实时 active/disabled 区分当前桌面可见（launcher）与可建标（has_icon），
+            // 直接少一次全机 PM 查询，且归档/还原后 launcher 标志实时同步。
+            Set<String> shortcutable = new HashSet<String>();
             try {
                 android.content.Intent launcherAll = new android.content.Intent(
                         android.content.Intent.ACTION_MAIN);
@@ -2573,18 +2563,26 @@ public class AdbService {
                     }
                 }
             } catch (Throwable e) {
-                Log.w(TAG, "取含已归档启动入口失败: " + e);
+                Log.w(TAG, "取桌面启动入口失败: " + e);
             }
             shortcutableSet = shortcutable;
+            launchableSet = shortcutable;
 
             // 第 2 轮：没有启动入口的包（系统组件、服务类应用）
             // 用 getInstalledPackages 而不是 getInstalledApplications：顺带拿到 versionCode，
-            // 前端要用它判断「应用更新后 AOT 记录是否失效」
+            // 前端要用它判断「应用更新后 AOT 记录是否失效」，同时缓存第三方应用版本供 AotKeeper 复用。
+            Map<String, Long> userVers = new java.util.LinkedHashMap<String, Long>();
             for (android.content.pm.PackageInfo pi : pm.getInstalledPackages(0)) {
                 android.content.pm.ApplicationInfo ai = pi.applicationInfo;
                 if (ai == null) continue;
                 try {
-                    verCache.put(ai.packageName, pi.getLongVersionCode());
+                    long vc = pi.getLongVersionCode();
+                    verCache.put(ai.packageName, vc);
+                    boolean isSys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                    boolean isUpdSys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
+                    if (!isSys || isUpdSys) {
+                        userVers.put(ai.packageName, vc);
+                    }
                 } catch (Throwable ignored) { }
                 try {
                     if (m.containsKey(ai.packageName)) continue;
@@ -2596,6 +2594,8 @@ public class AdbService {
                     m.put(ai.packageName, nm);
                 } catch (Throwable ignored) { }
             }
+            userVerCache = userVers;
+            userVerCacheAt = now;
         } catch (Throwable e) {
             Log.w(TAG, "取应用名失败: " + e);
         }
@@ -2709,7 +2709,8 @@ public class AdbService {
                 // 两种「归档」状态都要认：新方式 disable-user（数据保留），
                 // 旧方式 uninstall --user 0（仅系统应用可 install-existing 恢复）；
                 // 通过桌面快捷方式临时唤醒的应用仍保持归档标志。
-                a.put("frozen", disabled.contains(pkg) || !active.contains(pkg) || tempAwake.contains(pkg));
+                boolean isFrozen = disabled.contains(pkg) || !active.contains(pkg) || tempAwake.contains(pkg);
+                a.put("frozen", isFrozen);
                 a.put("system", system.contains(pkg));
                 Long v = pss.get(pkg);
                 a.put("pss", v == null ? 0 : v);
@@ -2722,11 +2723,11 @@ public class AdbService {
                 // 有进程就带这个字段：1 个进程也显示，用户点开能看是哪条、占多少
                 Integer pc = procCnt.get(pkg);
                 if (pc != null && pc.intValue() > 0) a.put("procs", pc.intValue());
-                // 只有桌面能放图标的才显示「定位」按钮；纯服务类应用没有启动入口
-                a.put("launcher", launchableSet != null && launchableSet.contains(pkg));
+                // 只有当前未归档且桌面能放图标的才显示「定位」按钮；纯服务类应用没有启动入口
+                boolean inShortcutable = shortcutableSet != null && shortcutableSet.contains(pkg);
+                a.put("launcher", !isFrozen && inShortcutable);
                 // 含已归档应用（含系统 uninstall --user 0）在内，凡桌面上原本有图标的软件才允许「建标」
-                boolean hasIcon = (shortcutableSet != null && shortcutableSet.contains(pkg))
-                        || isUninstalledLaunchable(pkg);
+                boolean hasIcon = inShortcutable || isUninstalledLaunchable(pkg);
                 a.put("has_icon", hasIcon);
                 // 桌面索引里没有这个名字 = 桌面上没有它的图标，定位必然失败 → 不显示按钮
                 a.put("in_index", locIndexKeys != null && locIndexKeys.contains(label));

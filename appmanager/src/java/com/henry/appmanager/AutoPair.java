@@ -131,6 +131,8 @@ final class AutoPair {
         lastOpenDevAt = startedAt;
         lastNullRootLogAt = 0;
         Log.i(TAG, "开始自动配对");
+        A11yService.markUsed(ctx);
+        A11yService.refreshEventFilter();
         startPolling();
         startPairingToasts();
         // 延迟 600ms 再拉起设置页：MainActivity 自己的启动任务还没稳定时立刻
@@ -456,6 +458,7 @@ final class AutoPair {
         port = gotPort;
         Log.i(TAG, "读到 码=" + code + " 地址=" + host + ":" + port);
         state = State.DONE;
+        A11yService.refreshEventFilter();
         final AccessibilityService svc = (AccessibilityService) SvcHolder.svc;
         final String c = code;
         final String h = host;
@@ -628,6 +631,7 @@ final class AutoPair {
     private static void fail(Context ctx, String why) {
         Log.e(TAG, "失败: " + why);
         state = State.DONE;
+        A11yService.refreshEventFilter();
         stopPairingToasts();
         backToApp(ctx, why);
     }

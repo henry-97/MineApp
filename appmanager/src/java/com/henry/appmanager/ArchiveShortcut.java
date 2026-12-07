@@ -1,5 +1,6 @@
 package com.henry.appmanager;
 
+import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -23,11 +24,14 @@ import android.graphics.RectF;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.Process;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -97,6 +101,12 @@ public final class ArchiveShortcut {
     /** 批量建标进行中：供 MainActivity.onResume 通知系统弹窗已关闭并避免中途刷列表 */
     private static volatile boolean pinningBatch = false;
     private static volatile CountDownLatch hostResumeLatch = null;
+    /** 建标调用后宿主 Activity 是否失焦/暂停：用于区分“弹出系统确认框”与“国产 ROM 静默拦截无权限” */
+    private static volatile boolean hostLostFocusDuringPin = false;
+
+    private static final int PIN_OK = 1;
+    private static final int PIN_FAIL = 0;
+    private static final int PIN_NEED_PERM = -1;
 
     private static Toast lastToast;
 
@@ -161,6 +171,82 @@ public final class ArchiveShortcut {
     static void onHostActivityResumed() {
         CountDownLatch l = hostResumeLatch;
         if (l != null) l.countDown();
+    }
+
+    static void onHostActivityPaused() {
+        hostLostFocusDuringPin = true;
+    }
+
+    static void onHostWindowLostFocus() {
+        hostLostFocusDuringPin = true;
+    }
+
+    private static boolean isMiuiDevice() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            java.lang.reflect.Method get = sp.getMethod("get", String.class, String.class);
+            String ver = (String) get.invoke(null, "ro.miui.ui.version.name", "");
+            if (ver != null && !ver.trim().isEmpty()) return true;
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    /**
+     * 小米 HyperOS / MIUI 私有 AppOp 10017（创建桌面快捷方式）本地只读探测。
+     * 返回值：0=允许，1=拒绝/忽略，2=报错，5=询问，-1=非小米机型或系统不支持该检测。
+     */
+    private static int checkMiuiShortcutOp(Context ctx) {
+        if (ctx == null || !isMiuiDevice()) return -1;
+        try {
+            AppOpsManager aom = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+            if (aom == null) return -1;
+            java.lang.reflect.Method m = AppOpsManager.class.getMethod(
+                    "checkOpNoThrow", int.class, int.class, String.class);
+            Object r = m.invoke(aom, 10017, Process.myUid(), ctx.getPackageName());
+            if (r instanceof Integer) return ((Integer) r).intValue();
+        } catch (Throwable ignored) { }
+        return -1;
+    }
+
+    /** 一键跳转到本应用权限设置页（优先直达小米/vivo 权限页，其余品牌与兜底跳标准应用详情页）。 */
+    static boolean openShortcutPermSettings(Context ctx) {
+        if (ctx == null) return false;
+        Context app = ctx.getApplicationContext();
+        String pkg = app.getPackageName();
+        String brand = ((Build.MANUFACTURER == null ? "" : Build.MANUFACTURER) + " "
+                + (Build.BRAND == null ? "" : Build.BRAND)).toLowerCase(java.util.Locale.US);
+
+        List<Intent> candidates = new ArrayList<Intent>();
+        if (isMiuiDevice()) {
+            Intent mi = new Intent("miui.intent.action.APP_PERM_EDITOR");
+            mi.setClassName("com.miui.securitycenter",
+                    "com.miui.permcenter.permissions.PermissionsEditorActivity");
+            mi.putExtra("extra_pkgname", pkg);
+            candidates.add(mi);
+
+            Intent mi2 = new Intent("miui.intent.action.APP_PERM_EDITOR");
+            mi2.putExtra("extra_pkgname", pkg);
+            candidates.add(mi2);
+        } else if (brand.contains("vivo") || brand.contains("iqoo")) {
+            Intent vi = new Intent();
+            vi.setClassName("com.vivo.permissionmanager",
+                    "com.vivo.permissionmanager.activity.SoftPermissionDetailActivity");
+            vi.putExtra("packagename", pkg);
+            candidates.add(vi);
+        }
+
+        Intent detail = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + pkg));
+        candidates.add(detail);
+
+        for (Intent it : candidates) {
+            try {
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                app.startActivity(it);
+                return true;
+            } catch (Throwable ignored) { }
+        }
+        return false;
     }
 
     static String launchAction(Context ctx) {
@@ -336,6 +422,7 @@ public final class ArchiveShortcut {
             hasActive = !ACTIVE.isEmpty();
             saveTempMapLocked(ctx);
         }
+        A11yService.refreshEventFilter();
     }
 
     // ---------- 镂空锁头图标合成 ----------
@@ -519,23 +606,30 @@ public final class ArchiveShortcut {
         }
 
         // 小米 HyperOS / MIUI 额外管控「桌面快捷方式」（AppOps 10017）：
-        // 有活跃 shell 通道时尝试静默放行一次（非 MIUI 机型会无害忽略）。
-        if (service != null) {
+        // 仅在小米机型且有活跃 shell 通道时尝试静默放行一次。
+        if (service != null && isMiuiDevice()) {
             try {
                 service.shellQuick("cmd appops set " + ctx.getPackageName()
                         + " 10017 allow 2>/dev/null; true", 2000);
             } catch (Throwable ignored) { }
         }
 
+        boolean needPerm = false;
         pinningBatch = validPkgs.size() > 1;
         try {
             for (int idx = 0; idx < validPkgs.size(); idx++) {
                 String pkg = validPkgs.get(idx);
                 ResolveInfo ri = entryMap.get(pkg);
-                boolean pinned = pinOne(ctx, sm, pkg, ri, idx < validPkgs.size() - 1);
-                if (pinned) {
+                int res = pinOne(ctx, sm, pkg, ri, idx < validPkgs.size() - 1);
+                if (res == PIN_OK) {
                     ok++;
                     OpHistory.record(ctx, pkg, "shortcut");
+                } else if (res == PIN_NEED_PERM) {
+                    needPerm = true;
+                    for (int rest = idx; rest < validPkgs.size(); rest++) {
+                        fail.put(validPkgs.get(rest));
+                    }
+                    break;
                 } else {
                     fail.put(pkg);
                 }
@@ -550,6 +644,7 @@ public final class ArchiveShortcut {
             out.put("fail", fail);
             out.put("skipped_no_icon", skippedNoIcon.length());
             out.put("supported", true);
+            out.put("need_perm", needPerm && ok == 0);
             out.put("adb_ok", true);
         } catch (Throwable ignored) { }
         return out.toString();
@@ -565,13 +660,14 @@ public final class ArchiveShortcut {
             out.put("fail", fail);
             out.put("skipped_no_icon", skippedNoIcon.length());
             out.put("supported", supported);
+            out.put("need_perm", !supported);
             out.put("adb_ok", true);
         } catch (Throwable ignored) { }
         return out.toString();
     }
 
-    private static boolean pinOne(Context ctx, ShortcutManager sm, String pkg,
-                                  ResolveInfo ri, boolean hasMore) {
+    private static int pinOne(Context ctx, ShortcutManager sm, String pkg,
+                              ResolveInfo ri, boolean hasMore) {
         Context app = ctx.getApplicationContext();
         String label = resolveLabel(app, pkg, ri);
         Icon icon = buildLockedIcon(app, pkg, ri);
@@ -595,16 +691,24 @@ public final class ArchiveShortcut {
                 sm.enableShortcuts(Collections.singletonList(id));
                 sm.updateShortcuts(Collections.singletonList(info));
                 Log.i(TAG, "快捷方式已存在，已刷新图标与入口: " + pkg);
-                return true;
+                return PIN_OK;
             } catch (Throwable t) {
                 Log.w(TAG, "刷新已有快捷方式失败 " + pkg + ": " + t);
             }
+        }
+
+        // 小米 HyperOS / MIUI 本地精确校验私有权限 10017：若明确被拒绝，立刻提示跳转开启
+        int miOp = checkMiuiShortcutOp(app);
+        if (miOp == 1 || miOp == 2) {
+            Log.w(TAG, "检测到 MIUI 桌面快捷方式权限被拒 (op10017=" + miOp + "): " + pkg);
+            return PIN_NEED_PERM;
         }
 
         final String cbAction = app.getPackageName() + ".PIN_CB." + PIN_SEQ.getAndIncrement();
         final CountDownLatch cbLatch = new CountDownLatch(1);
         final CountDownLatch resumeLatch = new CountDownLatch(1);
         hostResumeLatch = resumeLatch;
+        hostLostFocusDuringPin = false;
 
         BroadcastReceiver rx = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
@@ -631,27 +735,34 @@ public final class ArchiveShortcut {
             requested = sm.requestPinShortcut(info, pi.getIntentSender());
             if (!requested) {
                 Log.w(TAG, "requestPinShortcut 返回 false: " + pkg);
-                return false;
+                return PIN_NEED_PERM;
             }
 
-            // 等待本次建标落定：
-            //  - HyperOS 静默放行：cbLatch 或 isAlreadyPinned 在 100~350ms 内立刻命中；
-            //  - AOSP 弹窗确认：等回调或 MainActivity.onResume()（用户点了「添加」或「取消」）。
-            long deadline = SystemClock.elapsedRealtime() + (hasMore ? 12_000L : 2_000L);
+            // 等待本次建标落定，并区分三种结果：
+            //  1) 静默成功（HyperOS 已授权等）：cbLatch 或 isAlreadyPinned 很快命中 -> PIN_OK；
+            //  2) 弹出系统确认框（AOSP / 询问态 ROM）：hostLostFocusDuringPin 变 true -> 等用户确认或关闭弹窗；
+            //  3) 既无成功回调、未入 pinned、也未弹任何系统确认框（1.8s 内未失焦）：国产 ROM 静默拦权 -> PIN_NEED_PERM。
+            long start = SystemClock.elapsedRealtime();
+            long silentCheckAt = start + 1_800L;
+            long deadline = start + (hasMore ? 12_000L : 2_500L);
             boolean confirmed = false;
             while (SystemClock.elapsedRealtime() < deadline) {
                 if (cbLatch.getCount() == 0 || isAlreadyPinned(sm, id)) {
                     confirmed = true;
                     break;
                 }
-                if (hasMore && resumeLatch.getCount() == 0) {
-                    // 用户关闭了系统弹窗：给回调最多 350ms 落地再进入下一项
+                if (hostLostFocusDuringPin && resumeLatch.getCount() == 0) {
+                    // 用户关闭了系统弹窗：给回调最多 350ms 落地再判断成败
                     try { cbLatch.await(350, TimeUnit.MILLISECONDS); } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                         break;
                     }
                     confirmed = (cbLatch.getCount() == 0 || isAlreadyPinned(sm, id));
                     break;
+                }
+                if (!hostLostFocusDuringPin && SystemClock.elapsedRealtime() >= silentCheckAt) {
+                    Log.w(TAG, "requestPinShortcut 静默未落盘且未弹窗，判定缺少桌面快捷方式权限: " + pkg);
+                    return PIN_NEED_PERM;
                 }
                 try {
                     if (cbLatch.await(180, TimeUnit.MILLISECONDS)) {
@@ -663,12 +774,16 @@ public final class ArchiveShortcut {
                     break;
                 }
             }
-            if (confirmed) return true;
-            // 单选在 AOSP 上弹窗可能还在屏幕上等用户点「添加」，requestPinShortcut 本身已受理
-            return !hasMore || isAlreadyPinned(sm, id);
+            if (confirmed) return PIN_OK;
+            if (hostLostFocusDuringPin) {
+                // 单选在 AOSP 上弹窗可能还在屏幕上等用户点「添加」；已回到前台则说明用户点了取消
+                if (!hasMore && resumeLatch.getCount() > 0) return PIN_OK;
+                return isAlreadyPinned(sm, id) ? PIN_OK : PIN_FAIL;
+            }
+            return PIN_NEED_PERM;
         } catch (Throwable t) {
             Log.w(TAG, "创建快捷方式异常 " + pkg + ": " + t);
-            return false;
+            return PIN_FAIL;
         } finally {
             hostResumeLatch = null;
             try { app.unregisterReceiver(rx); } catch (Throwable ignored) { }
@@ -784,6 +899,7 @@ public final class ArchiveShortcut {
             hasActive = true;
             saveTempMapLocked(app);
         }
+        A11yService.refreshEventFilter();
         ensureWatcherLoopLocked(app);
         Log.i(TAG, "登记临时唤醒监控: " + pkg + " mode=" + normMode);
     }
@@ -807,6 +923,7 @@ public final class ArchiveShortcut {
             hasActive = !ACTIVE.isEmpty();
         }
         if (hasActive) {
+            A11yService.refreshEventFilter();
             ensureWatcherLoopLocked(app);
             Log.i(TAG, "恢复持久化临时唤醒监控数=" + saved.size());
         }
@@ -880,6 +997,7 @@ public final class ArchiveShortcut {
                 if (!active) {
                     watchScheduled = false;
                     hasActive = false;
+                    A11yService.refreshEventFilter();
                     return;
                 }
             }
@@ -1101,6 +1219,7 @@ public final class ArchiveShortcut {
                 hasActive = !ACTIVE.isEmpty();
                 saveTempMapLocked(app);
             }
+            A11yService.refreshEventFilter();
             Log.i(TAG, "已执行 " + sec + "s 自动归档: " + e.pkg + " mode=" + e.mode);
             showToast(app, "已执行" + sec + "s自动归档");
         } else {

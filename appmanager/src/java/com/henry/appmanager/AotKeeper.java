@@ -52,10 +52,12 @@ final class AotKeeper {
 
     private static final long MIN_COMPILE_GAP_MS = 30_000L;
     private static final long DIFF_CHECK_GAP_MS = 10 * 60_000L;
+    private static final long SNAP_FAIL_BACKOFF_MS = 5 * 60_000L;
 
     private static final Object LOCK = new Object();
     private static volatile long lastCompileAt = 0L;
     private static volatile long lastDiffCheckAt = 0L;
+    private static volatile long lastSnapFailAt = 0L;
 
     private AotKeeper() { }
 
@@ -145,8 +147,10 @@ final class AotKeeper {
         SharedPreferences s = sp(app);
         if (!s.getBoolean(KEY_KEEP, false) || s.getBoolean(KEY_CANCEL, false)) return;
 
-        // 若打开开关瞬间 ADB 尚未连通，等 ADB 就绪后第一时间补采基线快照
+        // 若打开开关瞬间 ADB 尚未连通，等 ADB 就绪后第一时间补采基线快照（失败后 5 分钟退避冷却）
         if (!s.getBoolean(KEY_SNAP_OK, false)) {
+            long nowSnap = System.currentTimeMillis();
+            if (nowSnap - lastSnapFailAt < SNAP_FAIL_BACKOFF_MS) return;
             if ("ok".equals(svc.state())) {
                 captureBaselineSnapshot(app, svc);
             }
@@ -230,10 +234,15 @@ final class AotKeeper {
     static void captureBaselineSnapshot(Context app, AdbService svc) {
         Map<String, String> dexMap = queryAllDexoptStatus(svc);
         if (dexMap == null) {
-            Log.w(TAG, "基线采集失败：未读到 dexopt 状态，稍后重试");
+            lastSnapFailAt = System.currentTimeMillis();
+            Log.w(TAG, "基线采集失败：未读到 dexopt 状态，5 分钟后重试");
             return;
         }
-        Map<String, Long> userVersions = installedUserAppVersions(app);
+        lastSnapFailAt = 0L;
+        Map<String, Long> userVersions = AdbService.cachedUserAppVersions();
+        if (userVersions == null || userVersions.isEmpty()) {
+            userVersions = installedUserAppVersions(app);
+        }
         Map<String, Long> baseline = new LinkedHashMap<String, Long>();
         for (Map.Entry<String, Long> e : userVersions.entrySet()) {
             String pkg = e.getKey();
@@ -414,6 +423,7 @@ final class AotKeeper {
                 .putInt(KEY_FAIL_CNT, 0)
                 .commit();
         lastDiffCheckAt = 0L;
+        lastSnapFailAt = 0L;
     }
 
     private static Map<String, Long> readVerMapLocked(Context app) {

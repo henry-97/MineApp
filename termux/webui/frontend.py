@@ -1041,6 +1041,7 @@ var I18N = {
     tNoIconShortcut: '所选应用均无桌面图标，无法建标',
     tShortcutSkip: '（跳过 {n} 个无桌面图标）',
     tShortcutUnsupported: '当前桌面不支持添加快捷方式，或未授予「桌面快捷方式」权限',
+    cfmShortcutPerm: '系统拦截了桌面快捷方式创建，请先开启「桌面快捷方式」权限。\n\n是否立即前往本应用权限页开启？',
     tPickRestrict: '请先勾选要限制的应用',
     tPickUnrestrict: '请先勾选要解除限制的应用',
     cfmArchive: '归档所选的 {n} 个应用？\n\n普通应用只做禁用，数据完整保留；\n系统应用无法禁用，会卸载当前用户的安装。系统分区里的副本仍在，恢复后相当于重新安装 —— 应用能回来，但数据会丢。',
@@ -1252,6 +1253,7 @@ var I18N = {
     tNoIconShortcut: 'Selected apps have no home-screen icon',
     tShortcutSkip: ' ({n} without icon skipped)',
     tShortcutUnsupported: 'Launcher does not support pinned shortcuts or permission was denied',
+    cfmShortcutPerm: 'Shortcut creation was blocked by the system. Please enable the "Home screen shortcuts" permission for Mine App.\n\nOpen app permission settings now?',
     tPickRestrict: 'Select apps to restrict first',
     tPickUnrestrict: 'Select apps to unrestrict first',
     cfmArchive: 'Archive {n} selected apps?\n\nNormal apps are only disabled; their data is kept.\nSystem apps cannot be disabled, so the current user\'s install is uninstalled. The copy on the system partition remains, so restoring reinstalls it — the app comes back, but its data is gone.',
@@ -3083,9 +3085,14 @@ function runShortcut(pkgs){
     .then(function(r){ return r.json(); })
     .then(function(d){
       busy = false; setBusy(false);
-      if (d && d.supported === false){
-        toast(T('tShortcutUnsupported'), 4500);
+      if (d && (d.need_perm === true || d.supported === false)){
         updateStat();
+        updateActions();
+        render();
+        askConfirm(T('cfmShortcutPerm'), function(){
+          fetch('/api/opensetting', {method:'POST', headers:{'Content-Type':'application/json'},
+                                     body: JSON.stringify({k:'shortcut'})});
+        });
         return;
       }
       var failed = (d && d.fail) || [];
