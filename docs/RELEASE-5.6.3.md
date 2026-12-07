@@ -17,8 +17,8 @@
 
 | 文件 | 包名 | 说明 |
 |---|---|---|
-| `MineApp-5.6.3.apk` | `com.henry.appmanager` | 经典版（仅 ADB 通道） |
-| `MineApp-5.6.3-multi.apk` | `com.henry.appmanager.multi` | 多通道版（ADB / Root / Shizuku） |
+| `MineApp-5.6.3.apk` | `com.henry.appmanager` | 经典版（ADB / 无线 ADB） |
+| `MineApp-5.6.3-multi.apk` | `com.henry.appmanager.multi` | 多通道版（ADB / 无线 ADB / Root / Shizuku） |
 
 两个包可以同时安装，互不影响。升级时请下载与当前已装版本对应的那一个，包名不同无法互相覆盖。
 
@@ -50,8 +50,8 @@
 
 | File | Package Name | Description |
 |---|---|---|
-| `MineApp-5.6.3.apk` | `com.henry.appmanager` | Standard Edition (ADB-only) |
-| `MineApp-5.6.3-multi.apk` | `com.henry.appmanager.multi` | Multi-Channel Edition (ADB / Root / Shizuku) |
+| `MineApp-5.6.3.apk` | `com.henry.appmanager` | Classic Edition (ADB / Wireless ADB) |
+| `MineApp-5.6.3-multi.apk` | `com.henry.appmanager.multi` | Multi-Channel Edition (ADB / Wireless ADB / Root / Shizuku) |
 
 Both packages can be installed side by side without conflict. Download the edition matching your currently installed version when upgrading.
 

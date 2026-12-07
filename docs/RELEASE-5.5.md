@@ -37,8 +37,8 @@
 
 | 文件 | 包名 | 说明 |
 |---|---|---|
-| `MineApp-5.5.apk` | `com.henry.appmanager` | 经典版，仅 ADB 通道 |
-| `MineApp-5.5-multi.apk` | `com.henry.appmanager.multi` | 多通道版，支持 ADB / Root / Shizuku |
+| `MineApp-5.5.apk` | `com.henry.appmanager` | 经典版（ADB / 无线 ADB） |
+| `MineApp-5.5-multi.apk` | `com.henry.appmanager.multi` | 多通道版（ADB / 无线 ADB / Root / Shizuku） |
 
 两个 APK 必须下载与当前已安装包名对应的版本。应用内更新会按当前包名选择资产，
 不会把多通道版装成经典版，反之亦然。
@@ -86,8 +86,8 @@ Download the APK matching the installed package name:
 
 | File | Package | Edition |
 |---|---|---|
-| `MineApp-5.5.apk` | `com.henry.appmanager` | Standard, ADB channel |
-| `MineApp-5.5-multi.apk` | `com.henry.appmanager.multi` | Multi-channel, ADB / Root / Shizuku |
+| `MineApp-5.5.apk` | `com.henry.appmanager` | Classic Edition (ADB / Wireless ADB) |
+| `MineApp-5.5-multi.apk` | `com.henry.appmanager.multi` | Multi-Channel Edition (ADB / Wireless ADB / Root / Shizuku) |
 
 The in-app updater selects the APK by package name, so the two editions cannot be mixed.
 
