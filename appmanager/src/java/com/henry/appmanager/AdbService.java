@@ -2183,6 +2183,14 @@ public class AdbService {
             for (String[] t : TUNABLE) {
                 o.put(t[0], truthy(shR("settings get " + t[1] + " " + t[2])));
             }
+            boolean freezerSupported = android.os.Build.VERSION.SDK_INT >= 30;
+            o.put("freezer_supported", freezerSupported);
+            if (freezerSupported) {
+                String fz = shR("settings get global cached_apps_freezer").trim().toLowerCase();
+                o.put("freezer", "enabled".equals(fz));
+            } else {
+                o.put("freezer", false);
+            }
             String millet = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
             o.put("millet_count", millet.isEmpty() || "null".equals(millet)
                     ? 0 : millet.split(",").length);
@@ -2232,6 +2240,16 @@ public class AdbService {
                 if (appCtx != null) {
                     appCtx.getSharedPreferences("app", 0).edit()
                             .putBoolean("perfWanted", false).apply();
+                }
+            } else if ("freezer".equals(key)) {
+                if (on) {
+                    sh("settings put global cached_apps_freezer enabled");
+                } else {
+                    sh("settings delete global cached_apps_freezer");
+                    String after = shR("settings get global cached_apps_freezer").trim().toLowerCase();
+                    if ("enabled".equals(after)) {
+                        sh("settings put global cached_apps_freezer default");
+                    }
                 }
             } else {
                 for (String[] t : TUNABLE) {

@@ -947,6 +947,9 @@ var I18N = {
     tuneGpu: 'GPU 调优', tuneGame: '游戏周期优化',
     tuneGpuSub: '系统默认已开启，不建议手动修改',
     tuneGameSub: '系统默认已开启，不建议手动修改',
+    tuneFreezer: '暂停执行已缓存的应用',
+    tuneFreezerSub: '冻结后台缓存进程降耗减卡，重启生效',
+    tuneFreezerSaved: '已保存，重启手机后生效',
     milletTitle: 'Millet 白名单', milletSub: '豁免后台限制的应用，当前 {n} 个',
     edit: '编辑', save: '保存',
     rootNote: '以下项目需要 root，当前仅显示',
@@ -1157,6 +1160,9 @@ var I18N = {
     tuneGpu: 'GPU tuning', tuneGame: 'Game periodic tuning',
     tuneGpuSub: 'On by default — best left untouched',
     tuneGameSub: 'On by default — best left untouched',
+    tuneFreezer: 'Suspend cached apps',
+    tuneFreezerSub: 'Freeze cached background apps to cut jank; reboot required',
+    tuneFreezerSaved: 'Saved — reboot to take effect',
     milletTitle: 'Millet allowlist', milletSub: 'Apps exempt from background limits · {n}',
     edit: 'Edit', save: 'Save',
     rootNote: 'The following need root and are read-only',
@@ -3271,6 +3277,9 @@ function renderTune(){
   h += trowSwitch('balanced', T('tuneBal'), T('tuneBalSub'), d.balanced);
   h += trowSwitch('gpu', T('tuneGpu'), T('tuneGpuSub'), d.gpu);
   h += trowSwitch('game', T('tuneGame'), T('tuneGameSub'), d.game);
+  if (d.freezer_supported !== false) {
+    h += trowSwitch('freezer', T('tuneFreezer'), T('tuneFreezerSub'), !!d.freezer);
+  }
   h += '<div class="trow"><div style="flex:1"><div class="tl">' + T('milletTitle') + '</div>'
      + '<div class="ts">' + T2('milletSub', {n: (d.millet_count || 0)}) + '</div></div>'
      + '<button class="edit" id="milletOpen">' + T('edit') + '</button></div>';
@@ -3401,6 +3410,8 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
       perfWanted = !!d.perf;
       localStorage.setItem('perf', perfWanted ? '1' : '0');
       document.getElementById('perfChk').checked = perfWanted;
+    } else if (key === 'freezer'){
+      toast(T('tuneFreezerSaved'));
     }
   });
 });
