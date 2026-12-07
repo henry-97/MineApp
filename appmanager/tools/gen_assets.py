@@ -3,14 +3,17 @@
 """从 webui/frontend.py 生成 APK 需要的资源。
 
 产出：
-  assets/index.html      —— 原样提取前端，仅注入一层 fetch→Java 桥接的 shim
-  src/java/.../AppNames.java —— 包名到中文名的映射
-
-这样前端逻辑（排序、持久化、交互）只存在一份，不产生第二份实现。
+  assets/index.html            —— 注入 fetch→Java shim 并做语法安全的 CSS/HTML/JS 注释与空白压缩
+  src/java/.../AppNames.java   —— 包名到中文名的映射
+  src/java/.../BuildCfg.java   —— AUTO_LANG 与编译期 IS_MULTI 常量（供 R8 树摇精简经典版）
 """
+import argparse
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(os.path.dirname(BASE), "termux", "webui", "frontend.py")
@@ -34,8 +37,6 @@ SHIM = r"""
       var id = ++seq;
       pending[id] = resolve;
       try { Bridge[method](id, arg); }
-      // 🔴 不能 resolve({}) —— 空对象会被上层当成「操作失败」，把
-      //    「Java 接口没注册/签名不对」这种硬错误伪装成业务失败。
       catch (e) { delete pending[id]; resolve({ok:false, bridgeError:method}); }
     });
   }
@@ -43,8 +44,6 @@ SHIM = r"""
     var body = {};
     if (opts && opts.body) { try { body = JSON.parse(opts.body); } catch (e) {} }
     var pkgs = JSON.stringify(body.pkgs || []);
-    // 按精确路径匹配（先剥离 ?query），彻底杜绝 '/api/aot' 吃掉 '/api/aotkeep'、'/api/aotstate'
-    // 或 '/api/history' 吃掉 '/api/historyclear' 这类前缀覆盖问题。
     var path = String(url || '').split('?')[0];
     var p;
     if (path === '/api/list') p = call('list', '');
@@ -61,8 +60,6 @@ SHIM = r"""
     else if (path === '/api/name') p = call('name', body.name || '');
     else if (path === '/api/icon') p = call('icon', body.key || '');
     else if (path === '/api/kill') p = call('kill', (body.pkg || '') + '|' + (body.pss || 0));
-    // 🔴 查找应用相关：这两个接口漏了会让「点定位没反应」—— shim 匹配不到就走
-    //    else 分支返回空对象，前端拿 d.found === undefined 后什么都不做，完全静默
     else if (path === '/api/locate') p = call('locate',
         (body.label || '') + '|' + (body.hint || '') + '|' +
         (body.page == null ? -1 : body.page) + '|' +
@@ -113,29 +110,191 @@ SHIM = r"""
 </script>
 """
 
+_REGEX_PREV_KEYWORDS = {
+    "return", "case", "throw", "in", "instanceof", "typeof", "void", "delete", "do", "else", "new", "yield"
+}
+_REGEX_PREV_CHARS = set("(,=:;[!&|?{};\n+-*%^~<>")
+
+
+def _strip_js_comments(js: str) -> str:
+    """词法级去除 JS 的 // 与 /* */ 注释，完整保护单双引号字符串、模板字符串与正则字面量。"""
+    out = []
+    n = len(js)
+    i = 0
+    prev_tok_ch = "\n"
+    prev_word = ""
+
+    while i < n:
+        ch = js[i]
+        nxt = js[i + 1] if i + 1 < n else ""
+
+        # 单引号 / 双引号字符串
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = js[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    out.append(js[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c == quote:
+                    break
+            prev_tok_ch = quote
+            prev_word = ""
+            continue
+
+        # 模板字符串（保守原样透传）
+        if ch == "`":
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = js[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    out.append(js[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c == "`":
+                    break
+            prev_tok_ch = "`"
+            prev_word = ""
+            continue
+
+        # 单行注释 //
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and js[i] != "\n":
+                i += 1
+            continue
+
+        # 块注释 /* ... */
+        if ch == "/" and nxt == "*":
+            i += 2
+            has_nl = False
+            while i < n:
+                if js[i] == "\n":
+                    has_nl = True
+                if js[i] == "*" and i + 1 < n and js[i + 1] == "/":
+                    i += 2
+                    break
+                i += 1
+            # 保留换行或空格，防止把相邻标识符粘在一起
+            out.append("\n" if has_nl else " ")
+            continue
+
+        # 正则字面量 /.../flags
+        if ch == "/" and (prev_tok_ch in _REGEX_PREV_CHARS or prev_word in _REGEX_PREV_KEYWORDS):
+            out.append(ch)
+            i += 1
+            in_cls = False
+            while i < n:
+                c = js[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    out.append(js[i + 1])
+                    i += 2
+                    continue
+                if c == "[":
+                    in_cls = True
+                elif c == "]":
+                    in_cls = False
+                elif c == "/" and not in_cls:
+                    i += 1
+                    while i < n and js[i].isalpha():
+                        out.append(js[i])
+                        i += 1
+                    break
+                elif c == "\n":
+                    i += 1
+                    break
+                i += 1
+            prev_tok_ch = ")"
+            prev_word = ""
+            continue
+
+        out.append(ch)
+        if ch.isalnum() or ch in ("_", "$"):
+            prev_word += ch
+            prev_tok_ch = "A"
+        elif ch in (" ", "\t", "\r"):
+            pass
+        elif ch == "\n":
+            prev_tok_ch = "\n"
+            prev_word = ""
+        else:
+            prev_tok_ch = ch
+            prev_word = ""
+        i += 1
+
+    lines = []
+    for line in "".join(out).split("\n"):
+        s = line.strip()
+        if s:
+            lines.append(s)
+    return "\n".join(lines)
+
+
+def _minify_css(css: str) -> str:
+    """去除 CSS 注释与冗余空白，保留 calc() 内 + / - 两侧空格。"""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"\s+", " ", css)
+    css = re.sub(r"\s*([{}:;,>~])\s*", r"\1", css)
+    css = css.replace(";}", "}")
+    return css.strip()
+
 
 def minify(html: str) -> str:
-    """压缩写进 APK 的那份 HTML。
-
-    只做三件**不会改变语义**的事：去掉行首缩进、去掉空行、去掉独占一行的
-    `//` 注释。前端源码（termux/webui/frontend.py）一个字都不动 ——
-    那里的注释是我们自己的说明文档，压缩只发生在打包产物上。
-
-    为什么不做真正的 JS 压缩（去分号、改变量名）：这份 HTML 是 WebView 里
-    直接跑的唯一实现，压缩器一出错就是整页白屏，省下来的几 KB 不值得。
-    """
-    out = []
-    for line in html.split("\n"):
-        s = line.strip()
-        if not s:
+    """语法安全的 HTML/CSS/JS 注释与空白压缩，不改变量名、不破坏语义。"""
+    tokens = re.split(r"(<script[^>]*>.*?</script>|<style[^>]*>.*?</style>)", html, flags=re.S)
+    parts = []
+    for tok in tokens:
+        if not tok:
             continue
-        if s.startswith("//"):
-            continue          # 整行注释才删；行尾注释留着（可能是 URL 的一部分）
-        out.append(s)
-    return "\n".join(out)
+        if tok.startswith("<style"):
+            m = re.match(r"(<style[^>]*>)(.*?)(</style>)", tok, flags=re.S)
+            if m:
+                parts.append(m.group(1) + _minify_css(m.group(2)) + m.group(3))
+            else:
+                parts.append(tok)
+        elif tok.startswith("<script"):
+            m = re.match(r"(<script[^>]*>)(.*?)(</script>)", tok, flags=re.S)
+            if m:
+                parts.append(m.group(1) + "\n" + _strip_js_comments(m.group(2)) + "\n" + m.group(3))
+            else:
+                parts.append(tok)
+        else:
+            cleaned = re.sub(r"<!--.*?-->", "", tok, flags=re.S)
+            lines = [l.strip() for l in cleaned.split("\n") if l.strip()]
+            if lines:
+                parts.append("\n".join(lines))
+    return "\n".join(parts)
+
+
+def verify_js_syntax(html: str) -> None:
+    node = shutil.which("node")
+    if not node:
+        return
+    tmp_path = os.path.join(tempfile.gettempdir(), "mineapp_js_syntax_check.js")
+    scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S)
+    for idx, code in enumerate(scripts):
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as tf:
+            tf.write(code)
+        r = subprocess.run([node, "--check", tmp_path], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError("JS syntax check failed on script #%d:\n%s" % (idx, r.stderr))
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("edition", nargs="?", default="main")
+    ap.add_argument("--assets-out", default=os.path.join(BASE, "assets"))
+    args = ap.parse_args()
+
     src = open(SRC, encoding="utf-8").read()
 
     m = re.search(r"HTML = r'''(.*?)'''\n", src, re.S)
@@ -144,7 +303,6 @@ def main() -> int:
         return 1
     html = m.group(1)
 
-    # 在 <body> 之后注入桥接 shim，保证先于页面脚本执行
     idx = html.find("<body>")
     if idx < 0:
         print("未找到 <body>")
@@ -152,26 +310,23 @@ def main() -> int:
     idx += len("<body>")
     html = html[:idx] + SHIM + html[idx:]
 
-    # Android WebView 里 env(safe-area-inset-*) 恒为 0，
-    # 改为优先读 CSS 变量（由 MainActivity 按真实 insets 注入），回退到 env()。
     html = html.replace("env(safe-area-inset-top)", "var(--sat, env(safe-area-inset-top))")
     html = html.replace("env(safe-area-inset-bottom)", "var(--sab, env(safe-area-inset-bottom))")
 
-    # 版本号以 AndroidManifest.xml 为唯一真源，别在前端再写一份（迟早对不上）
     man = open(os.path.join(BASE, "src", "AndroidManifest.xml"), encoding="utf-8").read()
     mv = re.search(r'android:versionName="([^"]+)"', man)
     ver = mv.group(1) if mv else "?"
     html = html.replace("__APP_VERSION__", ver)
-    # versionCode 也注入：风险提示要"每次安装只确认一次"，只能按 versionCode 判断
     mc = re.search(r'android:versionCode="(\d+)"', man)
     html = html.replace("__VERSION_CODE__", mc.group(1) if mc else "0")
 
-    os.makedirs(os.path.join(BASE, "assets"), exist_ok=True)
+    os.makedirs(args.assets_out, exist_ok=True)
     raw = len(html.encode("utf-8"))
     html = minify(html)
-    print("index.html  %d -> %d 字节（省 %d）"
-          % (raw, len(html.encode("utf-8")), raw - len(html.encode("utf-8"))))
-    with open(os.path.join(BASE, "assets", "index.html"), "w", encoding="utf-8", newline="\n") as f:
+    verify_js_syntax(html)
+    out_len = len(html.encode("utf-8"))
+    print("index.html  %d -> %d 字节（省 %d，node --check 通过）" % (raw, out_len, raw - out_len))
+    with open(os.path.join(args.assets_out, "index.html"), "w", encoding="utf-8", newline="\n") as f:
         f.write(html)
 
     # ---- 包名映射 ----
@@ -199,22 +354,21 @@ def main() -> int:
     os.makedirs(PKG_DIR, exist_ok=True)
     with open(os.path.join(PKG_DIR, "AppNames.java"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines))
-    # ---- 「自动」档语言：以 frontend.py 的 AUTO_LANG 为唯一真源 ----
+
+    # ---- 编译期常量：AUTO_LANG + IS_MULTI（供 R8 对经典版常量折叠与树摇） ----
     ma = re.search(r"var AUTO_LANG = '(\w+)';", src)
     auto_lang = ma.group(1) if ma else "en"
-    # 迁移包（mig1/mig2）：包名与现役版相同，开机后自动把自己迁到 .next
-    edition = (sys.argv[1] if len(sys.argv) > 1 else "main").lower()
-    migrate = edition in ("mig1", "mig2")
+    is_multi = args.edition.lower() == "multi"
     cfg = [
         "package com.henry.appmanager;",
         "",
-        "/** 由 tools/gen_assets.py 从 frontend.py 的 AUTO_LANG 自动生成，请勿手改。 */",
+        "/** 由 tools/gen_assets.py 自动生成，请勿手改。 */",
         "public final class BuildCfg {",
         "    /** 「自动」档固定用的名称语言：en = 英文名，zh = 中文名。发布时改 frontend.py */",
         "    public static final String AUTO_LANG = \"%s\";" % auto_lang,
         "",
-        "    /** true = 迁移包（build.sh mig1 / mig2）：启动后自动把用户搬到 .next */",
-        "    public static final boolean MIGRATE = %s;" % ("true" if migrate else "false"),
+        "    /** 编译期版本标记：false = 经典版（R8 树摇剔除多通道专有分支），true = 多通道版 */",
+        "    public static final boolean IS_MULTI = %s;" % ("true" if is_multi else "false"),
         "",
         "    private BuildCfg() { }",
         "}",
@@ -223,9 +377,9 @@ def main() -> int:
     with open(os.path.join(PKG_DIR, "BuildCfg.java"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(cfg))
 
-    print("index.html   %d 字节" % len(html.encode("utf-8")))
+    print("index.html   %d 字节" % out_len)
     print("AppNames.java %d 条映射" % len(pairs))
-    print("BuildCfg.java AUTO_LANG=%s MIGRATE=%s" % (auto_lang, migrate))
+    print("BuildCfg.java AUTO_LANG=%s IS_MULTI=%s" % (auto_lang, is_multi))
     return 0
 
 

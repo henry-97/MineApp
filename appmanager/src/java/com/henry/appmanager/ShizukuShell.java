@@ -22,7 +22,34 @@ final class ShizukuShell {
     /** 申请授权用的 requestCode，随便取，只要回调里对得上 */
     static final int REQ_CODE = 0x5A1;
 
+    private static rikka.shizuku.Shizuku.OnRequestPermissionResultListener permListener;
+
     private ShizukuShell() { }
+
+    /** 弹出 Shizuku 授权框，仅多通道版真实现调用；授权通过后触发 onGranted */
+    static void requestPermission(final android.os.Handler main, final Runnable onGranted) {
+        if (permListener == null) {
+            permListener = new rikka.shizuku.Shizuku.OnRequestPermissionResultListener() {
+                @Override
+                public void onRequestPermissionResult(int requestCode, int grantResult) {
+                    if (grantResult == PackageManager.PERMISSION_GRANTED && onGranted != null) {
+                        onGranted.run();
+                    }
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                rikka.shizuku.Shizuku
+                                        .removeRequestPermissionResultListener(permListener);
+                            } catch (Throwable ignored) { }
+                            permListener = null;
+                        }
+                    });
+                }
+            };
+            rikka.shizuku.Shizuku.addRequestPermissionResultListener(permListener);
+        }
+        rikka.shizuku.Shizuku.requestPermission(REQ_CODE);
+    }
 
     /** 服务在跑（Shizuku App 已启动） */
     static boolean alive() {

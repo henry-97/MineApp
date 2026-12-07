@@ -837,8 +837,7 @@ public final class ArchiveShortcut {
             SharedPreferences sp = app.getSharedPreferences(SP_APP, 0);
             String c = sp.getString("execChannel", "adb");
             if (!"root".equals(c) && !"shizuku".equals(c) && !"wifi".equals(c)) c = "adb";
-            String pn = app.getPackageName();
-            boolean multi = pn != null && (pn.endsWith(".multi") || pn.endsWith(".next"));
+            boolean multi = BuildCfg.IS_MULTI;
             ShizukuShell.enabled = multi && "shizuku".equals(c);
             RootShell.enabled = multi && "root".equals(c);
             AdbService s = AdbService.shared(app, new AdbClient.Log() {

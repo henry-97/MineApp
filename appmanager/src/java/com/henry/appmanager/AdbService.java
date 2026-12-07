@@ -545,6 +545,7 @@ public class AdbService {
                 switchToTcpChannel(c, s, targetPort, tcp, keepChannel);
                 Log.i(TAG, "tcpip:" + targetPort + " 静默认证成功（第 " + (i + 1)
                         + " 次探测），" + (keepChannel ? "已就绪为保活通道" : "已切到持久本地 ADB 通道"));
+                Bridge.notifyRecovered();
                 return true;
             }
         }
@@ -2222,21 +2223,29 @@ public class AdbService {
         return "1".equals(v) || "true".equals(v);
     }
 
+    /**
+     * 读取「暂停执行已缓存的应用（墓碑机制）」状态：
+     *  - 先看 global.cached_apps_freezer 显式值（enabled / disabled），确保切换后重启前界面不回弹；
+     *  - 若为 default / null（原生 Android 14+ 出厂常默认开启），回查 dumpsys 里的 use_freezer 真实运行态。
+     */
+    private boolean readFreezerEnabled() throws Exception {
+        String fz = shR("settings get global cached_apps_freezer").trim().toLowerCase();
+        if ("enabled".equals(fz) || "enabled_and_for_testing".equals(fz)) return true;
+        if ("disabled".equals(fz)) return false;
+        String out = shR("dumpsys activity settings | grep 'use_freezer='").trim().toLowerCase();
+        if (out.contains("use_freezer=true")) return true;
+        if (out.contains("use_freezer=false")) return false;
+        String dc = shR("device_config get activity_manager_native_boot use_freezer").trim().toLowerCase();
+        return "true".equals(dc);
+    }
+
     /** 调优面板所需的全部状态：可写项 + Millet 白名单 + 只读（需 root）项。 */
     public String tuningJson() {
         JSONObject o = new JSONObject();
         try {
-            o.put("perf", getPerfMode());
-            for (String[] t : TUNABLE) {
-                o.put(t[0], truthy(shR("settings get " + t[1] + " " + t[2])));
-            }
-            boolean freezerSupported = android.os.Build.VERSION.SDK_INT >= 30;
-            o.put("freezer_supported", freezerSupported);
-            if (freezerSupported) {
-                String fz = shR("settings get global cached_apps_freezer").trim().toLowerCase();
-                o.put("freezer", "enabled".equals(fz));
-            } else {
-                o.put("freezer", false);
+            if (AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.hasPairKey(appCtx)
+                    && !AdbAutoRecover.hasWriteSecureSettings(appCtx) && isLive()) {
+                AdbAutoRecover.ensurePermission(appCtx, this);
             }
             o.put("boot_recover_supported", AdbAutoRecover.supported());
             o.put("boot_recover", AdbAutoRecover.isEnabled(appCtx));
@@ -2245,6 +2254,13 @@ public class AdbService {
             o.put("boot_recover_ready", AdbAutoRecover.isReady(appCtx));
             o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
             o.put("boot_recover_connected", isLive());
+            o.put("perf", getPerfMode());
+            for (String[] t : TUNABLE) {
+                o.put(t[0], truthy(shR("settings get " + t[1] + " " + t[2])));
+            }
+            boolean freezerSupported = android.os.Build.VERSION.SDK_INT >= 30;
+            o.put("freezer_supported", freezerSupported);
+            o.put("freezer", freezerSupported && readFreezerEnabled());
             String millet = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
             o.put("millet_count", millet.isEmpty() || "null".equals(millet)
                     ? 0 : millet.split(",").length);
@@ -2296,15 +2312,9 @@ public class AdbService {
                             .putBoolean("perfWanted", false).apply();
                 }
             } else if ("freezer".equals(key)) {
-                if (on) {
-                    sh("settings put global cached_apps_freezer enabled");
-                } else {
-                    sh("settings delete global cached_apps_freezer");
-                    String after = shR("settings get global cached_apps_freezer").trim().toLowerCase();
-                    if ("enabled".equals(after)) {
-                        sh("settings put global cached_apps_freezer default");
-                    }
-                }
+                // 显式写入 enabled / disabled，匹配开发者选项语义：
+                // 否则在默认开启 use_freezer=true 的类原生 ROM 上，写 delete/default 关不掉且开关会回弹。
+                sh("settings put global cached_apps_freezer " + (on ? "enabled" : "disabled"));
             } else if ("boot_recover".equals(key)) {
                 AdbAutoRecover.setEnabled(appCtx, on);
                 if (on && "ok".equals(state())) {

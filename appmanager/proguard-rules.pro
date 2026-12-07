@@ -1,0 +1,46 @@
+# R8 全程序裁剪与优化规则（经典版 + 多通道版共用）
+# 无 Gradle 流水线通过 build-tools/35.0.0/lib/d8.jar 内置的 com.android.tools.r8.R8 调用。
+
+-allowaccessmodification
+-repackageclasses ''
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
+
+# 避免 Shizuku JAR 中的可选编译期注解引发告警
+-dontwarn androidx.**
+-dontwarn android.annotation.**
+-dontwarn moe.shizuku.**
+-dontwarn rikka.shizuku.**
+-dontwarn rikka.sui.**
+
+# 1. AndroidManifest 声明的全部四大组件（经典版与多通道版）
+-keep public class com.henry.appmanager.MainActivity { *; }
+-keep public class com.henry.appmanager.LaunchProxyActivity { *; }
+-keep public class com.henry.appmanager.KeepAliveService { *; }
+-keep public class com.henry.appmanager.BootReceiver { *; }
+-keep public class com.henry.appmanager.AdbRecoverJobService { *; }
+-keep public class com.henry.appmanager.MineAppAccessibilityService { *; }
+-keep public class com.henry.appmanager.RelayProvider { *; }
+
+# 2. WebView @JavascriptInterface 入口（必须保留方法名与 RuntimeVisibleAnnotations）
+-keepclassmembers class com.henry.appmanager.Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# 3. 多通道版 Shizuku 通道（经典版不输入 Shizuku JAR，以下规则自动跳过）
+-keep public class rikka.shizuku.ShizukuProvider { *; }
+-keep class moe.shizuku.api.BinderContainer { *; }
+-keepclassmembers class rikka.shizuku.Shizuku {
+    *** newProcess(java.lang.String[], java.lang.String[], java.lang.String);
+}
+-keep class moe.shizuku.server.IShizukuApplication { *; }
+-keep class moe.shizuku.server.IShizukuApplication$** { *; }
+-keep class moe.shizuku.server.IShizukuService { *; }
+-keep class moe.shizuku.server.IShizukuService$** { *; }
+-keep class moe.shizuku.server.IRemoteProcess { *; }
+-keep class moe.shizuku.server.IRemoteProcess$** { *; }
+-keep class rikka.shizuku.ShizukuRemoteProcess { *; }
+
+# 4. Parcelable CREATOR（系统反序列化跨进程对象必需）
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final android.os.Parcelable$Creator CREATOR;
+}

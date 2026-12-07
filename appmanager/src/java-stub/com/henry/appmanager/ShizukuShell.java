@@ -17,6 +17,8 @@ final class ShizukuShell {
 
     private ShizukuShell() { }
 
+    static void requestPermission(android.os.Handler main, Runnable onGranted) { }
+
     static boolean alive() {
         return false;
     }

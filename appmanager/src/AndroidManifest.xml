@@ -2,8 +2,8 @@
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="277"
-    android:versionName="5.7.7">
+    android:versionCode="300"
+    android:versionName="6.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -19,8 +19,6 @@
     <!-- 应用管理器必须能列出全部应用才能取到真实应用名（否则 Android 11+ 只返回
          与自身有交互的少数包，绝大多数应用只能显示包名） -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-    <!-- Shizuku：客户端侧只需要这两个声明，provider 组件由对方 App 提供 -->
-    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <application
         android:label="Mine App"
@@ -28,20 +26,6 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false">
-        <meta-data
-            android:name="moe.shizuku.client.V3_SUPPORT"
-            android:value="true" />
-
-        <!-- 🔴 必须声明这个 provider：Shizuku 是通过它把 binder 交给客户端的。
-             不声明的话 pingBinder() 恒为 false —— 表现为「Shizuku 里已授权，
-             但 App 一直说 Shizuku 未运行」，PC 端授权了也会显示「调试未连接」。 -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="com.henry.appmanager.shizuku"
-            android:enabled="true"
-            android:exported="true"
-            android:multiprocess="false"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <activity
             android:name="com.henry.appmanager.MainActivity"
@@ -59,28 +43,13 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- 命令中继：给同签名的 Lighto 复用 shell 通道。
-             🔴 authority 只能各版本写一个（com.henry.appmanager.relay 由脚本按版本拼）：
-                两个版本若声明同一个 authority，先装的会占住，后装的直接
-                INSTALL_FAILED_CONFLICTING_PROVIDER —— 而这两个版本本来是要共存的。
-             🔴 android:name 必须是全限定类名：多通道版走 aapt2 的 rename-manifest-package，
-                相对名会被改写成 com.henry.appmanager.multi.RelayProvider，类不存在。 -->
+             🔴 authority 只能各版本写一个（com.henry.appmanager.relay 由脚本按版本拼），
+                避免经典版与多通道版共存时 INSTALL_FAILED_CONFLICTING_PROVIDER。 -->
         <provider
             android:name="com.henry.appmanager.RelayProvider"
             android:authorities="com.henry.appmanager.relay"
             android:exported="true"
             android:enabled="true" />
-
-        <!-- 只服务一个文件：外部目录里的更新包。
-             系统安装器在 Android 11+ 只接受 content:// 方案（file:// 会 unable to resolve），
-             所以拉起安装器时由本 provider 提供 URI，用 URI 临时授权给安装器读。 -->
-        <provider
-            android:name="com.henry.appmanager.ApkProvider"
-            android:authorities="com.henry.appmanager.apk"
-            android:exported="false"
-            android:enabled="true"
-            android:grantUriPermissions="true" />
-
-
 
         <!-- 12 个桌面入口：名称 × 图标，同一时间只启用一个 -->
         <activity-alias

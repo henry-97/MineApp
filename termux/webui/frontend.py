@@ -1015,8 +1015,12 @@ var I18N = {
     bootRecTitle: '重启自恢复 ADB',
     bootRecStrong: '强烈建议开启',
     bootRecNote: '<b style="color:var(--green)">强烈建议开启</b> · 重启连 WLAN 自动恢复',
-    bootRecReady: '已就绪', bootRecNeedPair: '需先无线配对', bootRecNeedPerm: '连接后自动授权',
+    bootRecReady: '已就绪', bootRecNotReady: '未就绪',
+    bootRecNeedPair: '需先无线配对', bootRecNeedPerm: '连接后自动授权',
     bootRecUntrusted: '需信任当前 WLAN', bootRecBlocked: '系统限制写入',
+    bootRecBlockedHint: '当前系统限制写入无线调试设置，暂不支持重启自恢复',
+    bootRecNeedPermHint: '未就绪：请先保持调试连接以自动授予权限',
+    bootRecGuidePair: '重启自恢复 ADB 当前「未就绪」：需要先在「无线 ADB」模式下完成一次无线配对。\n\n配对完成后可随时切回 Shizuku 或其他通道，重启连上已信任 WLAN 仍会自动恢复本地 ADB 5555 并无缝兜底。\n\n是否现在切换到「无线 ADB」并开始自动配对？',
     bootRecOn: '已开启重启自动恢复', bootRecOff: '已关闭重启自动恢复',
     rebootBtn: '重启',
     rebootAsk: '确定现在重启手机？\n开启「重启自恢复」且已完成无线配对时，重启连上已信任 WLAN 会自动恢复本地 ADB。',
@@ -1250,8 +1254,12 @@ var I18N = {
     bootRecTitle: 'Auto-recover ADB on reboot',
     bootRecStrong: 'Strongly recommended',
     bootRecNote: '<b style="color:var(--green)">Recommended</b> · Auto-restore on WLAN',
-    bootRecReady: 'Ready', bootRecNeedPair: 'Pair wireless first', bootRecNeedPerm: 'Auto-grants when connected',
+    bootRecReady: 'Ready', bootRecNotReady: 'Not ready',
+    bootRecNeedPair: 'Pair wireless first', bootRecNeedPerm: 'Auto-grants when connected',
     bootRecUntrusted: 'Trust WLAN once', bootRecBlocked: 'Blocked by ROM',
+    bootRecBlockedHint: 'This ROM blocks writing wireless ADB settings; auto-recovery is unavailable',
+    bootRecNeedPermHint: 'Not ready: keep a debugging channel connected so permission can be granted automatically',
+    bootRecGuidePair: 'Auto-recover ADB is "Not ready" yet: please complete a one-time wireless pairing in "Wireless ADB" mode first.\n\nYou can switch back to Shizuku or another channel afterwards — local ADB 5555 will still auto-recover on reboot over trusted WLAN.\n\nSwitch to "Wireless ADB" and start pairing now?',
     bootRecOn: 'Boot auto-recovery enabled', bootRecOff: 'Boot auto-recovery disabled',
     rebootBtn: 'Reboot',
     rebootAsk: 'Reboot the phone now?\nWith Auto-recover enabled and wireless paired, local ADB will restore automatically once connected to a trusted WLAN.',
@@ -1451,6 +1459,8 @@ function iconLabel(k){
 var ICON_FOLD = 0;
 var iconExpanded = false;
 
+var ICON_BG = { g: '#0f6e56', y: '#b8862f', k: '#171716' };
+
 function renderIcons(){
   var g = document.getElementById('iconGrid');
   if (!g) return;
@@ -1458,9 +1468,9 @@ function renderIcons(){
   var n = iconExpanded ? ICONS.length : Math.min(ICON_FOLD, ICONS.length);
   var h = '';
   for (var i = 0; i < n; i++){
-    var k = ICONS[i];
+    var k = ICONS[i], p = k.split('_');
     h += '<div class="icon-cell' + (k === iconKey ? ' on' : '') + '" data-icon="' + k + '">'
-       + '<img src="icon-' + k + '.png" alt="">'
+       + '<img src="icon-' + p[0] + '.webp" style="background:' + ICON_BG[p[1]] + '" alt="">'
        + '<span>' + iconLabel(k) + '</span></div>';
   }
   g.innerHTML = h;
@@ -1555,9 +1565,11 @@ function startPairing(){
       fetch('/api/wifisettings', {method:'POST'});
       return false;
     }
-    toast(err === 'a11y_off'
-      ? '没有可用的调试通道，无法自动开启无障碍：请先在系统设置里手动开启本应用的无障碍服务'
-      : ('启动配对失败：' + err));
+    if (err === 'a11y_off'){
+      openA11yForPairing();
+      return false;
+    }
+    toast('启动配对失败：' + err);
     return false;
   }
   toast('已开始配对，请按屏幕提示完成');
@@ -3373,13 +3385,14 @@ function renderTune(){
     h += trowSwitch('freezer', T('tuneFreezer'), T('tuneFreezerSub'), !!d.freezer);
   }
   if (d.boot_recover_supported !== false) {
-    var brOn = d.boot_recover !== false;
+    var brReady = !!d.boot_recover_ready && d.boot_recover_status !== 'write_blocked';
+    var brOn = brReady && d.boot_recover !== false;
     var brTag = '', brCol = 'var(--ink3)';
-    if (brOn){
-      if (d.boot_recover_status === 'write_blocked'){ brTag = T('bootRecBlocked'); brCol = '#b85c00'; }
-      else if (d.boot_recover_paired === false){ brTag = T('bootRecNeedPair'); }
-      else if (d.boot_recover_perm === false){ brTag = T('bootRecNeedPerm'); }
-      else if (d.boot_recover_status === 'untrusted_wifi' && !d.boot_recover_connected){ brTag = T('bootRecUntrusted'); brCol = '#b85c00'; }
+    if (!brReady){
+      brTag = T('bootRecNotReady');
+      brCol = '#b85c00';
+    } else if (brOn){
+      if (d.boot_recover_status === 'untrusted_wifi' && !d.boot_recover_connected){ brTag = T('bootRecUntrusted'); brCol = '#b85c00'; }
       else { brTag = T('bootRecReady'); brCol = 'var(--green)'; }
     }
     h += '<div class="trow"><div style="flex:1;min-width:0;padding-right:8px">'
@@ -3532,6 +3545,22 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
   var cb = e.target.closest('[data-tune]');
   if (!cb) return;
   var key = cb.getAttribute('data-tune');
+  if (key === 'boot_recover' && cb.checked && tuneData){
+    if (tuneData.boot_recover_status === 'write_blocked'){
+      cb.checked = false;
+      toast(T('bootRecBlockedHint'), 4000);
+      return;
+    }
+    if (!tuneData.boot_recover_paired){
+      cb.checked = false;
+      askConfirm(T('bootRecGuidePair'), function(){
+        tunePost('boot_recover=1').catch(function(){});
+        document.getElementById('tune').classList.remove('show');
+        startPairing();
+      });
+      return;
+    }
+  }
   cb.disabled = true;
   tunePost(key + '=' + (cb.checked ? '1' : '0')).then(function(d){
     tuneData = d;
@@ -3543,7 +3572,11 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
     } else if (key === 'freezer'){
       toast(T('tuneFreezerSaved'));
     } else if (key === 'boot_recover'){
-      toast(cb.checked ? T('bootRecOn') : T('bootRecOff'));
+      if (cb.checked && (!d || !d.boot_recover_ready)){
+        toast(T('bootRecNeedPermHint'), 4000);
+      } else {
+        toast(cb.checked ? T('bootRecOn') : T('bootRecOff'));
+      }
     }
   });
 });

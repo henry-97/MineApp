@@ -328,9 +328,9 @@ def legacy_master(shape, color):
     return bg
 
 
-def save(img, path, size):
+def save_webp(img, path, size):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    img.resize((size, size), Image.LANCZOS).save(path)
+    img.resize((size, size), Image.LANCZOS).save(path, format="WEBP", lossless=True, method=6)
 
 
 ADAPTIVE = (
@@ -343,59 +343,53 @@ ADAPTIVE = (
 
 
 def main():
-    dens = [("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxxhdpi", 4)]
-    ad = os.path.join(RES, "mipmap-anydpi-v26")
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--res-out", default=RES)
+    ap.add_argument("--assets-out", default=ASSETS)
+    ap.add_argument("--skip-out-preview", action="store_true")
+    args = ap.parse_args()
 
-    # 🔴 传统方图（ic_launcher_*.png，每档 48dp）一个都不生成。
-    #    minSdk=26，而 mipmap-anydpi-v26 里的 XML 在**所有**支持的系统上都优先于
-    #    任何密度桶，所以那 7 张/档的位图永远不会被解析到 —— 纯死重量（实测 164 KB）。
-    #    设置页预览图和 out/ 大图仍然用 legacy_master() 画，只是不写进 res。
-    for name, _ in dens:
-        d = os.path.join(RES, "mipmap-" + name)
-        if not os.path.isdir(d):
-            continue
-        for f in os.listdir(d):
-            if f.startswith("ic_launcher") and not f.startswith("ic_launcher_fg"):
-                os.remove(os.path.join(d, f))
+    res_out = args.res_out
+    assets_out = args.assets_out
+    ad = os.path.join(res_out, "mipmap-anydpi-v26")
+    os.makedirs(ad, exist_ok=True)
 
+    # 两种造型的前景均为纯白轮廓，与背景色无关：
+    # 仅输出 2 张 xxxhdpi 无损 WebP（sq + cl，共 ~7.4 KB）替代原先 50 张重复/废弃 PNG（206 KB），
+    # 像素完全无损，Android 8+（minSdk=26）原生解码并按屏幕密度高质量下采样。
+    d_xxx = os.path.join(res_out, "mipmap-xxxhdpi")
     for shape in SHAPES:
-        for cname, color in COLORS:
+        fg = foreground(shape, WHITE)
+        save_webp(fg, os.path.join(d_xxx, "ic_launcher_fg_%s.webp" % shape), 432)
+
+        # 设置页预览图：只打 2 张 128px 纯白无损 WebP，前端按配色叠 CSS 背景色（~2.4 KB 替代 32.4 KB）
+        prev_fg = scaled_content(shape, LEGACY_K.get(shape, 1.0), WHITE)
+        save_webp(prev_fg, os.path.join(assets_out, "icon-%s.webp" % shape), 128)
+
+        for cname, _ in COLORS:
             key = "%s_%s" % (shape, cname)
-            fg = foreground(shape, palette(shape, color)[1])
-            leg = legacy_master(shape, color)
-            # 自适应底：跟随配色；四叶草反色时统一白底
             bg_key = "w" if (shape in CL and INVERT) else cname
-
-            for name, k in dens:
-                d = os.path.join(RES, "mipmap-" + name)
-                save(fg, os.path.join(d, "ic_launcher_fg_%s.png" % key), int(108 * k))
-
-            os.makedirs(ad, exist_ok=True)
             with open(os.path.join(ad, "ic_launcher_%s.xml" % key),
                       "w", encoding="utf-8", newline="\n") as f:
-                f.write(ADAPTIVE % (bg_key, key, key))
+                f.write(ADAPTIVE % (bg_key, shape, shape))
 
-            # 设置页预览图（圆角方底 + 内容，128px）
-            save(leg, os.path.join(ASSETS, "icon-%s.png" % key), 128)
-
-            # 默认图标沿用第一套（墨绿方块），供 android:icon 兜底
             if key == "sq_g":
-                for name, k in dens:
-                    d = os.path.join(RES, "mipmap-" + name)
-                    save(fg, os.path.join(d, "ic_launcher_fg.png"), int(108 * k))
                 with open(os.path.join(ad, "ic_launcher.xml"),
                           "w", encoding="utf-8", newline="\n") as f:
-                    f.write(ADAPTIVE % ("g", "sq_g", "sq_g"))
+                    f.write(ADAPTIVE % ("g", "sq", "sq"))
 
-    # 预览大图（不参与打包）
-    out = os.path.join(BASE, "out")
-    os.makedirs(out, exist_ok=True)
-    for shape in SHAPES:
-        for cname, color in COLORS:
-            legacy_master(shape, color).resize((256, 256), Image.LANCZOS).save(
-                os.path.join(out, "icon-%s_%s.png" % (shape, cname)))
+    # 预览大图（不参与打包，供官网/本地核对）
+    if not args.skip_out_preview:
+        out = os.path.join(BASE, "out")
+        os.makedirs(out, exist_ok=True)
+        for shape in SHAPES:
+            for cname, color in COLORS:
+                legacy_master(shape, color).resize((256, 256), Image.LANCZOS).save(
+                    os.path.join(out, "icon-%s_%s.png" % (shape, cname)))
 
-    print("icon ok  gap=%.2f  K=%.2f  variants=%d" % (GAP, K, len(SHAPES) * len(COLORS)))
+    print("icon ok  gap=%.2f  K=%.2f  shapes=%d  variants=%d  (lossless WebP)" % (
+        GAP, K, len(SHAPES), len(SHAPES) * len(COLORS)))
 
 
 if __name__ == "__main__":

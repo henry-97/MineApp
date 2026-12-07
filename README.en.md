@@ -9,8 +9,8 @@
 <h1 align="center">Mine App · App Manager</h1>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-5.5.3-0F6E56">
-  <img alt="APK" src="https://img.shields.io/badge/APK-714%20KB-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-6.0-0F6E56">
+  <img alt="APK" src="https://img.shields.io/badge/APK-181%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-0F6E56">

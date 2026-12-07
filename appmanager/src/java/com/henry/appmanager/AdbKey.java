@@ -51,8 +51,8 @@ final class AdbKey {
 
     private AdbKey() { }
 
-    /** 取回或生成密钥对（首次生成会写两个文件到应用私有目录） */
-    static KeyPair ensureKey(File dir) throws Exception {
+    /** 取回或生成密钥对（首次生成会写两个文件到应用私有目录；synchronized 防并发重写截断证书） */
+    static synchronized KeyPair ensureKey(File dir) throws Exception {
         // 目录不存在时 writeAll 会抛 FileNotFoundException(ENOENT)，看着像“读不到密钥”，实为写不进去
         if (!dir.exists() && !dir.mkdirs()) {
             throw new java.io.IOException("无法创建目录: " + dir);
@@ -60,27 +60,20 @@ final class AdbKey {
         File kf = new File(dir, FILE_KEY);
         File cf = new File(dir, FILE_CERT);
         if (kf.exists()) {
-            // 私钥在手就重建证书：证书内容（扩展字段）可能变化，而 adbd 信任的是公钥，
-            // 所以换证书不需要重新配对。
             PrivateKey priv = KeyFactory.getInstance("RSA").generatePrivate(
                     new PKCS8EncodedKeySpec(readAll(kf)));
-            // 🔴 不能强转 RSAPrivateCrtKey：
-            //    Android 10 的 KeyFactory 返回 com.android.org.conscrypt.OpenSSLRSAPrivateKey，
-            //    它只实现 RSAPrivateKey（有 modulus），没有 CRT 参数、也没有 publicExponent。
-            //    实测强转会抛 ClassCastException，导致 TLS 客户端认证直接失败。
-            //    优先从已有证书取公钥；证书缺失时才用标准指数 65537 兜底。
             RSAPublicKey pub;
-            if (cf.exists()) {
+            if (cf.exists() && cf.length() > 0) {
                 X509Certificate old = (X509Certificate) CertificateFactory.getInstance("X.509")
                         .generateCertificate(new ByteArrayInputStream(readAll(cf)));
                 pub = (RSAPublicKey) old.getPublicKey();
-            } else {
-                java.security.interfaces.RSAPrivateKey rk =
-                        (java.security.interfaces.RSAPrivateKey) priv;
-                pub = (RSAPublicKey) KeyFactory.getInstance("RSA")
-                        .generatePublic(new java.security.spec.RSAPublicKeySpec(
-                                rk.getModulus(), BigInteger.valueOf(65537)));
+                return new KeyPair(pub, priv);
             }
+            java.security.interfaces.RSAPrivateKey rk =
+                    (java.security.interfaces.RSAPrivateKey) priv;
+            pub = (RSAPublicKey) KeyFactory.getInstance("RSA")
+                    .generatePublic(new java.security.spec.RSAPublicKeySpec(
+                            rk.getModulus(), BigInteger.valueOf(65537)));
             byte[] der = selfSignedCert(pub, priv);
             writeAll(cf, der);
             return new KeyPair(pub, priv);

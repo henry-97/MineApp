@@ -9,7 +9,8 @@ alias 名规律：Alias<Mine|Mgr><Sq|Cl><G|Y|K>，例如 AliasMineSqG、AliasMgr
    多通道版靠 aapt2 的 --rename-manifest-package 改 applicationId，相对写法会
    解析成 <新包名>.MainActivity —— 那个类不存在，装上就是点不开。
 
-改图标清单时同步改这里和 tools/gen_icon.py 的 SHAPES / COLORS。
+经典版（main）彻底不声明 Shizuku 权限、meta-data 与 ShizukuProvider，
+不再打包任何 Shizuku 第三方 JAR。
 """
 import os
 import sys
@@ -21,12 +22,31 @@ NAMES = [("Mine", "Mine App"), ("Mgr", "应用管理器")]
 KEYS = ["sq_g", "sq_y", "sq_k", "cl_g", "cl_y", "cl_k"]
 DEFAULT_ALIAS = "AliasMineSqG"
 
+SHIZUKU_PERM = (
+    '    <!-- Shizuku：客户端侧只需要这两个声明，provider 组件由对方 App 提供 -->\n'
+    '    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />\n'
+)
+
+SHIZUKU_APP_BLOCK = '''        <meta-data
+            android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true" />
+
+        <!-- 🔴 必须声明这个 provider：Shizuku 是通过它把 binder 交给客户端的。 -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="__SHIZUKU_AUTHORITY__"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+'''
+
 HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="277"
-    android:versionName="5.7.7">
+    android:versionCode="300"
+    android:versionName="6.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -42,30 +62,14 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
     <!-- 应用管理器必须能列出全部应用才能取到真实应用名（否则 Android 11+ 只返回
          与自身有交互的少数包，绝大多数应用只能显示包名） -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-    <!-- Shizuku：客户端侧只需要这两个声明，provider 组件由对方 App 提供 -->
-    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
-
+__SHIZUKU_PERM__
     <application
         android:label="Mine App"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false">
-        <meta-data
-            android:name="moe.shizuku.client.V3_SUPPORT"
-            android:value="true" />
-
-        <!-- 🔴 必须声明这个 provider：Shizuku 是通过它把 binder 交给客户端的。
-             不声明的话 pingBinder() 恒为 false —— 表现为「Shizuku 里已授权，
-             但 App 一直说 Shizuku 未运行」，PC 端授权了也会显示「调试未连接」。 -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="__SHIZUKU_AUTHORITY__"
-            android:enabled="true"
-            android:exported="true"
-            android:multiprocess="false"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-
+__SHIZUKU_APP_BLOCK__
         <activity
             android:name="com.henry.appmanager.MainActivity"
             android:exported="true"
@@ -82,28 +86,13 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- 命令中继：给同签名的 Lighto 复用 shell 通道。
-             🔴 authority 只能各版本写一个（__RELAY_AUTHORITY__ 由脚本按版本拼）：
-                两个版本若声明同一个 authority，先装的会占住，后装的直接
-                INSTALL_FAILED_CONFLICTING_PROVIDER —— 而这两个版本本来是要共存的。
-             🔴 android:name 必须是全限定类名：多通道版走 aapt2 的 rename-manifest-package，
-                相对名会被改写成 com.henry.appmanager.multi.RelayProvider，类不存在。 -->
+             🔴 authority 只能各版本写一个（__RELAY_AUTHORITY__ 由脚本按版本拼），
+                避免经典版与多通道版共存时 INSTALL_FAILED_CONFLICTING_PROVIDER。 -->
         <provider
             android:name="com.henry.appmanager.RelayProvider"
             android:authorities="__RELAY_AUTHORITY__"
             android:exported="true"
             android:enabled="true" />
-
-        <!-- 只服务一个文件：外部目录里的更新包。
-             系统安装器在 Android 11+ 只接受 content:// 方案（file:// 会 unable to resolve），
-             所以拉起安装器时由本 provider 提供 URI，用 URI 临时授权给安装器读。 -->
-        <provider
-            android:name="com.henry.appmanager.ApkProvider"
-            android:authorities="__APK_AUTHORITY__"
-            android:exported="false"
-            android:enabled="true"
-            android:grantUriPermissions="true" />
-
-
 
         <!-- 12 个桌面入口：名称 × 图标，同一时间只启用一个 -->
 '''
@@ -167,24 +156,18 @@ TAIL = '''
 </manifest>
 '''
 
-
 EDITION = (sys.argv[1] if len(sys.argv) > 1 else "main").lower()
-if EDITION not in ("main", "multi", "next", "mig1", "mig2"):
+if EDITION not in ("main", "multi"):
     EDITION = "main"
 
-# 各版本最终包名（aapt2 rename 后）。mig1/mig2 是**迁移包**：
-# 包名和现役版完全一样（靠 pm install -r 覆盖安装溜进用户手机），
-# 只是多编译进一个「自动迁移到 .next」的开关（见 BuildCfg.MIGRATE）。
 PKG_OF = {
     "main": "com.henry.appmanager",
-    "mig1": "com.henry.appmanager",
     "multi": "com.henry.appmanager.multi",
-    "mig2": "com.henry.appmanager.multi",
-    "next": "com.henry.appmanager.next",
 }
 
 
 def main():
+    is_multi = (EDITION == "multi")
     out = [HEAD]
     for tag, label in NAMES:
         for key in KEYS:
@@ -193,16 +176,16 @@ def main():
             out.append(ALIAS % (name, "true" if name == DEFAULT_ALIAS else "false",
                                 label, key, key))
     out.append(TAIL)
-    # provider 的 authority 是字面量、不会被 rename 重写，所以在这里就按版本拼好。
-    # 🔴 authority 必须跟着包名走：两个包同时装着时，同名 authority 会直接
-    #    INSTALL_FAILED_CONFLICTING_PROVIDER。
     pkg = PKG_OF[EDITION]
-    body = "".join(out).replace("__SHIZUKU_AUTHORITY__", pkg + ".shizuku")
+    body = "".join(out)
+    body = body.replace("__SHIZUKU_PERM__", SHIZUKU_PERM if is_multi else "")
+    body = body.replace("__SHIZUKU_APP_BLOCK__", SHIZUKU_APP_BLOCK if is_multi else "")
+    body = body.replace("__SHIZUKU_AUTHORITY__", pkg + ".shizuku")
     body = body.replace("__RELAY_AUTHORITY__", pkg + ".relay")
-    body = body.replace("__APK_AUTHORITY__", pkg + ".apk")
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
-    print("manifest ok  aliases=%d  default=%s" % (len(NAMES) * len(KEYS), DEFAULT_ALIAS))
+    print("manifest ok  edition=%s  shizuku=%s  aliases=%d  default=%s" % (
+        EDITION, is_multi, len(NAMES) * len(KEYS), DEFAULT_ALIAS))
 
 
 if __name__ == "__main__":

@@ -199,7 +199,9 @@ final class AutoPair {
             Intent i = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
             // 独立 Settings 任务在 HyperOS 上更可靠：跨进程页面会被无障碍事件
             // 正常识别；配对完成后由 shell `am start` 把 App 拉回前台。
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            // 不加 FLAG_ACTIVITY_CLEAR_TASK：HyperOS 3 上对已存在的 Settings 任务发 CLEAR_TASK
+            // 会触发 AccessibilityManagerService "wait for adding window timeout" 导致新窗口 root 恒为 null。
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ctx.startActivity(i);
             Log.i(TAG, "已请求打开开发者选项");
         } catch (Throwable t) {
@@ -272,7 +274,7 @@ final class AutoPair {
         if (root == null) {
             if (now - lastNullRootLogAt > 5000) {
                 lastNullRootLogAt = now;
-                Log.w(TAG, "当前无障碍窗口为空 (state=" + state + ")");
+                Log.w(TAG, "当前无障碍窗口为空 (state=" + state + ") " + diagA11y(svc));
             }
             if (state != State.PAIRING && now - startedAt > MANUAL_AFTER_MS
                     && !manualNotified) {
@@ -1013,6 +1015,44 @@ final class AutoPair {
         CharSequence t = node.getText();
         if (t != null && t.length() > 0) sb.append(t).append('\n');
         for (int i = 0; i < node.getChildCount(); i++) dump(node.getChild(i), sb, depth + 1);
+    }
+
+    private static String diagA11y(AccessibilityService svc) {
+        if (svc == null) return "svc=null";
+        StringBuilder sb = new StringBuilder();
+        try {
+            android.accessibilityservice.AccessibilityServiceInfo si = svc.getServiceInfo();
+            if (si != null) {
+                sb.append("flags=0x").append(Integer.toHexString(si.flags))
+                  .append(" ev=0x").append(Integer.toHexString(si.eventTypes))
+                  .append(" cap=").append(si.getCapabilities())
+                  .append(" pkgs=").append(si.packageNames == null ? "all" : si.packageNames.length);
+            } else {
+                sb.append("si=null");
+            }
+        } catch (Throwable t) {
+            sb.append("siErr=").append(t);
+        }
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = svc.getWindows();
+            sb.append(" wins=").append(ws == null ? "null" : ws.size());
+            if (ws != null) {
+                for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                    if (w == null) continue;
+                    AccessibilityNodeInfo wr = null;
+                    try { wr = w.getRoot(); } catch (Throwable ignored) { }
+                    sb.append(" [id=").append(w.getId())
+                      .append(" t=").append(w.getType())
+                      .append(" a=").append(w.isActive() ? 1 : 0)
+                      .append(" f=").append(w.isFocused() ? 1 : 0)
+                      .append(" r=").append(wr == null ? "null" : wr.getPackageName())
+                      .append("]");
+                }
+            }
+        } catch (Throwable t) {
+            sb.append(" wErr=").append(t);
+        }
+        return sb.toString();
     }
 
     /** 让 AutoPair 拿到 Service 实例（配对线程里要用 Context） */
