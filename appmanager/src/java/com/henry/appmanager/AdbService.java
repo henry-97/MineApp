@@ -2223,16 +2223,35 @@ public class AdbService {
         return "1".equals(v) || "true".equals(v);
     }
 
+    /** 本地免权读取 Settings.Global.cached_apps_freezer，断连时也能准确显示显式值。 */
+    private String readLocalFreezerSetting() {
+        try {
+            if (appCtx == null) return "";
+            String v = android.provider.Settings.Global.getString(
+                    appCtx.getContentResolver(), "cached_apps_freezer");
+            return v == null ? "" : v.trim().toLowerCase();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     /**
      * 读取「暂停执行已缓存的应用（墓碑机制）」状态：
      *  - 先看 global.cached_apps_freezer 显式值（enabled / disabled），确保切换后重启前界面不回弹；
-     *  - 若为 default / null（原生 Android 14+ 出厂常默认开启），回查 dumpsys 里的 use_freezer 真实运行态。
+     *  - 若为 default / device_default / null（原生 Android 14+ 出厂常默认开启），依次回查
+     *    dumpsys activity cao（Android 16+）、dumpsys activity settings（Android 11–15）与 device_config。
      */
     private boolean readFreezerEnabled() throws Exception {
-        String fz = shR("settings get global cached_apps_freezer").trim().toLowerCase();
+        String fz = readLocalFreezerSetting();
+        if (fz.isEmpty()) {
+            fz = shR("settings get global cached_apps_freezer").trim().toLowerCase();
+        }
         if ("enabled".equals(fz) || "enabled_and_for_testing".equals(fz)) return true;
         if ("disabled".equals(fz)) return false;
-        String out = shR("dumpsys activity settings | grep 'use_freezer='").trim().toLowerCase();
+        String out = shR("dumpsys activity cao 2>/dev/null | grep 'use_freezer='").trim().toLowerCase();
+        if (out.contains("use_freezer=true")) return true;
+        if (out.contains("use_freezer=false")) return false;
+        out = shR("dumpsys activity settings 2>/dev/null | grep 'use_freezer='").trim().toLowerCase();
         if (out.contains("use_freezer=true")) return true;
         if (out.contains("use_freezer=false")) return false;
         String dc = shR("device_config get activity_manager_native_boot use_freezer").trim().toLowerCase();
@@ -2254,12 +2273,14 @@ public class AdbService {
             o.put("boot_recover_ready", AdbAutoRecover.isReady(appCtx));
             o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
             o.put("boot_recover_connected", isLive());
+            boolean freezerSupported = android.os.Build.VERSION.SDK_INT >= 30;
+            o.put("freezer_supported", freezerSupported);
+            String localFz = freezerSupported ? readLocalFreezerSetting() : "";
+            o.put("freezer", "enabled".equals(localFz) || "enabled_and_for_testing".equals(localFz));
             o.put("perf", getPerfMode());
             for (String[] t : TUNABLE) {
                 o.put(t[0], truthy(shR("settings get " + t[1] + " " + t[2])));
             }
-            boolean freezerSupported = android.os.Build.VERSION.SDK_INT >= 30;
-            o.put("freezer_supported", freezerSupported);
             o.put("freezer", freezerSupported && readFreezerEnabled());
             String millet = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
             o.put("millet_count", millet.isEmpty() || "null".equals(millet)
@@ -2399,7 +2420,8 @@ public class AdbService {
             AdbAutoRecover.ensurePermission(appCtx, this);
         }
         try {
-            shellQuick("svc power reboot || reboot", 6000);
+            // 留出 SettingsProvider 异步落盘窗口，避免刚改完设置秒点重启丢写入
+            shellQuick("sleep 1; sync; svc power reboot || reboot", 8000);
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "重启设备失败: " + t);
