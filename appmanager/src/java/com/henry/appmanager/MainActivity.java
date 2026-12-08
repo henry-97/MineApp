@@ -369,7 +369,12 @@ public class MainActivity extends Activity {
                             "settings get secure enabled_accessibility_services", 3000);
                     cur = cur == null ? "" : cur.trim();
                     if (!cur.isEmpty() && !"null".equals(cur)) return;   // 已有别的服务，不碰
-                    String comp = getPackageName() + "/" + MineAppAccessibilityService.class.getName();
+                    String pkg = getPackageName();
+                    try {
+                        service.shellQuick("cmd appops set " + pkg
+                                + " ACCESS_RESTRICTED_SETTINGS allow", 3000);
+                    } catch (Throwable ignored) { }
+                    String comp = pkg + "/" + MineAppAccessibilityService.class.getName();
                     service.shellQuick("settings put secure enabled_accessibility_services " + comp, 5000);
                     service.shellQuick("settings put secure accessibility_enabled 1", 5000);
                 } catch (Throwable ignored) { }

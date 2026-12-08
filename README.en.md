@@ -9,8 +9,8 @@
 <h1 align="center">Mine App · App Manager</h1>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-6.0.1-0F6E56">
-  <img alt="APK" src="https://img.shields.io/badge/APK-181%20KB-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-6.0.2-0F6E56">
+  <img alt="APK" src="https://img.shields.io/badge/APK-185%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-0F6E56">
@@ -228,8 +228,8 @@ screen off.**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic Edition (Recommended)** | `com.henry.appmanager`<br>`MineApp-6.0.1.apk` | Pure Wireless ADB / Local ADB with zero external dependencies; **stress-tested authorization stability**, restrictions survive reboots, and **smallest APK footprint** | **Most users (default choice)** looking for maximum stability and minimal size |
-| **Multi-Channel Edition (Compatibility Build)** | `com.henry.appmanager.multi`<br>`MineApp-6.0.1-multi.apk` | Shipped as a dedicated compatibility edition: keeps Wireless ADB while adding **Shizuku** and **Root** authorization support (slightly larger APK) | Users who already run **Root** or prefer **Shizuku** and want to stick with their existing workflow |
+| **Classic Edition (Recommended)** | `com.henry.appmanager`<br>`MineApp-6.0.2.apk` | Pure Wireless ADB / Local ADB with zero external dependencies; **stress-tested authorization stability**, restrictions survive reboots, and **smallest APK footprint** | **Most users (default choice)** looking for maximum stability and minimal size |
+| **Multi-Channel Edition (Compatibility Build)** | `com.henry.appmanager.multi`<br>`MineApp-6.0.2-multi.apk` | Shipped as a dedicated compatibility edition: keeps Wireless ADB while adding **Shizuku** and **Root** authorization support (slightly larger APK) | Users who already run **Root** or prefer **Shizuku** and want to stick with their existing workflow |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).

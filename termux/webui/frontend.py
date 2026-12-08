@@ -890,7 +890,8 @@ var I18N = {
     bannerRecoverFail: '自动恢复未完成：{m}',
     bannerA11yPending: '等待无障碍连接…',
     bannerPc: '电脑授权：adb tcpip {p}',
-    bannerA11yToast: '请在系统设置中开启本应用的无障碍服务，返回后会自动继续配对',
+    bannerAppInfo: '无障碍变灰被拒？打开应用信息（允许受限设置）',
+    bannerA11yToast: '请在系统设置中开启「MineApp无障碍」，返回后会自动继续配对（若变灰被拒，点应用信息右上角 ⋮ 或页面底部 → 允许受限设置）',
     bannerA11yNotReady: '无障碍已授权，但服务尚未连接。请稍候，或重新打开本应用再试',
     bannerOffSafe: '已设置的归档与限制依然生效，待方便时再授权即可',
     bannerUnauth: '确认授权中', bannerUnauthHint: '解锁手机，勾选「一律允许使用这台计算机进行调试」再点「允许」',
@@ -1010,7 +1011,13 @@ var I18N = {
     idxTitle: '初始化应用查找', idxStart: '开始', idxRunning: '遍历中…', cancel: '取消',
     a11yKeep: '保持无障碍', a11yKeepOn: '已开启：有 ADB 时自动维持无障碍权限', a11yKeepOff: '已关闭：需要无障碍时将每次提醒授权',
     idxA11yManualTitle: '需要无障碍权限',
-    idxA11yManualBody: '你已关闭「保持无障碍」，本应用不会自动开启无障碍服务。请先前往系统设置手动授权，或选择经典方式（模拟操作 + 截图解析，速度较慢）。',
+    idxA11yManualBody: '你已关闭「保持无障碍」，本应用不会自动开启无障碍服务。可点击下方按钮通过当前 ADB 单次授权，或前往系统设置手动开启。',
+    a11yGrantAdb: '用 ADB 授权无障碍',
+    a11yGranting: '正在通过 ADB 授权无障碍…',
+    a11yGrantOk: '已通过 ADB 授权无障碍，正在继续…',
+    a11yGrantFail: 'ADB 自动授权未生效（部分 Android 15+ 机型限制），请先点「打开应用信息」允许受限设置后再手动开启',
+    a11yOpenAppInfo: '打开应用信息（允许受限设置）',
+    a11yRestrictedTip: '若无障碍项变灰被拒（如联想 ZUI / 类原生系统）：先点「打开应用信息」→ 右上角 ⋮（Android 15 在页面最底部）→ 开启「允许受限设置」，再返回打开无障碍。',
     chanTitle: '执行通道',
     bootRecTitle: '重启自恢复 ADB',
     bootRecStrong: '强烈建议开启',
@@ -1131,7 +1138,8 @@ var I18N = {
     bannerRecoverFail: 'Auto-restore incomplete: {m}',
     bannerA11yPending: 'Waiting for accessibility…',
     bannerPc: 'Use a PC: adb tcpip {p}',
-    bannerA11yToast: 'Enable this app under Accessibility settings; pairing will continue automatically when you return.',
+    bannerAppInfo: 'Greyed out? Open app info (restricted settings)',
+    bannerA11yToast: 'Enable "MineApp Accessibility" in Settings; pairing continues automatically when you return (if greyed out, allow restricted settings in App info).',
     bannerA11yNotReady: 'Accessibility is enabled, but the service is not connected yet. Wait a moment or reopen the app.',
     bannerOffSafe: 'Your archives and restrictions stay in effect — re-authorise whenever convenient',
     bannerUnauth: 'Authorizing…', bannerUnauthHint: 'Unlock the phone, tick "Always allow from this computer" then tap Allow',
@@ -1249,7 +1257,13 @@ var I18N = {
     idxTitle: 'App lookup index', idxStart: 'Start', idxRunning: 'Scanning…', cancel: 'Cancel',
     a11yKeep: 'Keep A11y', a11yKeepOn: 'Enabled: auto-maintain Accessibility when ADB is active', a11yKeepOff: 'Disabled: prompt for Accessibility each time when needed',
     idxA11yManualTitle: 'Accessibility permission needed',
-    idxA11yManualBody: '"Keep A11y" is off, so this app will not enable Accessibility automatically. Please grant it in Settings, or continue with Classic mode (slower).',
+    idxA11yManualBody: '"Keep A11y" is off, so this app will not enable Accessibility automatically. Tap below to grant once via ADB, or enable it manually in Settings.',
+    a11yGrantAdb: 'Grant via ADB',
+    a11yGranting: 'Granting accessibility via ADB…',
+    a11yGrantOk: 'Accessibility granted via ADB, continuing…',
+    a11yGrantFail: 'ADB auto-grant did not take effect (restricted on some Android 15+ ROMs). Tap "Open app info" to allow restricted settings first.',
+    a11yOpenAppInfo: 'Open app info (restricted settings)',
+    a11yRestrictedTip: 'If greyed out / blocked (e.g. Lenovo ZUI / stock Android 13–15+): tap "Open app info" → top-right ⋮ (or bottom on Android 15+) → enable "Allow restricted settings", then retry.',
     chanTitle: 'Execution channel',
     bootRecTitle: 'Auto-recover ADB on reboot',
     bootRecStrong: 'Strongly recommended',
@@ -2478,11 +2492,15 @@ function updateBanner(d){
   // 「已设置的归档与限制依然生效」这句必须一直显示 ——
   // 以前 unauthorized / error 时被条件排除了，而「刚装未授权」正好是 unauthorized，
   // 用户最需要知道「不授权也不影响已经设好的东西」，却恰恰看不到这句。
+  var showAppInfoBtn = wirelessSupported && wifiConnected && !a11yReady && primaryMode === 'pair';
   el.innerHTML = '<b>' + title + '</b><span class="fix">' + hint + '</span>'
     + '<span class="safe">' + T('bannerOffSafe') + '</span>'
     + '<div class="banner-actions">'
     +   (wirelessSupported
         ? '<button class="banner-act primary" id="bannerPrimary">' + primary + '</button>'
+        : '')
+    +   (showAppInfoBtn
+        ? '<button class="banner-act pc" id="bannerAppInfo">' + T('bannerAppInfo') + '</button>'
         : '')
     +   '<button class="banner-act pc" id="bannerPc">' + T2('bannerPc', {p: adbPort}) + '</button>'
     + '</div>';
@@ -2500,6 +2518,11 @@ function updateBanner(d){
     }
     if (a11yReady){ startPairing(); return; }
     waitA11yThenPair(12);
+  };
+  var appInfoBtn = document.getElementById('bannerAppInfo');
+  if (appInfoBtn) appInfoBtn.onclick = function(){
+    toast(T('a11yRestrictedTip'), 7000);
+    fetch('/api/appinfo', {method:'POST'});
   };
   var pcBtn = document.getElementById('bannerPc');
   if (pcBtn) pcBtn.onclick = function(){ pairAfterA11y = false; showGuide(); };
@@ -3151,8 +3174,10 @@ function doLocate(pkg, label, force, c, now){
     .then(function(r){ return r.json(); })
     .then(function(d){
       if (slowTip) clearTimeout(slowTip);
-      if (d && d.needA11y){ toast(T('idxNeedA11y'), 5000);
-        setTimeout(function(){ fetch('/api/a11ysettings',{method:'POST'}); }, 800); return; }
+      if (d && d.needA11y){
+        askA11yChoice(false, null, !!d.adbOk, function(){ doLocate(pkg, label, force, c, now); });
+        return;
+      }
       if (d && d.bridgeError){ toast(T2('idxBridgeErr', {m: d.bridgeError}), 6000); return; }
       if (d && d.needInject){ hintInjectBlocked(); return; }
       if (d && d.found){
@@ -3454,35 +3479,69 @@ console.log('tune-ready');
 /* 初始化应用查找功能：全量遍历桌面建索引，可中断可续传 */
 var idxRunning = false;
 
-/* 无障碍未开启时的二选一：经典查找 / 去开启无障碍。
-   经典 = 模拟操作 + 截图式解析，慢但兼容；无障碍 = 直读控件树，快很多。 */
-function askA11yChoice(canClassic, onClassic){
+/* 无障碍未开启时的授权引导：有 ADB 时可一键「用 ADB 授权无障碍」，同时提供「打开应用信息（允许受限设置）」直达入口。 */
+function askA11yChoice(canClassic, onClassic, canAdbGrant, onGranted){
   var m = document.getElementById('modal');
   var keepChk = document.getElementById('a11yKeepChk');
   var manualMode = keepChk && !keepChk.checked;
+  var hasAdb = !!canAdbGrant;
   document.getElementById('modal-msg').innerHTML =
       '<div class="info-title">' + T(manualMode ? 'idxA11yManualTitle' : 'idxA11yTitle') + '</div>'
     + '<div class="info-note">' + T(manualMode ? 'idxA11yManualBody' : 'idxA11yBody') + '</div>'
-    + (canClassic ? '' : '<div class="info-note" style="color:var(--red)">'
-                      + T('idxClassicOff') + '</div>');
+    + '<div class="info-note">' + T('a11yRestrictedTip') + '</div>'
+    + ((onClassic && !canClassic) ? '<div class="info-note" style="color:var(--red)">'
+                      + T('idxClassicOff') + '</div>' : '')
+    + '<div class="banner-actions" style="margin-top:12px">'
+    +   (hasAdb ? '<button class="banner-act primary" id="modal-a11y-adb">' + T('a11yGrantAdb') + '</button>' : '')
+    +   '<button class="banner-act pc" id="modal-a11y-info">' + T('a11yOpenAppInfo') + '</button>'
+    + '</div>';
   document.getElementById('modal-opt').style.display = 'none';
   var cancel = document.getElementById('modal-cancel');
   var ok = document.getElementById('modal-ok');
   ok.textContent = T('idxOpenA11y');
-  if (canClassic){
+  if (canClassic && onClassic){
     cancel.style.display = '';
     cancel.textContent = T('idxClassic');
   } else {
-    cancel.style.display = 'none';
+    cancel.style.display = '';
+    cancel.textContent = T('cancel');
   }
   m.classList.add('show');
+  var adbBtn = document.getElementById('modal-a11y-adb');
+  if (adbBtn) adbBtn.onclick = function(){
+    if (adbBtn.disabled) return;
+    adbBtn.disabled = true;
+    adbBtn.textContent = T('a11yGranting');
+    fetch('/api/a11ygrant', {method:'POST'})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        adbBtn.disabled = false;
+        adbBtn.textContent = T('a11yGrantAdb');
+        if (d && d.ready){
+          m.classList.remove('show');
+          toast(T('a11yGrantOk'), 3000);
+          if (onGranted) setTimeout(onGranted, 250);
+        } else {
+          toast(T('a11yGrantFail'), 7000);
+        }
+      })
+      .catch(function(){
+        adbBtn.disabled = false;
+        adbBtn.textContent = T('a11yGrantAdb');
+        toast(T('a11yGrantFail'), 7000);
+      });
+  };
+  var infoBtn = document.getElementById('modal-a11y-info');
+  if (infoBtn) infoBtn.onclick = function(){
+    fetch('/api/appinfo', {method:'POST'});
+  };
   ok.onclick = function(){
     m.classList.remove('show');
     fetch('/api/a11ysettings', {method:'POST'});
   };
   cancel.onclick = function(){
     m.classList.remove('show');
-    onClassic();
+    if (canClassic && onClassic) onClassic();
   };
 }
 
@@ -3503,7 +3562,7 @@ function runBuild(classic){
       btn.textContent = T('idxStart');
       if (d && d.bridgeError){ toast(T2('idxBridgeErr', {m: d.bridgeError}), 6000); return; }
       if (d && d.needA11y){
-        askA11yChoice(d.canClassic !== false, function(){ runBuild(true); });
+        askA11yChoice(d.canClassic !== false, function(){ runBuild(true); }, !!d.adbOk, function(){ runBuild(false); });
         return;
       }
       if (d && d.needInject){ hintInjectBlocked(); return; }

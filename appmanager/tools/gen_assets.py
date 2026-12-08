@@ -80,6 +80,8 @@ SHIM = r"""
     else if (path === '/api/shizukuask') p = call('shizukuask', '');
     else if (path === '/api/a11ykeep') p = call('a11ykeep', body.on ? '1' : '0');
     else if (path === '/api/a11ystate') p = call('a11ystate', '');
+    else if (path === '/api/a11ygrant') p = call('a11ygrant', '');
+    else if (path === '/api/appinfo') p = call('appinfo', '');
     else if (path === '/api/a11ysettings') p = call('a11ysettings', '');
     else if (path === '/api/wifisettings') p = call('wifisettings', '');
     else if (path === '/api/setnight') p = call('setnight', body.dark ? '1' : '0');

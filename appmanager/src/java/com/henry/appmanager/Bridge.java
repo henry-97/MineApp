@@ -228,18 +228,32 @@ public class Bridge {
      * @param waitMs 写完之后等 service 连接的最长时间
      */
     private boolean fixA11y(long waitMs) {
+        return fixA11y(waitMs, false);
+    }
+
+    /**
+     * @param waitMs 写完之后等 service 连接的最长时间
+     * @param force  true 表示用户显式点击了「用 ADB 授权无障碍」，跳过 keepA11y 与防抖限制单次执行
+     */
+    private boolean fixA11y(long waitMs, boolean force) {
         if (A11yService.ready()) return true;
-        // 用户关闭了「保持无障碍」时，绝不通过 shell 自动开启无障碍，交给用户手动控制
+        // 用户关闭了「保持无障碍」时，后台绝不自动开启无障碍，除非用户显式点击单次 ADB 授权
         android.content.Context checkCtx = web == null ? null : web.getContext();
-        if (!A11yService.isKeepEnabled(checkCtx)) return false;
+        if (!force && !A11yService.isKeepEnabled(checkCtx)) return false;
         long now = System.currentTimeMillis();
-        if (now - lastA11yFixAt < 3000) return A11yService.ready();   // 防抖，别每条命令都试
+        if (!force && now - lastA11yFixAt < 3000) return A11yService.ready();   // 防抖，别每条命令都试
         lastA11yFixAt = now;
         try {
             android.content.Context ctx = web.getContext();
-            String oldComp = ctx.getPackageName() + "/" + A11yService.class.getName();
-            String comp = ctx.getPackageName() + "/"
+            String pkg = ctx.getPackageName();
+            String oldComp = pkg + "/" + A11yService.class.getName();
+            String comp = pkg + "/"
                     + MineAppAccessibilityService.class.getName();
+            // Android 13+ 侧载受限设置放行（Android 15+ 严控机型可能拒绝，静默容错不影响后续写入）
+            try {
+                service.shellQuick("cmd appops set " + pkg
+                        + " ACCESS_RESTRICTED_SETTINGS allow", 3000);
+            } catch (Throwable ignored) { }
             String cur = service.shellQuick(
                     "settings get secure enabled_accessibility_services", 5000).trim();
             if ("null".equals(cur)) cur = "";
@@ -1417,15 +1431,16 @@ public class Bridge {
                 // 无障碍是首选通道；没开时先尝试自愈（有 shell 通道就静默绑上），
                 // 自愈不成才走注入 + uiautomator，两条都不通再提示用户手动开。
                 boolean keepA11y = A11yService.isKeepEnabled(web == null ? null : web.getContext());
-                boolean a11y = A11yService.ready() || (keepA11y && fixA11y(1500));
+                boolean a11y = A11yService.ready() || (keepA11y && fixA11y(2500));
+                boolean adbReady = service != null && "ok".equals(service.state());
                 if (!a11y && !keepA11y) {
-                    dbg("用户已关闭「保持无障碍」且当前未开启：提醒手动授权（needA11y）");
-                    return "{\"ok\":false,\"needA11y\":true}";
+                    dbg("用户已关闭「保持无障碍」且当前未开启：提醒授权（needA11y, adbOk=" + adbReady + "）");
+                    return "{\"ok\":false,\"needA11y\":true,\"adbOk\":" + adbReady + "}";
                 }
                 Boolean canInject = a11y ? Boolean.TRUE : injectAllowed();
                 if (canInject != null && !canInject) {
-                    dbg("无障碍与注入都不可用：中止（needA11y）");
-                    return "{\"ok\":false,\"needA11y\":true}";
+                    dbg("无障碍与注入都不可用：中止（needA11y, adbOk=" + adbReady + "）");
+                    return "{\"ok\":false,\"needA11y\":true,\"adbOk\":" + adbReady + "}";
                 }
                 String raw = arg == null ? "" : arg;
                 // 参数 "应用名|提示文案|缓存页号"：页号 -1 或省略表示不确定，需要逐页找
@@ -1934,13 +1949,15 @@ public class Bridge {
                 // 多通道版若已拿到 root，上面 rootIndex() 已经返回，走不到这里。
                 boolean forceClassic = "classic".equals(arg == null ? "" : arg.trim());
                 boolean a11y = A11yService.ready();
-                if (!a11y && !forceClassic) a11y = fixA11y(1500);   // 有通道就静默自愈
+                if (!a11y && !forceClassic) a11y = fixA11y(2500);   // 有通道就静默自愈
                 if (!a11y && !forceClassic) {
                     // 顺便探测注入，告诉前端「经典」这条路是否真的可行
                     boolean canClassic = !Boolean.FALSE.equals(injectAllowed());
-                    dbg("无无障碍，等用户选择（needA11y, canClassic=" + canClassic + "）");
+                    boolean adbReady = service != null && "ok".equals(service.state());
+                    dbg("无无障碍，等用户选择（needA11y, canClassic=" + canClassic
+                            + ", adbOk=" + adbReady + "）");
                     return "{\"ok\":false,\"needA11y\":true,\"canClassic\":"
-                            + canClassic + "}";
+                            + canClassic + ",\"adbOk\":" + adbReady + "}";
                 }
                 if (!a11y) {
                     // 用户已明确选「经典查找」：注入被拒就真的没别的路了
@@ -3724,6 +3741,57 @@ public class Bridge {
             o.put("on", on);
         } catch (Throwable ignored) { }
         replyNow(id, o.toString());
+    }
+
+    /** 用户显式点击「用 ADB 授权无障碍」后，通过当前调试通道单次授予并绑定无障碍服务。 */
+    @JavascriptInterface
+    public void a11ygrant(final int id, String arg) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                JSONObject o = new JSONObject();
+                boolean adbReady = service != null && "ok".equals(service.state());
+                boolean ready = false;
+                try {
+                    if (adbReady) {
+                        android.content.Context ctx = web == null ? null : web.getContext();
+                        if (ctx != null) A11yService.markUsed(ctx);
+                        ready = fixA11y(2500, true);
+                    }
+                    o.put("ok", ready);
+                    o.put("ready", ready);
+                    o.put("adbOk", adbReady);
+                } catch (Throwable t) {
+                    try {
+                        o.put("ok", false);
+                        o.put("ready", false);
+                        o.put("adbOk", adbReady);
+                    } catch (Exception ignored) { }
+                }
+                replyNow(id, o.toString());
+            }
+        }, "a11y-grant").start();
+    }
+
+    /** 直达本应用系统「应用信息」页，供 Android 13–15+ 用户解锁「允许受限设置」（无需 ADB）。 */
+    @JavascriptInterface
+    public void appinfo(int id, String arg) {
+        main.post(new Runnable() {
+            @Override public void run() {
+                android.content.Context ctx = web.getContext();
+                try {
+                    android.content.Intent it = new android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:" + ctx.getPackageName()));
+                    if (!(ctx instanceof android.app.Activity)) {
+                        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
+                    ctx.startActivity(it);
+                } catch (Throwable e) {
+                    dbg("打开应用信息失败: " + e);
+                }
+            }
+        });
+        replyNow(id, "{\"ok\":true}");
     }
 
     /** 跳到系统的无障碍设置页，让用户手动开启本服务。 */
