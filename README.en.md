@@ -240,29 +240,26 @@ The app talks to the adbd listening on **port 5555 of the same device** (a custo
 supported), so adbd has to be told to listen on TCP. Do this **once, at install time** — after that
 it is all taps inside the app, with no PC involved.
 
-On Android 11 and newer, the first screen also offers an on-device wireless path:
+> **Configure once, permanent effect**: every archive and restriction you set in the app is written into system state and **survives a reboot**. A reboot only means the list can't be read for now and no new restrictions can be applied — apps you already restricted or archived keep their state.
 
-1. **Recommended: enable accessibility** for **MineApp Accessibility**. Return to the app and it
-   will pair Wireless debugging automatically, then immediately promote the session to a persistent
-   local `tcpip:5555` channel without root or PC (staying connected until reboot even if the system
-   later disables Wireless debugging, disconnects Wi-Fi, or unbinds accessibility). Any connected
-   WLAN or external hotspot is enough during pairing; internet access is not required.
-2. **PC authorisation: `adb tcpip 5555`**. Use this if you do not want to enable accessibility.
+#### New in 6.0: On-Device Accessibility Auto-Pairing (Android 11+, No PC — Recommended)
 
-Android 10 and older do not provide Wireless debugging, so the app hides the on-device pairing
-button and keeps only the `adb tcpip` path. A Wi-Fi switch that is on without an AP association
-(or a self-hosted hotspot alone) does not satisfy Android's Wireless debugging gate; when no WLAN
-is connected, the app prompts upfront and offers a one-tap **Open WLAN settings** button.
+On Android 11 and newer, the first screen guides you through on-device wireless auto-pairing — **no USB cable and no PC required**:
 
-If a vendor Settings page cannot be detected automatically, the app stops tapping and asks you
-to open **Wireless debugging → Pair device with pairing code** manually. The app still reads the
-pairing code and completes the rest of the flow; rate-limited Toasts remind you not to leave the page.
+1. **Connect to any WLAN**: Enable Developer options and connect to any Wi-Fi network or external hotspot (**no internet access needed** — pairing only uses local loopback and LAN mDNS; a Wi-Fi switch with no AP association or a self-hosted hotspot alone does not satisfy Android's Wireless debugging gate, so the app prompts upfront with a one-tap **Open WLAN settings** button).
+2. **Enable accessibility & auto-pair**: Follow the prompt to enable **MineApp Accessibility** in system Settings, then return to the app. Mine App automatically pairs Wireless debugging in ~6–7 s and promotes the session to a persistent local `tcpip:5555` channel (which stays online until reboot even if the OS later turns off Wireless debugging, disconnects Wi-Fi, or unbinds accessibility).
+3. **Vendor Settings fallback**: If a vendor's Settings layout cannot be detected automatically, the app stops tapping and asks you to open **Wireless debugging → Pair device with pairing code** manually; once the pairing-code dialog is open, Mine App still reads the code and completes pairing automatically (rate-limited Toasts remind you not to leave the page).
 
-**Configure once, permanent effect**: every archive and restriction you set in the app is written into
-system state and **survives a reboot**. A reboot only means the list can't be read for now and no new
-restrictions can be applied — apps you already restricted or archived keep their state.
+> **Accessibility greyed out / "Restricted setting" dialog on Android 13–15+?** (Common on Lenovo ZUI, Pixel, OnePlus, Samsung sideloads)
+> This is Android 13+'s built-in *Restricted Settings* guard for sideloaded APKs and takes 30 seconds to unlock: tap the greyed-out **MineApp Accessibility** item once to trigger the dialog → open **Settings → Apps → App Manager (MineApp)** → tap the top-right `⋮` menu (**or scroll to the bottom on Android 15+**) → enable **Allow restricted settings** → return to Accessibility and turn it on.
 
-#### Path A — let an AI agent do it (zero-friction, best for beginners)
+> **6.0 Architecture Note — Pure-Java TLS 1.3 Wireless Pairing**: Earlier versions avoided on-device wireless pairing because a native TLS library (554 KB wolfSSL `libpairtls.so`) would have dominated the APK. In 6.0, Mine App implemented RFC 8446 TLS 1.3 handshake + RFC 5705 key export purely in Java on top of Android's Conscrypt (`PairTls.java`, **64–101 ms**, **0 native `.so`**). Combined with R8 shrinking and lossless WebP icons, it delivers zero-PC pairing and boot auto-recovery while cutting the Classic Edition APK down to **181 KB**.
+
+#### Classic Compatibility Setup Paths (PC Authorization · Android 8–10 or without Accessibility)
+
+On Android 8–10 (which lack Wireless debugging), or if you prefer not to enable accessibility, choose any of the three classic PC authorization paths below (each boils down to a single `adb tcpip 5555` command):
+
+##### Path A — let an AI agent do it (zero-friction, best for beginners)
 
 You don't need to know adb, and you don't type any commands — do the phone-side prep, then hand the
 rest to any AI agent (ChatGPT / Claude / Gemini / Cursor — whatever you use).
@@ -293,7 +290,7 @@ The agent downloads platform-tools, runs adb and installs the APK. All you tap i
 
 **Path B / C: manual install is easy too — once `adb` is set up it comes down to a single command, `adb tcpip 5555`.**
 
-#### Make sure `adb` works (both Path B and C need this)
+##### Make sure `adb` works (both Path B and C need this)
 
 **Case 1: `adb devices` lists your device** → run this one command and you're done:
 
@@ -347,7 +344,7 @@ To make it permanent (Windows, current user only — does not touch the system P
 ~/platform-tools/adb tcpip 5555
 ```
 
-#### Path B — you have a USB cable (type one command yourself)
+##### Path B — you have a USB cable (type one command yourself)
 
 ```bash
 # 1. Plug the phone into a PC
@@ -358,7 +355,7 @@ adb tcpip 5555
 
 Done.
 
-#### Path C — no cable (borrow the PC's Wireless debugging to run that one command)
+##### Path C — no cable (borrow the PC's Wireless debugging to run that one command)
 
 Phone and PC on the **same Wi-Fi**:
 
@@ -380,8 +377,6 @@ adb tcpip 5555
 ```
 
 Then open the app and tick "Always allow" on the phone.
-
-> **6.0 Architecture Note — Pure-Java TLS 1.3 Wireless Pairing**: Earlier versions avoided on-device wireless pairing because a native TLS library (554 KB wolfSSL `libpairtls.so`) would have dominated the APK. In 6.0, Mine App implemented RFC 8446 TLS 1.3 handshake + RFC 5705 key export purely in Java on top of Android's Conscrypt (`PairTls.java`, **64–101 ms**, **0 native `.so`**). Combined with R8 shrinking and lossless WebP icons, it delivers zero-PC pairing and boot auto-recovery while cutting the Classic Edition APK down to **181 KB**.
 
 #### After a reboot
 
