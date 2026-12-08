@@ -17,16 +17,17 @@
 </p>
 
 <p align="center">
-  <a href="https://www.mineapp.download/"><b>Official site · Intro · Docs · Changelog (hit 6 six times for an easter egg)</b></a>
+  <a href="https://www.mineapp.download/?lang=en"><b>Official Direct Download · Intro · Docs · Changelog (hit 6 six times for an easter egg)</b></a>
 </p>
 
 > **Mine App is a featherweight Android app manager that brings sluggish devices back to life — without root or heavy frameworks.**
 >
-> - **Zero Bloat, Zero Dependencies**: No third-party libraries whatsoever — AndroidX included. Built purely on platform APIs: the compiled code is just **33 KB**, the whole APK under 1 MB, and total on-device footprint under 10 MB. No Gradle on the build side either. No root, no resident Shizuku.
-> - **Restrictions survive a reboot**: **set it once, and it's permanent**. Archive and restrict are written into system state, so they **stay in effect after the phone reboots** — nothing to re-apply. If you reboot and haven't re-authorised adb yet, the only consequence is that the app can't refresh its list for now; apps you already restricted or archived don't get released. Re-authorise whenever it suits you — rebooting often is nothing to worry about.
-> - **Faster and Lighter at Once**: Pair a sustained performance mode with aggressive background freezes and restriction policies. Cut off stealthy background resource grabs to minimize power drain while ensuring maximum foreground responsiveness.
+> - **Zero Bloat, Zero Dependencies**: No third-party libraries whatsoever — AndroidX included. Built purely on platform APIs and a pure-Java RFC 8446 TLS 1.3 client: **181 KB Classic Edition (197 KB Multi-Channel), 0 native `.so` libraries, 16 APK entries**, and under 10 MB total on-device footprint. No Gradle on the build side, no root, no resident Shizuku.
+> - **Zero-PC Wireless Auto-Pairing & Boot Auto-Recover**: On Android 11+, Mine App pairs Wireless debugging right on the phone in ~6–7 seconds and promotes it to a persistent local `127.0.0.1:5555` channel. Enable **Boot Auto-Recover** and the channel restores automatically (~2 s) once Wi-Fi connects after a reboot, with zero idle drain outdoors.
+> - **Restrictions survive a reboot**: **set it once, and it's permanent**. Archive and restrict are written into system state, so they **stay in effect after the phone reboots** — even if ADB has not reconnected yet.
+> - **Faster, Lighter & Quieter**: Pair Archive + **Home-Screen Archive Shortcuts** (auto re-archive after 30 s default), 3-step deep Restrictions, and a rootless **Cached Apps Freezer** toggle. **Dynamic Zero-Event Accessibility** stays at `eventTypes = 0` 99.9% of the time (no privacy-log spam); RAM polling uses system APIs with zero shell forks in 45 s background tests.
 > - **"Performance" mode is not a battery hog**: it only lifts the CPU's peak-frequency cap — it does not pin the CPU at full tilt, and clocks drop back down as soon as foreground work is done. The real standby drain is background wakeups, so we recommend **Performance + Restrict**: faster *and* thriftier than capping the CPU.
-> - **Low-Level Acceleration**: Built-in Android AOT Speed batch compilation compiles DEX to native code, eliminating JIT stutters and dramatically accelerating cold-start times on low-spec hardware.
+> - **Low-Level Acceleration**: Built-in Android AOT Speed per-app/batch compilation plus **Nightly AOT Keeper** (02:00–05:00 while fully charged & screen off, recompiles only updated apps, never overrides manually disabled apps).
 
 ---
 
@@ -38,22 +39,16 @@ already-tight storage even tighter**.
 
 Mine App takes a different route: **single-app deployment, without giving up an ounce of lightness.**
 
-**The phone connects to its own adbd.**
+**The phone connects to its own adbd — and since 6.0, no PC is even required.**
 
-Run `adb tcpip 5555` **once, at install time** — over a USB cable or through Wireless debugging
-(see **First-time setup** below). That makes adbd listen on `127.0.0.1:5555`.
-The app ships a minimal ADB client, authenticates with a key kept in its private storage, and then
-talks to `pm` / `am` / `cmd` directly. That key survives a covering install untouched —
-**so updates inherit the authorization automatically, with no need to run `adb` again**.
+- **Android 11+ (Recommended)**: Mine App ships a pure-Java RFC 8446 TLS 1.3 pairing client (`PairTls.java`, 64–101 ms handshake, 0 native `.so` files). It automatically pairs Wireless debugging right on the phone in ~6–7 s and promotes the session to a persistent local `127.0.0.1:5555` channel. Turn on **Boot Auto-Recover** under Performance Tuning and the channel restores automatically once Wi-Fi connects after a reboot.
+- **Android 8–10 or without accessibility**: Run `adb tcpip 5555` once via USB or PC Wireless debugging (see **First-time setup** below).
 
-**After that the PC is out of the picture** — freezing, restricting, AOT compilation and performance
-profiles are all a few taps on the phone, with no adb tooling involved. As long as you do not reboot,
-that single `adb tcpip` keeps working. After a reboot, every restriction stays in effect even before
-you re-authorise — you just cannot refresh the app list until you run it once more at your convenience,
-**so rebooting often is nothing to worry about**.
+The app ships a minimal ADB client, authenticates with an RSA key kept in its private storage, and talks to `pm` / `am` / `cmd` directly. That key survives a covering install untouched — **so updates inherit the authorization automatically**.
 
-**One app, and that is the whole setup.** A single 714 KB APK with zero third-party dependencies:
-no Shizuku, no Ice Box, no Hail, no third-party daemon, no extra permissions — just one ongoing notification that shows battery and memory.
+**After that the PC is completely out of the picture** — archiving, home-screen archive shortcuts, deep restrictions, Cached Apps Freezer toggle, AOT compilation, and performance profiles all happen on the phone. Even before re-connecting after a reboot, every archive and restriction remains active in Android system state.
+
+**One app, and that is the whole setup.** Just **181 KB** for Classic Edition (**197 KB** for Multi-Channel) with zero third-party dependencies and zero native `.so` libraries: no Shizuku, no Ice Box, no Hail, no third-party daemon — just one ongoing notification showing battery and memory.
 
 <p align="center">
   <img src="docs/main-en.jpg" width="320" alt="Main screen">
@@ -103,15 +98,16 @@ screen off.**
 |---|---|---|---|---|
 | Needs root | **No** | No | No | No |
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
-| Ships its own ADB client | **Yes ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
+| Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **< 1MB ✓** | Built in | Several MB | Several MB |
+| APK size | **181 KB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
-| Survives a reboot | **Yes** | No | Yes | Yes |
-| Performance profile tuning | **Yes ✓** | — | — | — |
-| Per-app AOT compilation | **Yes ✓** | — | — | — |
+| Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
+| Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
+| Performance profile & Freezer toggle | **Yes ✓** | — | — | — |
+| Per-app AOT & Nightly Keeper | **Yes ✓** | — | — | — |
 | PSS memory sorting | **Yes ✓** | — | — | — |
-| Per-process details (CPU / memory / oom) | **Yes ✓** | — | — | — |
+| Per-process details (CPU / RAM / oom / wakeups) | **Yes ✓** | — | — | — |
 
 > **✓** marks where Mine App has the edge.
 > "Ships its own ADB client" means the app implements the ADB protocol itself (CNXN / AUTH / OPEN /
@@ -124,20 +120,24 @@ screen off.**
 
 | Feature | What it does |
 |---|---|
+| **On-device wireless pairing & Boot Auto-Recover** (6.0) | Pure-Java RFC 8446 TLS 1.3 pairing (64–101 ms, 0 `.so`) pairs Android 11+ Wireless debugging in ~6–7 s and promotes to persistent `127.0.0.1:5555`; optional Boot Auto-Recover restores `5555` once Wi-Fi connects after reboot, zero idle drain outdoors |
 | **Archive (freeze)** | `pm disable-user` — the app never runs, disappears from recents, and its **launcher icon disappears entirely** (MIUI / HyperOS doesn't render a greyed-out state) |
+| **Archive Shortcut** | Pin a lock-badged shortcut for any archived app on your home screen; tap to thaw & launch; auto re-archives after leaving/locking (30 s default, configurable 1 s–6 h, one-time toast + silent countdown) |
 | **Restrict** | Three steps in one go: **remove it from the system battery-optimisation allowlist** → write the system's **strictest background bucket** (`set-standby-bucket restricted`) → apply four background permissions (background run / run-any-in-background / start foreground service / wake lock). Skipping the allowlist removal makes everything else a no-op: an allowlisted app sits permanently in `EXEMPTED`, where every write **fails silently**. Opening the app resumes **the same process**. Milder than archiving: it still launches and keeps its icon. For a few recently-used apps the OS refuses to demote the bucket — the background permissions still cover it, see Known limitations |
-| **Process details** (5.0) | `Nprocs ›` after the timestamp; tap it to see each process: sub-process name, cumulative CPU time, memory, system oom level, and which ones are still active. Processes in a dual-app / cloned profile are tagged `·dual`. **Queried only on expand — never polled in the background** |
+| **Cached Apps Freezer toggle** (6.0+) | Toggle Android's native `cached_apps_freezer` without root; accurate cross-version detection across Android 11–17 (`Settings.Global` + `dumpsys activity cao/settings` + `device_config`), explicit `disabled` anti-bounce, and transparent notice that some ROMs (e.g. HyperOS / MIUI Millet) override on boot |
+| **Dynamic Zero-Event Accessibility** (6.0) | Stays at `eventTypes = 0` 99.9% of the time, enabling briefly only during auto-pairing or archive-shortcut countdown and resetting immediately after — zero screen-read spam in Android privacy logs |
+| **Process details & wakeups** (5.0+) | `Nprocs ›` after the timestamp; tap it to see each process: sub-process name, cumulative CPU time, RSS memory, system oom level, weekly wakeup count, and which ones are still active. Cloned/dual-app processes are tagged `·dual`. **Queried only on expand — never polled in the background** |
 | **App finder** (since 3.8) | Tap the locate button on any row and it jumps straight to that app's home-screen page and opens the folder — find any app no matter how many you have. The index only needs building once; if there is none yet, or it is incomplete, a hint above the list takes you to Settings to build it |
 | **Allowlist (exempt)** | Adds an app to the system doze / standby allowlist (`MILLET_NO_RESTRICT_APP`), so the OS stops throttling it as "unused". **Note this is not the same as MIUI's *Battery saver → No restrictions*** — that toggle is separate state kept by `com.miui.powerkeeper`, cannot be written through `settings`, and has to be set on the app-info page. Allowlisted apps get a pill and sort to the top; the footer totals the PSS of everything you have ticked. **Hitting Restrict on an allowlisted app removes it from the allowlist first** (the restriction cannot be written otherwise); unrestricting adds it back |
-| **AOT compile** | `cmd package compile -m speed` — pre-compiles dex to native code for faster cold starts; **per-app or in bulk**, with a live elapsed-time readout while compiling. **State is auto-detected**: after a reinstall or data wipe it reads back which apps are already AOT-compiled from `dumpsys package dexopt`, so the UI shows the truth instead of starting from zero |
-| **Performance profile tuning** | One-tap system performance governor, automatically re-applied if the ROM reverts it |
+| **AOT compile & Nightly Keeper** | `cmd package compile -m speed` — pre-compiles dex to native code for faster cold starts (**per-app or in bulk**) and auto-detects existing AOT states from `dumpsys package dexopt`. **Nightly AOT Keeper** runs strictly between 02:00–05:00 while fully charged & screen off, recompiling only updated apps and never overriding manually disabled apps |
+| **Performance tuning & safe reboot** | One-tap system performance governor, automatically re-applied if the ROM reverts it; in-app reboot performs `sleep 1; sync;` before rebooting to flush recent `SettingsProvider` writes |
 | **Memory sort** | Sort by PSS to see exactly what is eating RAM; the footer shows live system-wide memory usage |
 | **Activity monitor** | A **pulsing green dot** on the memory line marks apps that are actually running (based on the system's oom adj — only pure cached processes are excluded) |
 | **Per-app cleanup** | An **×** on every row runs `am force-stop`, stopping **every** process of that app and clearing its recents card too (`am stack remove`). The label clears instantly, the row leaves the list after 0.8 s, and the kill runs asynchronously in the background |
 | **Real app names** | Resolved in two passes — launcher-activity labels, then application labels — so every installed app shows its real name instead of its package name |
 | **Batch actions** | Select many apps, then archive / restore / restrict / unrestrict in one go |
 | **Ongoing notification** | Battery health, memory usage and archive count in the status bar; memory reads a system API (no shell) every 3 s while the screen is on and 60 s while off, battery/counts every 3 min / 30 min — almost no standby cost |
-| **Appearance** | 6 icon sets (blocks / clover × green / gold / black), two app names, light & dark theme, Chinese & English |
+| **Appearance & self-update** | 6 icon sets (blocks / clover × green / gold / black), two app names, light & dark theme, Chinese & English, plus in-app update check |
 | **List cache** | The fetched list is cached locally; re-entering within a minute does not refetch |
 
 > **Three things that are easy to mix up — one table:**
@@ -208,22 +208,25 @@ screen off.**
   More will be added over time — pull requests with licence-compliant icons are welcome.</sub>
 </p>
 
-## Official site
+## Official site & direct download
 
-**<https://www.mineapp.download>** — latest APK, changelog, UI previews and the illustrated first-time setup.
-Versions are kept in sync with [GitHub Releases](https://github.com/henry-97/MineApp/releases); either entry point works.
+**<https://www.mineapp.download/?lang=en>** — **Starting with 6.0, APKs are hosted directly on the official site (no GitHub redirect required)**, alongside the bilingual changelog, UI previews, SHA-256 checksums, and setup guide.
+[GitHub Releases](https://github.com/henry-97/MineApp/releases) remains synced as the open-source mirror and release archive.
 
 ## Requirements
 
-- Android 8.0 (API 26) or newer, targetSdk 35
-- Developer options → **USB debugging** enabled
+- Android 8.0 (API 26) or newer, targetSdk 35 (verified through Android 17)
+- Android 11+: Developer options enabled for on-device wireless auto-pairing (no PC required)
+- Android 8–10: Developer options → **USB debugging** enabled (one-time `adb tcpip 5555` via PC)
 - No root
 
 ## Install
 
-1. Grab the right APK (~714 KB) from [the official site](https://www.mineapp.download/) or [Releases](https://github.com/henry-97/MineApp/releases):
-   standard `MineApp-X.Y.apk` or multi-channel `MineApp-X.Y-multi.apk` — see "Extended edition" below for the difference
-2. Or build it yourself (see below)
+1. Download the right APK directly from **[the official site](https://www.mineapp.download/?lang=en#download)** (or the [GitHub Releases](https://github.com/henry-97/MineApp/releases) mirror):
+   - **Classic Edition (Recommended)**: `MineApp-6.0.1.apk` (`com.henry.appmanager`, **181.2 KB** — pure ADB / Wireless ADB, zero Shizuku deps, battle-tested auto-recovery & smallest footprint)
+   - **Multi-Channel Edition (Optional)**: `MineApp-6.0.1-multi.apk` (`com.henry.appmanager.multi`, **197.2 KB** — keeps Wireless ADB and adds optional Root / Shizuku channels)
+   - See "Extended edition" below for details
+2. Or build it yourself from source (see below)
 
 ### First-time setup (once only)
 
@@ -273,7 +276,7 @@ rest to any AI agent (ChatGPT / Claude / Gemini / Cursor — whatever you use).
 > Read the "First-time setup" section of the README first, then do the following in order:
 > ① confirm `adb devices` lists my phone (install platform-tools first if adb is missing; if the command is still not found afterwards, use the full path or add it to PATH as described under "Make sure `adb` works");
 > ② run `adb tcpip 5555`;
-> ③ download the latest APK from Releases and `adb install -r` it;
+> ③ download the latest Classic Edition APK from the official site (<https://www.mineapp.download/?lang=en#download>) or GitHub Releases and `adb install -r` it;
 > ④ open the app on my phone and prompt me to tap "Allow" if an ADB authorisation dialog appears;
 > ⑤ confirm the app can list my installed apps.
 >
@@ -372,21 +375,14 @@ adb tcpip 5555
 
 Then open the app and tick "Always allow" on the phone.
 
-> **Why not connect to Wireless debugging directly?** It is technically possible and would remove
-> the PC entirely — but it means rewriting the whole pairing and TLS transport layer, and the added
-> component would be larger than the app itself, with real multi-device compatibility risk. That
-> contradicts the whole point of staying featherweight, and it offers no clear advantage over running
-> one `adb` command at setup time. So this approach is deliberately not pursued for now.
+> **6.0 Architecture Note — Pure-Java TLS 1.3 Wireless Pairing**: Earlier versions avoided on-device wireless pairing because a native TLS library (554 KB wolfSSL `libpairtls.so`) would have dominated the APK. In 6.0, Mine App implemented RFC 8446 TLS 1.3 handshake + RFC 5705 key export purely in Java on top of Android's Conscrypt (`PairTls.java`, **64–101 ms**, **0 native `.so`**). Combined with R8 shrinking and lossless WebP icons, it delivers zero-PC pairing and boot auto-recovery while cutting the Classic Edition APK down to **181 KB**.
 
 #### After a reboot
 
-Port 5555 closes (`adb tcpip` does not survive a reboot, and `persist.adb.tcp.port` cannot be written
-without root). **Repeat either path above.** The app shows "ADB channel not connected" and reminds you
-of the command.
+- **Android 11+ with Boot Auto-Recover enabled (Recommended)**: Once the phone reconnects to any saved Wi-Fi network after rebooting, Mine App restores the local `5555` channel automatically (~2 s) with no PC or manual re-pairing; when outdoors without Wi-Fi it stays completely idle with zero polling drain.
+- **Android 8–10 or without Auto-Recover**: Port 5555 closes on reboot (`persist.adb.tcp.port` cannot be written without root); simply tap auto-pair in-app or run `adb tcpip 5555` again whenever convenient.
 
-**But the restrictions and archives you already set are permanent**: they live in system state, so one
-reboot or ten makes no difference. Only the "read the list" channel is down — no rush to redo it, do it
-whenever convenient.
+**Either way, every restriction and archive you already set is permanent**: they live in Android system state, so one reboot or ten makes no difference. Only the channel to refresh/edit the list needs restoring.
 
 ## Build from source
 
@@ -417,27 +413,41 @@ Every path can be overridden via environment variables — see the header of `bu
 
 ```
 MineApp/
-├── appmanager/                   Android project (no Gradle)
-│   ├── build.sh                  aapt2 → javac → d8 → zipalign → apksigner
-│   ├── src/java/.../
-│   │   ├── AdbClient.java        ADB protocol (CNXN/AUTH/OPEN/WRTE/OKAY/CLSE)
-│   │   ├── AdbService.java       Business layer: list, freeze, restrict, AOT, battery, memory
-│   │   ├── A11yService.java      Accessibility service: home-screen index / app finder
-│   │   ├── Bridge.java           JS ↔ Java bridge, two pools (normal / long-running)
-│   │   ├── MainActivity.java     WebView host
-│   │   ├── OpHistory.java        Operation history (archive / restore / restrict / unrestrict)
-│   │   └── KeepAliveService.java Ongoing notification + restriction re-assert
-│   ├── res/                      Resources (icons generated by tools/gen_icon.py)
-│   ├── assets/                   Front-end bundled into the APK (generated, don't edit)
+├── appmanager/                         Android project (no Gradle)
+│   ├── build.sh                        aapt2 → javac → R8/d8 → zipalign → apksigner (main / multi)
+│   ├── src/java/com/henry/appmanager/
+│   │   ├── AdbClient.java              ADB protocol (CNXN/AUTH/OPEN/WRTE/OKAY/CLSE)
+│   │   ├── AdbKey.java / AdbPty.java   Thread-safe private RSA key & persistent PTY session
+│   │   ├── PairTls.java                Pure-Java RFC 8446 TLS 1.3 + RFC 5705 export (0 native .so)
+│   │   ├── PairClient.java / Spake2.java / Ed25519.java / Mdns.java
+│   │   │                               Wireless debugging SPAKE2 pairing & local mDNS discovery
+│   │   ├── AutoPair.java               Android 11+ on-device wireless auto-pairing orchestrator
+│   │   ├── AdbAutoRecover.java / AdbRecoverJobService.java / BootReceiver.java
+│   │   │                               Automatic local 5555 recovery on Wi-Fi connect after reboot
+│   │   ├── AdbService.java             Core logic: list, archive, 3-step restrict, freezer, AOT, stats
+│   │   ├── ArchiveShortcut.java / LaunchProxyActivity.java
+│   │   │                               Home-screen archive shortcuts & silent auto re-archive
+│   │   ├── AotKeeper.java              Nightly (02:00–05:00 charged & screen-off) AOT keeper
+│   │   ├── MineAppAccessibilityService.java / A11yService.java
+│   │   │                               Dynamic zero-event accessibility (auto-pair / shortcut / finder)
+│   │   ├── RootShell.java / ShizukuShell.java / BuildCfg.java
+│   │   │                               Multi-Channel execution backends (stubbed out in Classic)
+│   │   ├── Bridge.java                 JS ↔ Java bridge, two pools (normal / long-running)
+│   │   ├── MainActivity.java           WebView host
+│   │   ├── OpHistory.java / MiniSqlite.java / AppNames.java
+│   │   └── KeepAliveService.java       Ongoing notification + restriction re-assert
+│   ├── res/                            Static resources (values / xml; lossless WebP via gen_icon.py)
+│   ├── assets/                         Minified front-end bundled into APK (generated, don't edit)
 │   └── tools/
-│       ├── gen_assets.py         Extracts the UI from the source file + package name map
-│       ├── gen_icon.py           Generates the 6 adaptive icon sets
-│       └── gen_manifest.py       Generates the 12 activity-aliases
+│       ├── gen_assets.py               Extracts & minifies UI + injects version metadata
+│       ├── gen_icon.py                 Generates the 6 adaptive lossless-WebP icon sets
+│       ├── gen_manifest.py             Generates main/multi manifest & 12 activity-aliases
+│       └── check_js_iface.py           Compile-time @JavascriptInterface completeness check
 ├── termux/webui/
-│   └── frontend.py               Single source of truth for the UI (HTML/CSS/JS inlined)
-├── ext-lsposed/                  LSPosed module source (community, MIT, not part of this build)
-├── docs/                         Per-release notes, icons and screenshots
-└── dist/                         Build output (APK)
+│   └── frontend.py                     Single source of truth for the UI (HTML/CSS/JS inlined)
+├── ext-lsposed/                        LSPosed module source (community, MIT, not part of this build)
+├── docs/                               Per-release notes, icons and screenshots
+└── dist/                               Release build artifacts (APK)
 ```
 
 
@@ -445,22 +455,21 @@ MineApp/
 > distribution ran the app as a Termux + Python script without root. It now only holds the
 > front-end source and is no longer shipped.
 
-## Extended edition: multi-channel, released as a separate APK
+## Extended edition: Multi-Channel Edition (separate APK)
 
-The multi-channel edition (which references part of a repo by the GitHub developer
+> **Which edition to pick**: For most users, **Classic Edition (`com.henry.appmanager`, 181.2 KB) is recommended** — zero Shizuku or Root dependencies, battle-tested authorization & boot auto-recovery, and the smallest footprint.
+
+The **Multi-Channel Edition** (`com.henry.appmanager.multi`, 197.2 KB — referencing part of a repo by GitHub developer
 [MiaoluoYuanlina](https://github.com/MiaoluoYuanlina) — [upstream](https://github.com/MiaoluoYuanlina/MineApp-LSPosed))
-adds two options under "Settings → Execution channel" compared with the standard edition:
+keeps the Wireless ADB channel and adds two extra options under "Settings → Execution channel" compared with **Classic Edition**:
 
 | Option | What it does |
 |---|---|
-| ADB | The original behaviour |
+| Wireless ADB / Local ADB | Same standalone channel as Classic Edition, including Boot Auto-Recover |
 | Root | The app asks for `su`; the Magisk / KernelSU prompt shows this app's name |
 | Shizuku | The app requests Shizuku authorisation as itself |
 
-Either channel removes the need for `adb tcpip 5555`, and it survives a reboot.
-
-Both editions share the same tag and ship as two APKs under one Release; the package names differ,
-so neither overwrites the other.
+Best for users who already run Root or prefer Shizuku. Both editions share the same version tag and are published side by side on the official site and GitHub Releases; their package names differ, so neither overwrites the other.
 
 Attribution:
 
@@ -470,12 +479,8 @@ Attribution:
 
 ## Known limitations
 
-- **Port 5555 closes on reboot.** Run `adb tcpip 5555` once more.
-  `persist.adb.tcp.port` cannot be written without root (SELinux blocks the shell user), so there is
-  no way to make it survive a reboot.
-  **This does not affect core functionality**: even if you never re-authorise, every restriction and
-  archive you already set **stays in effect**. Without authorisation you simply cannot read an
-  up-to-date app list or add new restrictions — run the command again whenever it's convenient.
+- **Port 5555 recovery after reboot.** Without root, Android closes TCP port 5555 on reboot (SELinux blocks the shell user from writing `persist.adb.tcp.port`). On Android 11+, enabling **Boot Auto-Recover** restores the local 5555 channel automatically once Wi-Fi connects; on Android 8–10 (or if disabled), run auto-pair or `adb tcpip 5555` again whenever convenient. **This never affects already-applied restrictions or archives**, which remain active in system state across any number of reboots.
+- **Cached Apps Freezer on vendor ROMs.** Some ROMs (e.g. HyperOS / MIUI with its built-in Millet freezer) forcibly reset AOSP `cached_apps_freezer` on boot to avoid dual-freezer conflicts; the UI explicitly notes *"Some ROMs forcibly override this setting"*.
 - **Full AOT compilation is memory-hungry.** dex2oat can peak above 2 GB, so the app refuses to start
   below ~2.5 GB of free memory and tells you why. A few very large apps (many plugin dex files, e.g.
   TikTok Lite) may be abandoned by dex2oat even with plenty of RAM, leaving the status at `speed-profile`.
