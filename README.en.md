@@ -220,13 +220,19 @@ screen off.**
 - Android 8–10: Developer options → **USB debugging** enabled (one-time `adb tcpip 5555` via PC)
 - No root
 
-## Install
+## Install & Choosing an Edition
 
 1. Download the right APK directly from **[the official site](https://www.mineapp.download/?lang=en#download)** (or the [GitHub Releases](https://github.com/henry-97/MineApp/releases) mirror):
-   - **Classic Edition (Recommended)**: `MineApp-6.0.1.apk` (`com.henry.appmanager`, **181.2 KB** — pure ADB / Wireless ADB, zero Shizuku deps, battle-tested auto-recovery & smallest footprint)
-   - **Multi-Channel Edition (Optional)**: `MineApp-6.0.1-multi.apk` (`com.henry.appmanager.multi`, **197.2 KB** — keeps Wireless ADB and adds optional Root / Shizuku channels)
-   - See "Extended edition" below for details
-2. Or build it yourself from source (see below)
+
+> **Recommendation: Most users should install the Classic Edition.**
+
+| Edition | Package / File | Highlights | Best for |
+|---|---|---|---|
+| **Classic Edition (Recommended)** | `com.henry.appmanager`<br>`MineApp-6.0.1.apk` | Pure Wireless ADB / Local ADB with zero external dependencies; **stress-tested authorization stability**, restrictions survive reboots, and **smallest APK footprint** | **Most users (default choice)** looking for maximum stability and minimal size |
+| **Multi-Channel Edition (Compatibility Build)** | `com.henry.appmanager.multi`<br>`MineApp-6.0.1-multi.apk` | Shipped as a dedicated compatibility edition: keeps Wireless ADB while adding **Shizuku** and **Root** authorization support (slightly larger APK) | Users who already run **Root** or prefer **Shizuku** and want to stick with their existing workflow |
+
+   - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
+2. Or build it yourself from source (see below).
 
 ### First-time setup (once only)
 
@@ -455,21 +461,21 @@ MineApp/
 > distribution ran the app as a Termux + Python script without root. It now only holds the
 > front-end source and is no longer shipped.
 
-## Extended edition: Multi-Channel Edition (separate APK)
+## Extended edition: Multi-Channel Edition (Compatibility Build)
 
-> **Which edition to pick**: For most users, **Classic Edition (`com.henry.appmanager`, 181.2 KB) is recommended** — zero Shizuku or Root dependencies, battle-tested authorization & boot auto-recovery, and the smallest footprint.
+> **Which edition to pick**: For everyday use, **Classic Edition (`com.henry.appmanager`) is strongly recommended** — pure Wireless ADB with zero external dependencies, stress-tested authorization & boot auto-recovery, and the smallest APK size.
 
-The **Multi-Channel Edition** (`com.henry.appmanager.multi`, 197.2 KB — referencing part of a repo by GitHub developer
+The **Multi-Channel Edition** (`com.henry.appmanager.multi`, slightly larger APK — referencing part of a repo by GitHub developer
 [MiaoluoYuanlina](https://github.com/MiaoluoYuanlina) — [upstream](https://github.com/MiaoluoYuanlina/MineApp-LSPosed))
-keeps the Wireless ADB channel and adds two extra options under "Settings → Execution channel" compared with **Classic Edition**:
+is provided as a dedicated **compatibility edition**. While retaining the full Wireless ADB channel, it adds **Shizuku** and **Root** authorization backends under *Settings → Execution channel*:
 
-| Option | What it does |
+| Execution channel | What it does |
 |---|---|
-| Wireless ADB / Local ADB | Same standalone channel as Classic Edition, including Boot Auto-Recover |
-| Root | The app asks for `su`; the Magisk / KernelSU prompt shows this app's name |
-| Shizuku | The app requests Shizuku authorisation as itself |
+| Wireless ADB / Local ADB | Same standalone on-device channel as Classic Edition, including Boot Auto-Recover |
+| Shizuku | Requests Shizuku authorization directly as Mine App — ideal if you manage permissions via Shizuku |
+| Root | Requests `su` directly (Magisk / KernelSU prompt shows Mine App) — ideal for rooted devices |
 
-Best for users who already run Root or prefer Shizuku. Both editions share the same version tag and are published side by side on the official site and GitHub Releases; their package names differ, so neither overwrites the other.
+In short, the **Multi-Channel Edition is tailored for users accustomed to Root or Shizuku authorization**; if you don't need those backends, stick with **Classic Edition**. Both editions share the same version tag and are published side by side on the official site and GitHub Releases; their package names differ, so neither overwrites the other.
 
 Attribution:
 

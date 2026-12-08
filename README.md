@@ -204,13 +204,19 @@ App 内置精简 ADB 客户端，用私有目录里的 RSA 密钥完成认证，
 - Android 8–10：开启开发者选项 → **USB 调试**（首次需电脑执行一次 `adb tcpip 5555`）
 - 不需要 root
 
-## 安装
+## 安装与版本选择
 
 1. 前往 **[官网直链下载](https://www.mineapp.download/#download)**（或 [GitHub Releases](https://github.com/henry-97/MineApp/releases) 镜像）下载对应 APK：
-   - **经典版（首选推荐）**：`MineApp-6.0.1.apk`（`com.henry.appmanager`，**181.2 KB**，纯 ADB / 无线 ADB，无 Shizuku 依赖，授权保持经反复压力测试最稳定）
-   - **多通道版（按需选用）**：`MineApp-6.0.1-multi.apk`（`com.henry.appmanager.multi`，**197.2 KB**，保留无线 ADB 并兼容 Root / Shizuku 通道）
-   - 两者详细区别见下文「扩展版本」
-2. 或者从源码自行构建（见下文「从源码构建」）
+
+> **版本选择建议：绝大多数用户请直接选择「经典版」。**
+
+| 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
+|---|---|---|---|
+| **经典版（首选推荐）** | `com.henry.appmanager`<br>`MineApp-6.0.1.apk` | 纯无线 ADB / 本地 ADB 通道，无任何外部依赖；**授权保持经过反复压力测试，运行最稳定**，重启不丢限制，且**安装包体积最小** | **绝大多数用户（默认首选）**，追求省心耐用与极致轻量 |
+| **多通道版（独立兼容版）** | `com.henry.appmanager.multi`<br>`MineApp-6.0.1-multi.apk` | 作为独立兼容版本发布：在完整保留无线 ADB 通道的同时，额外兼容 **Shizuku 授权** 与 **Root 授权**，安装包体积稍大 | 已 Root 或日常习惯使用 Shizuku 授权的用户，可按各自习惯灵活切换 |
+
+   - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
+2. 或者从源码自行构建（见下文「从源码构建」）。
 
 ### 首次配置（只做一次）
 
@@ -437,21 +443,20 @@ MineApp/
 > 本项目不需要提前装 Termux。`termux/` 这个目录名是历史遗留：早期提供过「Termux + Python 脚本免 root」的分发形态，
 > 现在只作为前端源码的存放位置，不再随项目分发。
 
-## 扩展版本：多通道版（独立发布 APK）
+## 扩展版本：多通道版（独立兼容版）
 
-> **版本选择建议**：绝大多数用户**优先推荐使用「经典版」（`com.henry.appmanager`，181.2 KB）**——完全不依赖 Shizuku / Root，授权保持与重启自恢复经过反复压力测试，运行最稳定、体积最小。
+> **版本选择建议**：日常使用**首选推荐「经典版」（`com.henry.appmanager`）**——纯无线 ADB 通道、零外部依赖，授权保持与重启自恢复经过反复压力测试，运行最稳定、安装包体积最小。
 
-多通道版（`com.henry.appmanager.multi`，197.2 KB，其中引用了 GitHub 开发者 [MiaoluoYuanlina](https://github.com/MiaoluoYuanlina) 的
-[仓库](https://github.com/MiaoluoYuanlina/MineApp-LSPosed) 中的部分内容）相比**经典版**，
-在保留无线 ADB 通道的同时，于「设置 → 执行通道」额外提供两个兼容选项：
+**多通道版**（`com.henry.appmanager.multi`，体积稍大；其中引用了 GitHub 开发者 [MiaoluoYuanlina](https://github.com/MiaoluoYuanlina) 的
+[仓库](https://github.com/MiaoluoYuanlina/MineApp-LSPosed) 中的部分内容）是专为多授权生态提供的**独立兼容版本**。它在完整保留无线 ADB 通道的同时，于「设置 → 执行通道」额外兼容 **Shizuku 授权** 与 **Root 授权**：
 
-| 选项 | 说明 |
+| 执行通道 | 说明 |
 |---|---|
-| 无线 ADB / 本地 ADB | 与经典版一致的本机通道，同样支持重启自恢复 |
-| Root | 本应用直接申请 `su`，Magisk / KernelSU 的授权框里显示本应用 |
-| Shizuku | 本应用以自己的身份申请 Shizuku 授权 |
+| 无线 ADB / 本地 ADB | 与经典版一致的本机独立通道，同样支持重启自恢复 |
+| Shizuku | 本应用以自身身份申请 Shizuku 授权，适合习惯统一用 Shizuku 管理权限的用户 |
+| Root | 本应用直接申请 `su`（Magisk / KernelSU 授权框显示本应用），适合已 Root 设备用户 |
 
-适合已 Root 或日常习惯使用 Shizuku 的用户。多通道版与**经典版**共用版本号，两个 APK 同步发布于官网直链与同一个 GitHub Release 下；包名不同，可同时安装、互不覆盖。
+简而言之，**多通道版适合已 Root 或习惯 Shizuku 授权方式的用户按各自使用习惯自由选择**；无需额外通道时，直接安装**经典版**即可。两个版本共用版本号并同步发布于官网直链与同一个 GitHub Release 下，因包名不同，可同时安装、互不覆盖。
 
 引用说明：
 
