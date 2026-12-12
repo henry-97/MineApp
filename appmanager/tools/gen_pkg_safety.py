@@ -204,6 +204,15 @@ def main() -> int:
             "unicanta curated zh descriptions & maintainer overrides (LGPL-3.0)",
         ],
     }
+    # Preserve encrypted MineApp Exclusive metadata fields if already present
+    if meta_path.is_file():
+        try:
+            old_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            for k in ("ex_count", "ex_file", "ex_bytes", "ex_sha256", "ex_updated"):
+                if k in old_meta:
+                    meta[k] = old_meta[k]
+        except Exception:
+            pass
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(

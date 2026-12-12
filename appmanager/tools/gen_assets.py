@@ -104,7 +104,7 @@ SHIM = r"""
     else if (path === '/api/installprogress') p = call('installprogress', '');
     else if (path === '/api/hiderecents') p = call('hiderecents', body.on ? '1' : '0');
     else if (path === '/api/safetystatus') p = call('safetystatus', '');
-    else if (path === '/api/safetyinfo') p = call('safetyinfo', (body.pkg || '') + '|' + (body.lang || 'zh'));
+    else if (path === '/api/safetyinfo') p = call('safetyinfo', (body.pkg || '') + '|' + (body.lang || 'zh') + '|' + (body.ex ? '1' : '0'));
     else if (path === '/api/safetycheck') p = call('safetycheck', (body.lang || 'zh') + '|' + pkgs);
     else if (path === '/api/safetysync') p = call('safetysync', body.clear ? 'clear' : '');
     else if (path === '/api/safetybrowse') p = call('safetybrowse', (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
@@ -340,10 +340,67 @@ def verify_js_syntax(html: str) -> None:
             raise RuntimeError("JS syntax check failed on script #%d:\n%s" % (idx, r.stderr))
 
 
+def _write_ex_key_java(gen_out: str) -> str:
+    """将本地独家规则主密钥以构建期随机 XOR 掩码写入 gitignored 的 build/gen/.../ExKey.java。
+    开源仓库不含任何密钥；外部开发者未配置 EX_KEY_FILE 时自动生成空桩，零报错编译。
+    """
+    out_dir = os.path.join(gen_out, "com", "henry", "appmanager")
+    os.makedirs(out_dir, exist_ok=True)
+    key_file = os.environ.get("EX_KEY_FILE", "").strip()
+    key_bytes = None
+    if key_file and os.path.isfile(key_file):
+        raw = open(key_file, encoding="utf-8").read().strip()
+        if len(raw) == 64:
+            try:
+                key_bytes = bytes.fromhex(raw)
+            except ValueError:
+                key_bytes = None
+    if key_bytes and len(key_bytes) == 32:
+        mask = os.urandom(32)
+        xored = bytes(a ^ b for a, b in zip(key_bytes, mask))
+        def fmt(bs):
+            return ", ".join(str(b - 256 if b > 127 else b) for b in bs)
+        lines = [
+            "package com.henry.appmanager;",
+            "",
+            "/** 构建期注入（位于 build/gen/，不进仓库）。 */",
+            "final class ExKey {",
+            "    private static final byte[] A = { %s };" % fmt(xored),
+            "    private static final byte[] B = { %s };" % fmt(mask),
+            "    static boolean enabled() { return true; }",
+            "    static byte[] get() {",
+            "        byte[] out = new byte[A.length];",
+            "        for (int i = 0; i < A.length; i++) out[i] = (byte) (A[i] ^ B[i]);",
+            "        return out;",
+            "    }",
+            "    private ExKey() { }",
+            "}",
+            "",
+        ]
+        state = "enabled"
+    else:
+        lines = [
+            "package com.henry.appmanager;",
+            "",
+            "/** 开源自编译默认空桩（未配置 EX_KEY_FILE）。 */",
+            "final class ExKey {",
+            "    static boolean enabled() { return false; }",
+            "    static byte[] get() { return null; }",
+            "    private ExKey() { }",
+            "}",
+            "",
+        ]
+        state = "stub"
+    with open(os.path.join(out_dir, "ExKey.java"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines))
+    return state
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("edition", nargs="?", default="main")
     ap.add_argument("--assets-out", default=os.path.join(BASE, "assets"))
+    ap.add_argument("--gen-out", default=os.path.join(BASE, "build", "gen"))
     args = ap.parse_args()
 
     src = open(SRC, encoding="utf-8").read()
@@ -435,9 +492,11 @@ def main() -> int:
     with open(os.path.join(PKG_DIR, "BuildCfg.java"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(cfg))
 
+    ex_state = _write_ex_key_java(args.gen_out)
+
     print("index.html   %d 字节" % out_len)
     print("AppNames.java %d 条映射" % len(pairs))
-    print("BuildCfg.java AUTO_LANG=%s IS_MULTI=%s" % (auto_lang, is_multi))
+    print("BuildCfg.java AUTO_LANG=%s IS_MULTI=%s  ExKey=%s" % (auto_lang, is_multi, ex_state))
     return 0
 
 

@@ -77,7 +77,7 @@ cp -r "$BASE/res/xml" "$BUILD/stage_res/xml"
 echo "== 0. 生成清单、精简前端与无损 WebP 图标 =="
 # 🔴 gen_manifest.py 必须排第一：gen_assets.py 要从 AndroidManifest.xml 读版本号注入前端
 "$PYTHON" "$BASE/tools/gen_manifest.py" "$EDITION"
-"$PYTHON" "$BASE/tools/gen_assets.py" "$EDITION" --assets-out "$BUILD/stage_assets"
+"$PYTHON" "$BASE/tools/gen_assets.py" "$EDITION" --assets-out "$BUILD/stage_assets" --gen-out "$BUILD/gen"
 "$PYTHON" "$BASE/tools/gen_icon.py" --res-out "$BUILD/stage_res" --assets-out "$BUILD/stage_assets"
 
 echo "== 0.5 检查 JS 接口注解（漏一个就会「操作失败且无日志」） =="

@@ -4344,18 +4344,19 @@ public class Bridge {
         });
     }
 
-    /** arg = "<pkg>|<zh|en>"：按需读取单个包的安全分级与详细中文/英文说明 */
+    /** arg = "<pkg>|<zh|en>[|<0|1>]"：按需读取单个包的安全分级与详细说明；仅主列表规则按钮传入 1 时附加解密单条独家反馈 */
     @JavascriptInterface
     public void safetyinfo(final int id, final String arg) {
         dispatchNet(id, new Task() {
             @Override
             public String run() {
                 String s = arg == null ? "" : arg;
-                int sep = s.indexOf('|');
-                String pkg = sep >= 0 ? s.substring(0, sep) : s;
-                boolean zh = sep < 0 || !"en".equals(s.substring(sep + 1));
+                String[] parts = s.split("\\|", 3);
+                String pkg = parts.length > 0 ? parts[0] : "";
+                boolean zh = parts.length < 2 || !"en".equals(parts[1]);
+                boolean allowEx = parts.length >= 3 && "1".equals(parts[2]);
                 android.content.Context ctx = web == null ? null : web.getContext();
-                return PkgSafety.infoJson(ctx, pkg, zh);
+                return PkgSafety.infoJson(ctx, pkg, zh, allowEx);
             }
         });
     }

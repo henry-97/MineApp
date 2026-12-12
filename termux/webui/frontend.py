@@ -375,6 +375,19 @@ html.dark .sf-ref{color:#fbbf24}
 .sf-desc{font-size:13.5px;color:var(--ink);line-height:1.6;margin-bottom:10px;overflow-wrap:anywhere;word-break:break-word}
 .sf-adv{font-size:12.5px;line-height:1.55;padding:8px 10px;border-radius:9px;background:var(--bg);color:var(--ink2);margin-bottom:8px;overflow-wrap:anywhere;word-break:break-word}
 .sf-adv.u{background:var(--redbg);color:var(--red)}
+.sf-ex{margin-bottom:10px;padding:9px 11px;border-radius:10px;background:#eef7f3;border:0.5px solid #b8dfcb}
+html.dark .sf-ex{background:#132620;border-color:#265443}
+.sf-ex-hd{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px}
+.sf-ex-pill{display:inline-flex;align-items:center;font-size:10.5px;font-weight:600;letter-spacing:.2px;
+padding:1.5px 7px;border-radius:5px;background:#0f6e56;color:#fff;line-height:1.55}
+html.dark .sf-ex-pill{background:#196f58;color:#e6fff6}
+.sf-ex-rom{margin-left:auto;font-size:10.5px;color:var(--ink3);font-family:ui-monospace,monospace}
+.sf-ex-desc{font-size:13px;color:var(--ink);line-height:1.58;overflow-wrap:anywhere;word-break:break-word}
+.safe-stat{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;line-height:1.35}
+.safe-stat-main{font-size:12.5px;font-weight:500;color:var(--ink)}
+.safe-stat-sub{font-size:11.5px;color:var(--ink3)}
+.safe-ex-hi{color:#0f6e56;font-weight:600}
+html.dark .safe-ex-hi{color:#6ee7b7}
 .sf-src{font-size:11.5px;line-height:1.55;color:var(--ink3);overflow-wrap:anywhere;word-break:break-word}
 .fb-lv{display:flex;gap:6px;margin:8px 0 10px}
 .fb-lv button{flex:1;min-height:30px;padding:0 4px;font-size:12.5px;border-radius:8px;
@@ -832,7 +845,7 @@ padding-top:10px;border-top:0.5px solid var(--line)}
   </div>
   <div class="rule-card" id="rulesCard" style="display:none">
     <div class="rule-top">
-      <span id="safeState" style="flex:1;min-width:0;font-size:12.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</span>
+      <div id="safeState" class="safe-stat">—</div>
       <button class="edit" id="safeClrBtn" data-t="safeClear" style="padding:0 10px;flex:none;display:none">清除</button>
       <button class="edit" id="safeSyncBtn" data-t="safeDownload" style="padding:0 12px;flex:none">下载</button>
     </div>
@@ -1178,8 +1191,10 @@ var I18N = {
     sfSrcIme: '来源：本机实时保护（当前默认输入法）',
     sfSrcBuiltin: '来源：内置防变砖红线（离线生效）',
     sfSrcDict: '来源：可选离线词典（UAD-ng / TelemetryCleaner）',
+    sfSrcEx: '来源：MineApp 独家反馈（经审核加密收录）',
     sfSrcUnknown: '来源：暂未收录',
     sfSrcTail: '，仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理',
+    sfExTag: 'MineApp 独家',
     sfRefBadge: '(仅供参考)',
     sfEmpty: '暂无详细说明。',
     sfUnlistedTitle: '暂未收录',
@@ -1207,11 +1222,12 @@ var I18N = {
     safeAutoOn: '已开启每周自动检查规则更新', safeAutoOff: '已关闭每周自动检查规则更新',
     safeTitle: '应用识别库', safeDownload: '下载', safeUpdate: '更新',
     safeSyncing: '下载中…', safeClear: '清除',
-    safeNote: '内置关键系统防变砖红线（离线生效）；按需从官网下载轻量中文识别库（约 460 KB，开源 UAD-ng + TelemetryCleaner，零遥测）。规则仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理。',
+    safeNote: '内置关键系统防变砖红线（离线生效）；按需从官网下载公开识别库（开源 UAD-ng + TelemetryCleaner）与经审核加密存储的 MineApp 独家用户反馈（零遥测）。规则仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理。',
     safeStateBuiltin: '仅内置红线（{n} 条）',
-    safeStateDict: '已下载 {n} 条 · {kb} KB',
-    safeSyncOk: '安全识别库已更新（{n} 条，{kb} KB）',
-    safeSyncSame: '识别库已是最新（{n} 条）',
+    safeStatePub: '{n} 条公开信源',
+    safeStateEx: '{ex} 条 MineApp 独家反馈',
+    safeSyncOk: '识别库已更新：{n} 条公开信源 · {ex} 条独家反馈（{kb} KB）',
+    safeSyncSame: '识别库已是最新：{n} 条公开信源 · {ex} 条独家反馈',
     safeSyncFail: '识别库下载失败：{m}',
     safeCleared: '已清除离线识别库，保留内置防变砖红线',
     sfWarnArchTitle: '防变砖安全警告',
@@ -1520,8 +1536,10 @@ var I18N = {
     sfSrcIme: 'Source: Live device guard (active default IME)',
     sfSrcBuiltin: 'Source: Built-in anti-brick redlines (offline)',
     sfSrcDict: 'Source: Optional offline DB (UAD-ng / TelemetryCleaner)',
+    sfSrcEx: 'Source: MineApp Exclusive verified feedback (encrypted)',
     sfSrcUnknown: 'Source: Not yet listed',
     sfSrcTail: '. Reference only — improper ADB management risks data loss; verify carefully before proceeding.',
+    sfExTag: 'MineApp Exclusive',
     sfRefBadge: '(Reference only)',
     sfEmpty: 'No detailed description available.',
     sfUnlistedTitle: 'Unlisted Package',
@@ -1549,11 +1567,12 @@ var I18N = {
     safeAutoOn: 'Weekly rule auto-update enabled', safeAutoOff: 'Weekly rule auto-update disabled',
     safeTitle: 'Safety DB', safeDownload: 'Download', safeUpdate: 'Update',
     safeSyncing: 'Downloading…', safeClear: 'Clear',
-    safeNote: 'Built-in critical redlines work offline. Optionally download the bilingual DB (~460 KB from mineapp.download, UAD-ng + TelemetryCleaner, zero telemetry). Reference only — improper ADB management risks data loss.',
+    safeNote: 'Built-in critical redlines work offline. Optionally download the public DB (UAD-ng + TelemetryCleaner) plus encrypted, curated MineApp Exclusive feedback (zero telemetry). Reference only — improper ADB management risks data loss.',
     safeStateBuiltin: 'Built-in redlines only ({n})',
-    safeStateDict: '{n} entries · {kb} KB',
-    safeSyncOk: 'Safety DB updated ({n} entries, {kb} KB)',
-    safeSyncSame: 'Safety DB is already up to date ({n} entries)',
+    safeStatePub: '{n} public rules',
+    safeStateEx: '{ex} MineApp Exclusive',
+    safeSyncOk: 'Safety DB updated: {n} public · {ex} Exclusive ({kb} KB)',
+    safeSyncSame: 'Safety DB up to date: {n} public · {ex} Exclusive',
     safeSyncFail: 'Safety DB download failed: {m}',
     safeCleared: 'Offline Safety DB cleared; built-in redlines remain active',
     sfWarnArchTitle: 'Anti-Brick Safety Warning',
@@ -2625,11 +2644,15 @@ function renderSafetyState(d){
     return;
   }
   if (d.downloaded){
-    st.textContent = T2('safeStateDict', {n: d.count || 0, kb: d.size_kb || 0});
+    var exN = d.ex_count || 0;
+    var exCls = exN > 0 ? 'safe-ex-hi' : '';
+    st.innerHTML = '<div class="safe-stat-main">' + escHtml(T2('safeStatePub', {n: d.count || 0})) + '</div>'
+      + '<div class="safe-stat-sub"><span class="' + exCls + '">'
+      + escHtml(T2('safeStateEx', {ex: exN})) + '</span> · ' + (d.size_kb || 0) + ' KB</div>';
     btn.textContent = safeBusy ? T('safeSyncing') : T('safeUpdate');
     if (clr) clr.style.display = '';
   } else {
-    st.textContent = T2('safeStateBuiltin', {n: d.builtin_count || 0});
+    st.innerHTML = '<div class="safe-stat-main">' + escHtml(T2('safeStateBuiltin', {n: d.builtin_count || 0})) + '</div>';
     btn.textContent = safeBusy ? T('safeSyncing') : T('safeDownload');
     if (clr) clr.style.display = 'none';
   }
@@ -2938,23 +2961,42 @@ function openRuleFeedback(pkg, title, curLevel){
       });
   };
 }
-function openSafetyInfo(pkg){
+function openSafetyInfo(pkg, allowEx){
   var app = null;
   for (var i = 0; i < apps.length; i++){ if (apps[i].pkg === pkg){ app = apps[i]; break; } }
   var title = app ? app.label : pkg;
   fetch('/api/safetyinfo', {method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({pkg: pkg, lang: lang() === 'en' ? 'en' : 'zh'})})
+        body: JSON.stringify({pkg: pkg, lang: lang() === 'en' ? 'en' : 'zh', ex: allowEx ? 1 : 0})})
     .then(function(r){ return r.json(); })
     .then(function(d){
-      var hasLevel = !!(d && d.ok && d.level && SF_KEY[d.level]);
-      var lv = hasLevel ? d.level : 'e';
+      var hasPub = !!(d && d.ok && d.level && SF_KEY[d.level]);
+      var ex = (allowEx && d && d.ok && d.exclusive && d.exclusive.desc) ? d.exclusive : null;
+      var exLv = (ex && ex.level && SF_KEY[ex.level]) ? ex.level : '';
+      var hasAny = hasPub || !!ex;
+      var lv = hasPub ? ((exLv === 'u' && d.source !== 'runtime_home') ? 'u' : d.level)
+                      : (exLv || 'e');
       var up = lv.toUpperCase();
-      var lvTitle = hasLevel ? T('sfTitle' + up) : T('sfUnlistedTitle');
-      var desc = hasLevel ? (d.desc || T('sfEmpty')) : T('sfUnlistedDesc');
-      var srcKey = !hasLevel ? 'sfSrcUnknown'
-                 : d.source === 'runtime_home' ? 'sfSrcHome'
-                 : d.source === 'runtime_ime' ? 'sfSrcIme'
-                 : d.source === 'builtin' ? 'sfSrcBuiltin' : 'sfSrcDict';
+      var lvTitle = hasAny ? T('sfTitle' + up) : T('sfUnlistedTitle');
+      var srcKey = hasPub
+                 ? (d.source === 'runtime_home' ? 'sfSrcHome'
+                    : d.source === 'runtime_ime' ? 'sfSrcIme'
+                    : d.source === 'builtin' ? 'sfSrcBuiltin' : 'sfSrcDict')
+                 : (ex ? 'sfSrcEx' : 'sfSrcUnknown');
+      var pubHtml = '';
+      if (hasPub){
+        pubHtml = '<div class="sf-desc">' + escHtml(d.desc || T('sfEmpty')) + '</div>';
+      } else if (!ex){
+        pubHtml = '<div class="sf-desc">' + escHtml(T('sfUnlistedDesc')) + '</div>';
+      }
+      var exHtml = '';
+      if (ex){
+        var exTag = exLv ? '<span class="tag sf sf-' + exLv + '">' + T(SF_KEY[exLv]) + '</span>' : '';
+        var exRom = ex.rom ? '<span class="sf-ex-rom">' + escHtml(ex.rom) + '</span>' : '';
+        exHtml = '<div class="sf-ex">'
+          + '<div class="sf-ex-hd"><span class="sf-ex-pill">' + T('sfExTag') + '</span>' + exTag + exRom + '</div>'
+          + '<div class="sf-ex-desc">' + escHtml(ex.desc) + '</div>'
+          + '</div>';
+      }
       askInfo(
         '<div class="sf-hd">'
         + '<div class="sf-hd-l">'
@@ -2965,7 +3007,8 @@ function openSafetyInfo(pkg){
         + '</div>'
         + '<div class="sf-pkg"><span class="sf-pkg-id">' + escHtml(pkg) + '</span>'
         +   '<span class="sf-pkg-lv">· ' + lvTitle + '</span></div>'
-        + '<div class="sf-desc">' + escHtml(desc) + '</div>'
+        + pubHtml
+        + exHtml
         + '<div class="sf-adv' + (lv === 'u' ? ' u' : '') + '">' + T('sfAdv' + up) + '</div>'
         + '<div class="sf-src">' + T(srcKey) + T('sfSrcTail') + '</div>'
       );
@@ -2976,7 +3019,7 @@ function openSafetyInfo(pkg){
       cancel.style.flex = '1';
       cancel.textContent = T('sfFbBtn');
       ok.style.flex = '2';
-      cancel.onclick = function(){ openRuleFeedback(pkg, title, hasLevel ? lv : ''); };
+      cancel.onclick = function(){ openRuleFeedback(pkg, title, hasAny ? lv : ''); };
     })
     .catch(function(){ toast(T('tUnknown')); });
 }
@@ -3047,8 +3090,8 @@ function openSafetyInfo(pkg){
           // 更新/确认成功后记录本次时间，作为 7 天自动检查周期起点
           localStorage.setItem(SAFE_LAST, String(Date.now()));
           toast(d.up_to_date
-            ? T2('safeSyncSame', {n: d.count || 0})
-            : T2('safeSyncOk', {n: d.count || 0, kb: d.size_kb || 0}), 3600);
+            ? T2('safeSyncSame', {n: d.count || 0, ex: d.ex_count || 0})
+            : T2('safeSyncOk', {n: d.count || 0, ex: d.ex_count || 0, kb: d.size_kb || 0}), 3600);
           loadSafetyStatus();
           if (document.getElementById('rules').classList.contains('show')) loadRules(true);
           if (adbOk) load(true);
@@ -3099,7 +3142,7 @@ function openSafetyInfo(pkg){
     rl.addEventListener('click', function(e){
       var row = e.target.closest('[data-rpkg]');
       if (!row) return;
-      openSafetyInfo(row.getAttribute('data-rpkg'));
+      openSafetyInfo(row.getAttribute('data-rpkg'), false);
     });
   }
   /* 规则已手动更新过至少 1 次后，每 7 天静默检查 1 次；
@@ -3985,7 +4028,7 @@ document.getElementById('list').addEventListener('click', function(e){
   if (e.target.closest('.proc-btn')) return; // 展开进程明细：不勾选
   if (e.target.closest('.proc-wrap')) return;// 进程面板内部的点击不勾选
   var sf = e.target.closest('.tag.sf');
-  if (sf){ openSafetyInfo(sf.getAttribute('data-safe')); return; } // 安全徽标：看详情，不勾选
+  if (sf){ openSafetyInfo(sf.getAttribute('data-safe'), true); return; } // 安全徽标：看详情（含 MineApp 独家），不勾选
   var li = e.target.closest('li');
   if (!li || busy) return;
   var pkg = li.getAttribute('data-pkg');
