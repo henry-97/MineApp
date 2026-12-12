@@ -170,6 +170,7 @@ font-size:17px;line-height:1;display:flex;align-items:center;justify-content:cen
 #btnTune{display:flex;align-items:center;gap:3px;padding:6px 2px;border-radius:8px}
 #btnTune:active{background:var(--bg);opacity:.7}
 .sheet{position:fixed;inset:0;background:var(--bg);z-index:50;display:none;flex-direction:column}
+#alert{z-index:55}
 .sheet.show{display:flex}
 /* 设置页走「侧滑翻页」而不是弹出：右滑从左侧推入，左滑退回主界面 */
 #settings{display:flex;visibility:hidden;transform:translateX(-100%);
@@ -251,8 +252,11 @@ li:active{background:var(--bg)}
 li.frozen{background:var(--redbg)}
 li.restricted{background:#fdf8ec}
 .chk{flex:none;width:28px;height:28px;border-radius:8px;border:1.5px solid var(--ink3);
-display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff;transition:background .12s}
+display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff;transition:background .12s,border-color .12s,box-shadow .12s}
 li.on .chk{background:var(--blue);border-color:var(--blue)}
+#list.multi-sel .chk{border-color:var(--blue);box-shadow:0 0 0 2px rgba(24,95,165,.10)}
+#list.drag-sel{user-select:none;-webkit-user-select:none}
+#list.drag-sel li.drag-hit .chk{transform:scale(1.06)}
 .meta{flex:1;min-width:0}
 .row-body{flex:1;min-width:0;display:flex;flex-direction:column}
 .row-top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
@@ -348,9 +352,95 @@ min-width:22px;text-align:right}
 .rt-top{flex:none;display:flex;align-items:center;gap:7px}
 .tag.sys{flex:none;background:var(--bluebg);color:var(--blue);font-size:10px;
 padding:1px 6px;border-radius:5px;line-height:1.6;font-weight:400}
+.tag.sf{flex:none;font-size:10px;padding:1px 6px;border-radius:5px;line-height:1.6;font-weight:500;cursor:pointer}
+.tag.sf:active{opacity:.65}
+.tag.sf-u{background:var(--redbg);color:var(--red);border:0.5px solid #eec2c2}
+.tag.sf-e{background:#fdf3d7;color:#8f5b00;border:0.5px solid #ecd49a}
+.tag.sf-a{background:var(--bluebg);color:var(--blue);border:0.5px solid #bdd9f2}
+.tag.sf-r{background:var(--greenbg);color:#0f6e56;border:0.5px solid #b8dfcb}
+html.dark .tag.sf-u{background:#4a2222;color:#f5a5a5;border-color:#6b3030}
+html.dark .tag.sf-e{background:#3a2a12;color:#fac775;border-color:#5b421c}
+html.dark .tag.sf-a{background:#17293a;color:#8cc4f8;border-color:#264564}
+html.dark .tag.sf-r{background:#19362b;color:#6ee7b7;border-color:#265443}
+.sf-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px}
+.sf-hd-l{display:flex;align-items:center;gap:6px;flex:1;min-width:0;flex-wrap:wrap}
+.sf-ref{flex:none;margin-left:auto;font-size:12px;font-weight:700;color:#b45309;white-space:nowrap;padding-top:2px}
+html.dark .sf-ref{color:#fbbf24}
+.sf-pkg{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:12px;color:var(--ink3);font-family:ui-monospace,monospace;margin-bottom:8px}
+.sf-pkg-id{overflow-wrap:anywhere;word-break:break-all}
+.sf-pkg-lv{white-space:nowrap;font-family:inherit}
+.sf-desc{font-size:13.5px;color:var(--ink);line-height:1.6;margin-bottom:10px;overflow-wrap:anywhere;word-break:break-word}
+.sf-adv{font-size:12.5px;line-height:1.55;padding:8px 10px;border-radius:9px;background:var(--bg);color:var(--ink2);margin-bottom:8px;overflow-wrap:anywhere;word-break:break-word}
+.sf-adv.u{background:var(--redbg);color:var(--red)}
+.sf-src{font-size:11.5px;line-height:1.55;color:var(--ink3);overflow-wrap:anywhere;word-break:break-word}
+.rules-tabs{display:inline-flex;align-items:center;padding:2px;border-radius:10px;
+background:var(--card);border:0.5px solid var(--line);gap:2px;flex:none;margin-left:8px}
+.rules-tabs .rtab{border:0;background:transparent;color:var(--ink2);font-size:13px;font-weight:500;
+padding:0 11px;min-height:26px;height:26px;border-radius:8px;white-space:nowrap}
+.rules-tabs .rtab.on{background:#0f6e56;color:#fff}
+.rule-card{margin:10px 16px 0;padding:11px 12px;border-radius:12px;background:var(--card);border:0.5px solid var(--line)}
+.rule-top{display:flex;align-items:center;gap:8px}
+.rule-auto{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:9px;padding-top:9px;border-top:0.5px solid var(--line);font-size:13px;color:var(--ink2)}
+.rule-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.rule-row{padding:11px 16px;border-bottom:0.5px solid var(--line);background:var(--card);cursor:pointer}
+.rule-row:active{background:var(--bg)}
+.rule-hd{display:flex;align-items:center;gap:6px;min-width:0}
+.rule-pkg{flex:1;min-width:0;font-size:13px;font-weight:500;font-family:ui-monospace,monospace;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rule-src{flex:none;font-size:10px;padding:1px 6px;border-radius:5px;background:var(--bg);color:var(--ink3)}
+.rule-desc{font-size:12px;color:var(--ink2);line-height:1.5;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
+.rule-bar .seg{font-size:13px;padding:0 2px;white-space:nowrap}
+.rule-sum{margin:6px 16px 0;font-size:11.5px;color:var(--ink3);font-family:ui-monospace,monospace}
+.rule-more{padding:14px 16px;text-align:center;font-size:12px;color:var(--ink3)}
+.perm-chips{display:flex;gap:6px;margin:8px 16px 0;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch}
+.perm-chips::-webkit-scrollbar{display:none}
+.perm-chips .pchip{flex:none;background:var(--card);border:0.5px solid var(--line);border-radius:8px;
+padding:0 10px;font-size:12.5px;font-weight:500;color:var(--ink2);min-height:28px;white-space:nowrap}
+.perm-chips .pchip.on{background:#0f6e56;color:#fff;border-color:#0f6e56}
+.perm-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.perm-tag{font-size:11px;padding:2px 7px;border-radius:6px;background:var(--bg);color:var(--ink2)}
+.perm-tag.deny{background:var(--redbg);color:var(--red)}
+.perm-tag.warn{background:#fdf3d7;color:#8f5b00}
+.perm-tag.allow{background:var(--greenbg);color:#0f6e56}
+.perm-tag.fg{background:var(--bluebg);color:var(--blue)}
+.perm-ago{flex:none;margin-left:auto;font-size:11.5px;color:var(--ink3);font-family:ui-monospace,monospace;white-space:nowrap}
+.perm-sum-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 16px 0}
+.perm-sum-row .rule-sum{margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.perm-ref{flex:none;background:none;border:0;padding:2px 4px;min-height:0;font-size:12px;color:var(--blue);font-weight:500}
+html.dark .perm-tag.deny{background:#4a2222;color:#f5a5a5}
+html.dark .perm-tag.warn{background:#3a2a12;color:#fac775}
+html.dark .perm-tag.allow{background:#19362b;color:#6ee7b7}
+html.dark .perm-tag.fg{background:#17293a;color:#8cc4f8}
+.pwr-box{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;
+border-radius:11px;background:var(--bg);border:0.5px solid var(--line);margin:8px 0 10px}
+.pwr-val{font-size:19px;font-weight:700;font-family:ui-monospace,monospace;color:var(--ink)}
+.pwr-val.chg{color:#0f6e56}
+.pwr-val.dis{color:var(--red)}
+.pwr-sub{font-size:11.5px;color:var(--ink3);font-family:ui-monospace,monospace;margin-top:2px}
+.pwr-acts{display:flex;gap:8px;margin:10px 0 4px}
+.pwr-acts button{flex:1;min-height:38px;padding:6px 10px;font-size:13px;border-radius:10px}
+.pwr-row{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:0.5px solid var(--line);cursor:pointer}
+.pwr-row:active{opacity:.65}
+.pwr-l{flex:1;min-width:0}
+.pwr-nm{font-size:14.5px;font-weight:500;color:var(--ink);display:flex;align-items:center;gap:6px;min-width:0}
+.pwr-nm span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pwr-dt{font-size:11.5px;color:var(--ink3);font-family:ui-monospace,monospace;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pwr-r{flex:none;text-align:right;font-family:ui-monospace,monospace}
+.pwr-mah{font-size:14px;font-weight:600;color:var(--ink)}
+.pwr-pct{font-size:11px;color:var(--ink3)}
+.op-sec{font-size:12px;font-weight:600;color:var(--ink2);margin:12px 0 6px}
+.op-row{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:0.5px solid var(--line)}
+.op-l{flex:1;min-width:0}
+.op-nm{font-size:14px;color:var(--ink);font-weight:500}
+.op-tm{font-size:11.5px;color:var(--ink3);margin-top:2px}
+.op-badge{flex:none;font-size:11px;padding:2px 8px;border-radius:10px;background:var(--bg);color:var(--ink3)}
+.op-badge.allow{background:var(--greenbg);color:#0f6e56}
+.op-badge.deny{background:var(--redbg);color:var(--red)}
+.op-badge.fg{background:var(--bluebg);color:var(--blue)}
+html.dark .op-badge.allow{background:#19362b;color:#6ee7b7}
+html.dark .op-badge.deny{background:#4a2222;color:#f5a5a5}
 footer{position:relative;flex:none;z-index:20;background:var(--card);
 border-top:0.5px solid var(--line);padding:12px 18px calc(12px + env(safe-area-inset-bottom));
-display:flex;flex-direction:column;gap:10px}
+display:flex;flex-direction:column}
 #list{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 #empty{flex:none}
 #info{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);line-height:1.4}
@@ -358,7 +448,11 @@ display:flex;flex-direction:column;gap:10px}
 #info .i-mem{margin-left:auto;flex:none;color:var(--ink3);text-align:right}
 #info .i-mem b{color:var(--ink2)}
 #battery{flex:1;font-size:11.5px;color:var(--ink3);line-height:1.4}
-.btns{display:flex;gap:8px}
+.btns{display:flex;gap:8px;margin-top:10px;max-height:60px;opacity:1;
+transform:translateY(0);overflow:hidden;
+transition:max-height .24s cubic-bezier(.22,.8,.28,1),opacity .2s ease,transform .24s cubic-bezier(.22,.8,.28,1),margin-top .24s cubic-bezier(.22,.8,.28,1)}
+body.no-info:not(.has-sel) .btns{max-height:0;opacity:0;margin-top:0;
+transform:translateY(16px);pointer-events:none}
 .btns button{flex:1;padding:0 6px;font-size:16px;min-height:36px}
 #info b{color:var(--ink);font-weight:600}
 #clearSel{color:#185fa5;margin-left:8px;font-size:12px;text-decoration:underline}
@@ -435,8 +529,8 @@ transition:color .12s}
 #appTitle:active .i-dot{color:var(--ink2)}
 .tip-i{font-style:normal}
 body.no-info .tip-i{display:none}
-/* 白名单面板标题上的 ⓘ 是查看说明的唯一入口，不能跟着界面提示一起隐藏 */
-body.no-info #milletInfo{display:inline-flex}
+/* 白名单 / 规则与权限面板标题上的 ⓘ 是展开说明与更新区的唯一入口，不能跟着界面提示一起隐藏 */
+body.no-info #milletInfo,body.no-info #rulesInfo{display:inline-flex}
 /* 设置页的图标选择器 */
 .icon-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:6px}
 .icon-cell{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;
@@ -459,8 +553,9 @@ padding:0;font-size:15px;color:var(--ink2);min-height:28px;font-weight:500}
 align-items:center;justify-content:center;padding:24px;z-index:60}
 .modal.show{display:flex}
 .modal-box{background:var(--card);border-radius:16px;padding:22px 20px 18px;
-width:100%;max-width:340px;box-shadow:0 8px 32px rgba(0,0,0,.18)}
-#modal-msg{font-size:16px;line-height:1.6;margin:0 0 20px;white-space:pre-wrap;color:var(--ink)}
+width:100%;max-width:340px;max-height:84vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,.18)}
+#modal-msg{font-size:16px;line-height:1.6;margin:0 0 20px;white-space:pre-wrap;color:var(--ink);
+overflow-y:auto;overflow-wrap:anywhere;word-break:break-word;min-height:0}
 .modal-opt{display:none;align-items:center;gap:7px;margin:-2px 0 14px;font-size:12px;
 color:var(--ink3);cursor:pointer;user-select:none}
 .modal-opt input{width:15px;height:15px;accent-color:#0f6e56;margin:0}
@@ -548,7 +643,10 @@ padding-top:10px;border-top:0.5px solid var(--line)}
 </div>
 <div id="settings" class="sheet">
   <div class="sheet-hd"><h2 data-t="settings">设置</h2>
-    <button class="close" id="setRelay" aria-label="relay" style="margin-left:auto;padding:0;display:flex;align-items:center;justify-content:center">
+    <button class="close" id="setRules" aria-label="rules" style="margin-left:auto;padding:0;display:flex;align-items:center;justify-content:center">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>
+    </button>
+    <button class="close" id="setRelay" aria-label="relay" style="margin-left:16px;padding:0;display:flex;align-items:center;justify-content:center">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke-width="1.8" d="M12 2.4l7.4 2.8v5.5c0 4.4-3.1 8.3-7.4 9.5-4.3-1.2-7.4-5.1-7.4-9.5V5.2L12 2.4z"/><g stroke-width="1.15"><path d="M14.1 9.9H9.9"/><path d="M10.45 9.45L9.9 9.9l0.55 0.45"/><path d="M9.9 13.7h4.2"/><path d="M13.55 13.25l0.55 0.45-0.55 0.45"/></g></svg>
     </button>
     <button class="close" id="setHistory" aria-label="history" style="margin-left:16px;padding:0;display:flex;align-items:center;justify-content:center">
@@ -662,8 +760,8 @@ padding-top:10px;border-top:0.5px solid var(--line)}
     </div>
     <div id="chanBtns" style="display:none;gap:8px;margin:8px 0 0;flex-wrap:wrap"></div>
 
-    <div class="setrow" style="gap:8px;margin:8px 0 2px">
-      <span class="setrow-lb" id="updLabel" data-ver="__APP_VERSION__">v —</span>
+    <div class="setrow" style="gap:8px;margin:14px 0 2px">
+      <span class="setrow-lb" id="updLabel" data-ver="__APP_VERSION__" style="cursor:pointer;user-select:none;-webkit-user-select:none">v —</span>
       <button class="edit" id="updBtn" data-t="updCheck" style="padding:0 12px">检查</button>
       <span class="upd-auto" data-t="updAuto">每 24 小时自动检查</span>
       <label class="switch"><input type="checkbox" id="updAutoChk"><span class="slider"></span></label>
@@ -707,6 +805,59 @@ padding-top:10px;border-top:0.5px solid var(--line)}
   </div>
   <div class="sheet-body">
     <div id="relayList" style="margin-top:6px"></div>
+  </div>
+</div>
+<!-- 规则与权限浏览页：从设置页顶部图标进入；点 ⓘ 展开更新与说明，顶栏「规则|权限」切换 -->
+<div id="rules" class="sheet">
+  <div class="sheet-hd">
+    <h2><span data-t="rulesTitle">规则与权限</span><i class="i-dot tip-i" id="rulesInfo" role="button" aria-label="info">ⓘ</i></h2>
+    <div class="rules-tabs" id="rulesTabs">
+      <button class="rtab on" data-rtab="rules" data-t="rulesTabRules">规则</button>
+      <button class="rtab" data-rtab="perms" data-t="rulesTabPerms">权限</button>
+    </div>
+    <button class="close" id="rulesClose" style="margin-left:auto">×</button>
+  </div>
+  <div class="rule-card" id="rulesCard" style="display:none">
+    <div class="rule-top">
+      <span id="safeState" style="flex:1;min-width:0;font-size:12.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</span>
+      <button class="edit" id="safeClrBtn" data-t="safeClear" style="padding:0 10px;flex:none;display:none">清除</button>
+      <button class="edit" id="safeSyncBtn" data-t="safeDownload" style="padding:0 12px;flex:none">下载</button>
+    </div>
+    <div class="rule-auto">
+      <span data-t="safeAuto">每周自动检查规则更新</span>
+      <label class="switch"><input type="checkbox" id="safeAutoChk" checked><span class="slider"></span></label>
+    </div>
+    <div class="idx-note" data-t="safeNote" style="margin:7px 0 0">内置关键系统防变砖红线（离线生效）；按需从官网下载轻量中文识别库（约 460 KB，开源 UAD-ng + TelemetryCleaner，零遥测）。</div>
+  </div>
+  <div class="rule-pane" id="rulesPane">
+    <div class="msearch"><input type="search" id="rulesQ" data-tp="rulesSearchPh" placeholder="搜索包名或中文/英文说明" autocomplete="off"></div>
+    <div class="sortbar rule-bar" id="rulesBar" style="margin:8px 16px 0;gap:6px">
+      <button class="seg on" data-rlv="" data-t="rulesAll">全部</button>
+      <button class="seg" data-rlv="u" data-t="sfU">红线</button>
+      <button class="seg" data-rlv="e" data-t="sfE">谨慎</button>
+      <button class="seg" data-rlv="a" data-t="sfA">进阶</button>
+      <button class="seg" data-rlv="r" data-t="sfR">可管</button>
+    </div>
+    <div class="rule-sum" id="rulesSum"></div>
+    <div id="rulesList" style="flex:1;overflow-y:auto;margin-top:6px;padding-bottom:calc(16px + env(safe-area-inset-bottom))"></div>
+  </div>
+  <div class="rule-pane" id="permsPane" style="display:none">
+    <div class="msearch"><input type="search" id="permsQ" data-tp="permsSearchPh" placeholder="搜索应用名、包名或权限" autocomplete="off"></div>
+    <div class="perm-chips" id="permsBar">
+      <button class="pchip on" data-pcat="" data-t="permsCatAll">全部</button>
+      <button class="pchip" data-pcat="bg_act" data-t="permsCatBgAct">后台调用</button>
+      <button class="pchip" data-pcat="rejected" data-t="permsCatRej">已拦截</button>
+      <button class="pchip" data-pcat="wake" data-t="permsCatWake">唤醒/后台</button>
+      <button class="pchip" data-pcat="loc" data-t="permsCatLoc">定位</button>
+      <button class="pchip" data-pcat="clip" data-t="permsCatClip">剪贴板</button>
+      <button class="pchip" data-pcat="av" data-t="permsCatAv">相机/麦克风</button>
+      <button class="pchip" data-pcat="overlay" data-t="permsCatOverlay">悬浮窗</button>
+    </div>
+    <div class="perm-sum-row">
+      <div class="rule-sum" id="permsSum"></div>
+      <button class="perm-ref" id="permsRefBtn" data-t="pwrRefresh">刷新</button>
+    </div>
+    <div id="permsList" style="flex:1;overflow-y:auto;margin-top:6px;padding-bottom:calc(16px + env(safe-area-inset-bottom))"></div>
   </div>
 </div>
 <div id="risk" class="risk">
@@ -999,7 +1150,90 @@ var I18N = {
     updOpenIt: '已装好，请从桌面打开新版本',
     updAuto: '每 24 小时自动检查并更新',
     updAutoOn: '已开启自动检查更新', updAutoOff: '已关闭自动检查更新',
+    logSharing: '正在导出应用日志…', logShareFail: '日志导出失败：{m}',
     extLicense: '本项目(GPL-3.0)禁止自行闭源分发；需商务合作请提 Issue。',
+    sfU: '红线', sfE: '谨慎', sfA: '进阶', sfR: '可管',
+    sfTitleU: '系统红线组件（严禁归档）',
+    sfTitleE: '谨慎操作组件',
+    sfTitleA: '进阶可管组件',
+    sfTitleR: '推荐可管组件',
+    sfAdvU: '建议：保留默认状态。归档或停用可能导致黑屏、卡开机、断网或权限/ADB 通道失效。',
+    sfAdvE: '建议：若非明确不需要对应功能，请保留；实在想控后台优先「限制」观察，勿直接归档。',
+    sfAdvA: '建议：不依赖该组件功能时可「限制」或「归档」；如遇相关特性失效，随时可「还原」。',
+    sfAdvR: '建议：通常为预装/推广/遥测或可选服务，可放心「限制」或「归档」，随时可还原。',
+    sfSrcHome: '来源：本机实时保护（当前默认桌面）',
+    sfSrcIme: '来源：本机实时保护（当前默认输入法）',
+    sfSrcBuiltin: '来源：内置防变砖红线（离线生效）',
+    sfSrcDict: '来源：可选离线词典（UAD-ng / TelemetryCleaner）',
+    sfSrcTail: '，仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理',
+    sfRefBadge: '(仅供参考)',
+    sfEmpty: '暂无详细说明。',
+    rulesBtn: '规则', rulesTitle: '规则与权限', rulesSearchPh: '搜索包名或中文/英文说明',
+    rulesTabRules: '规则', rulesTabPerms: '权限',
+    rulesAll: '全部', rulesEmpty: '没有匹配的规则', rulesMore: '上滑加载更多…',
+    rulesSrcHome: '本机桌面', rulesSrcIme: '本机输入法', rulesSrcBuiltin: '内置', rulesSrcDict: '词典',
+    permsSearchPh: '搜索应用名、包名或权限', permsLoading: '正在按需读取系统权限调用记录…',
+    permsEmpty: '暂无匹配调用记录', permsSumFmt: '近期 {n} 条记录 · 按时间倒序（零后台监控）',
+    permsCatAll: '全部', permsCatBgAct: '后台调用', permsCatRej: '已拦截', permsCatWake: '唤醒/后台',
+    permsCatLoc: '定位', permsCatClip: '剪贴板', permsCatAv: '相机/麦克风', permsCatOverlay: '悬浮窗',
+    permsEvRej: '已拦截', permsStFg: '前台', permsStFgsvc: '前台服务', permsStBg: '后台', permsStCch: '缓存后台', permsStPers: '系统常驻',
+    permsAgoFmt: '{t}前',
+    safeAuto: '每周自动检查规则更新',
+    safeAutoOn: '已开启每周自动检查规则更新', safeAutoOff: '已关闭每周自动检查规则更新',
+    safeTitle: '应用识别库', safeDownload: '下载', safeUpdate: '更新',
+    safeSyncing: '下载中…', safeClear: '清除',
+    safeNote: '内置关键系统防变砖红线（离线生效）；按需从官网下载轻量中文识别库（约 460 KB，开源 UAD-ng + TelemetryCleaner，零遥测）。规则仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理。',
+    safeStateBuiltin: '仅内置红线（{n} 条）',
+    safeStateDict: '已下载 {n} 条 · {kb} KB',
+    safeSyncOk: '安全识别库已更新（{n} 条，{kb} KB）',
+    safeSyncSame: '识别库已是最新（{n} 条）',
+    safeSyncFail: '识别库下载失败：{m}',
+    safeCleared: '已清除离线识别库，保留内置防变砖红线',
+    sfWarnArchTitle: '防变砖安全警告',
+    sfWarnRestTitle: '系统红线提醒',
+    sfWarnIntro: '本次选中了高危或需谨慎处理的系统组件，归档后可能导致黑屏、卡开机或核心功能失效：',
+    sfWarnRestIntro: '本次选中了核心系统红线组件，限制后台可能影响桌面、来电、权限或 ADB 通道：',
+    sfWarnMore: '… 其余 {n} 项省略',
+    sfWarnSkip: '跳过风险项，仅归档其余 {n} 个（推荐）',
+    sfWarnSkipRest: '跳过红线项，仅限制其余 {n} 个（推荐）',
+    sfWarnForce: '仍全部归档（自担风险）',
+    sfWarnForceRest: '仍全部限制（自担风险）',
+    sfWarnCancelSafe: '取消操作（推荐）',
+    opsBtn: '权限',
+    opsTitle: '后台权限与行为',
+    opsLoading: '正在读取系统 AppOps 记录…',
+    opsSecBg: '后台运行与唤醒（可按需开关）',
+    opsSecPriv: '敏感权限近期记录（系统原生只读审计）',
+    opsNote: '数据直接读自 Android 原生 AppOps，仅在点开时查一次，零后台监听。',
+    opsNever: '无近期记录',
+    opsAccess: '最近调用 {t} 前',
+    opsReject: '最近拦截 {t} 前',
+    opsDur: '持续 {d}',
+    opsAllow: '允许', opsDeny: '禁止', opsFg: '仅前台', opsDefault: '默认',
+    opsSetOk: '{op} 已设为{m}',
+    opsSetFail: '权限修改失败：{m}',
+    opsCritWarn: '该应用属于系统红线组件，禁止后台权限可能影响系统稳定或调试通道，请谨慎操作。',
+    op_RUN_IN_BACKGROUND: '后台运行',
+    op_RUN_ANY_IN_BACKGROUND: '任意后台运行',
+    op_WAKE_LOCK: '保持唤醒（阻止休眠）',
+    op_START_FOREGROUND: '启动前台服务',
+    op_SCHEDULE_EXACT_ALARM: '精确闹钟定时唤醒',
+    op_COARSE_LOCATION: '粗略定位',
+    op_FINE_LOCATION: '精确定位',
+    op_READ_CLIPBOARD: '读取剪贴板',
+    op_CAMERA: '调用摄像头',
+    op_RECORD_AUDIO: '麦克风录音',
+    op_SYSTEM_ALERT_WINDOW: '悬浮窗',
+    pwrTitle: '实时功率', pwrCharging: '充电中', pwrDischarging: '放电中', pwrFull: '已充满',
+    pwrChgShort: '充电', pwrDisShort: '放电', pwrFullShort: '已充满',
+    pwrRefresh: '刷新', pwrUnsupported: '当前设备未提供实时电流',
+    pwrRankBtn: '查看应用耗电排行',
+    pwrRankTitle: '应用耗电排行',
+    pwrRankLoading: '正在读取系统 batterystats…',
+    pwrRankSub: '自上次充满至今 · 估算总耗电 {t} mAh（屏幕 {s} mAh）',
+    pwrRankEmpty: '暂无应用耗电记录（可能刚拔电或尚未累积统计）',
+    pwrRankNote: '点击任意应用可跳转至主列表并筛选该应用；按需读取系统 batterystats，零后台采样。',
+    pwrDualNote: '实时功率由系统 BatteryManager API 直接读取，零后台开销；部分双电芯串联机型内核只报单电芯电压，功率仅供参考。',
     riskTitle: '使用前请留意',
     riskBody: '本软件通过 ADB 直接调用系统命令，能力很强。请勿随意冻结或限制系统必要组件（时钟、桌面启动器、输入法等），否则可能导致闹钟不响、桌面异常、收不到来电等。',
     riskLink: '查看完整「使用须知」→',
@@ -1041,6 +1275,7 @@ var I18N = {
     szGranted: '已获得 Shizuku 授权', szWait: '请在 Shizuku 的弹框里点「允许」',
     idxHintNone: '还没有建立应用索引 —— 查找应用会很慢。<b>点此构建</b>',
     idxHintOff: '不再提示',
+    safeHintNone: '尚未下载完整应用识别规则（约 460 KB）—— 仅内置核心红线。<b>去下载</b>',
     idxUnsupported: '检测到应用查找暂不支持本系统，建议反馈 issue，以便持续更新',
     idxNeedA11y: '无障碍没能自动开启（当前没有可用的调试通道）：请到系统设置里手动打开「MineApp无障碍」',
     idxBridgeErr: '接口未注册：{m}（应用装的是旧版或构建异常，请反馈 issue）',
@@ -1245,7 +1480,90 @@ var I18N = {
     updFail: 'Check failed — network problem?',
     updAuto: 'Auto-check daily',
     updAutoOn: 'Auto-check enabled', updAutoOff: 'Auto-check disabled',
+    logSharing: 'Exporting app log…', logShareFail: 'Failed to export log: {m}',
     extLicense: 'GPL-3.0 — closed-source redistribution is prohibited. For commercial licensing, open an issue.',
+    sfU: 'Critical', sfE: 'Caution', sfA: 'Advanced', sfR: 'Safe',
+    sfTitleU: 'Critical System Redline (Do Not Archive)',
+    sfTitleE: 'Use Caution',
+    sfTitleA: 'Advanced Trim Candidate',
+    sfTitleR: 'Recommended Safe to Manage',
+    sfAdvU: 'Advice: Leave untouched. Freezing this package can cause a black screen, bootloop, lost connectivity, or broken ADB.',
+    sfAdvE: 'Advice: Keep if you use the feature. Prefer Restrict over Archive first and observe behavior.',
+    sfAdvA: 'Advice: Safe to Restrict or Archive if you do not use this feature; reversible anytime.',
+    sfAdvR: 'Advice: Typically preinstalled/bloat/telemetry or optional service; safe to Restrict or Archive.',
+    sfSrcHome: 'Source: Live device guard (active Home launcher)',
+    sfSrcIme: 'Source: Live device guard (active default IME)',
+    sfSrcBuiltin: 'Source: Built-in anti-brick redlines (offline)',
+    sfSrcDict: 'Source: Optional offline DB (UAD-ng / TelemetryCleaner)',
+    sfSrcTail: '. Reference only — improper ADB management risks data loss; verify carefully before proceeding.',
+    sfRefBadge: '(Reference only)',
+    sfEmpty: 'No detailed description available.',
+    rulesBtn: 'Rules', rulesTitle: 'Rules & Perms', rulesSearchPh: 'Search package or description',
+    rulesTabRules: 'Rules', rulesTabPerms: 'Perms',
+    rulesAll: 'All', rulesEmpty: 'No matching rules', rulesMore: 'Scroll for more…',
+    rulesSrcHome: 'Home', rulesSrcIme: 'IME', rulesSrcBuiltin: 'Built-in', rulesSrcDict: 'DB',
+    permsSearchPh: 'Search app, package, or permission', permsLoading: 'Reading Android AppOps activity timeline…',
+    permsEmpty: 'No matching activity records', permsSumFmt: '{n} recent events · newest first (zero background cost)',
+    permsCatAll: 'All', permsCatBgAct: 'Background', permsCatRej: 'Blocked', permsCatWake: 'Wake / BG',
+    permsCatLoc: 'Location', permsCatClip: 'Clipboard', permsCatAv: 'Cam / Mic', permsCatOverlay: 'Overlay',
+    permsEvRej: 'Blocked', permsStFg: 'Fg', permsStFgsvc: 'Fg Svc', permsStBg: 'Bg', permsStCch: 'Cached Bg', permsStPers: 'Persistent',
+    permsAgoFmt: '{t} ago',
+    safeAuto: 'Auto-check rules weekly',
+    safeAutoOn: 'Weekly rule auto-update enabled', safeAutoOff: 'Weekly rule auto-update disabled',
+    safeTitle: 'Safety DB', safeDownload: 'Download', safeUpdate: 'Update',
+    safeSyncing: 'Downloading…', safeClear: 'Clear',
+    safeNote: 'Built-in critical redlines work offline. Optionally download the bilingual DB (~460 KB from mineapp.download, UAD-ng + TelemetryCleaner, zero telemetry). Reference only — improper ADB management risks data loss.',
+    safeStateBuiltin: 'Built-in redlines only ({n})',
+    safeStateDict: '{n} entries · {kb} KB',
+    safeSyncOk: 'Safety DB updated ({n} entries, {kb} KB)',
+    safeSyncSame: 'Safety DB is already up to date ({n} entries)',
+    safeSyncFail: 'Safety DB download failed: {m}',
+    safeCleared: 'Offline Safety DB cleared; built-in redlines remain active',
+    sfWarnArchTitle: 'Anti-Brick Safety Warning',
+    sfWarnRestTitle: 'Critical Component Notice',
+    sfWarnIntro: 'Your selection includes critical or high-risk system packages. Archiving them may cause a bootloop or break core functions:',
+    sfWarnRestIntro: 'Your selection includes critical system components. Restricting them may disrupt core services or ADB:',
+    sfWarnMore: '… and {n} more',
+    sfWarnSkip: 'Skip risky items, archive the other {n} (recommended)',
+    sfWarnSkipRest: 'Skip critical items, restrict the other {n} (recommended)',
+    sfWarnForce: 'Archive all anyway (at my own risk)',
+    sfWarnForceRest: 'Restrict all anyway (at my own risk)',
+    sfWarnCancelSafe: 'Cancel (recommended)',
+    opsBtn: 'Perms',
+    opsTitle: 'Background Ops & Activity',
+    opsLoading: 'Reading Android AppOps…',
+    opsSecBg: 'Background & Wake Controls',
+    opsSecPriv: 'Recent Sensitive Access (Read-only Audit)',
+    opsNote: 'Read on demand from Android AppOps — zero background monitoring.',
+    opsNever: 'No recent activity',
+    opsAccess: 'Used {t} ago',
+    opsReject: 'Blocked {t} ago',
+    opsDur: 'dur {d}',
+    opsAllow: 'Allow', opsDeny: 'Ignore', opsFg: 'Fg only', opsDefault: 'Default',
+    opsSetOk: '{op} set to {m}',
+    opsSetFail: 'Failed to update op: {m}',
+    opsCritWarn: 'Critical system component: disabling background ops may break core functions or ADB.',
+    op_RUN_IN_BACKGROUND: 'Run in background',
+    op_RUN_ANY_IN_BACKGROUND: 'Run any in background',
+    op_WAKE_LOCK: 'Wake lock',
+    op_START_FOREGROUND: 'Start foreground service',
+    op_SCHEDULE_EXACT_ALARM: 'Exact alarm wakeup',
+    op_COARSE_LOCATION: 'Coarse location',
+    op_FINE_LOCATION: 'Fine location',
+    op_READ_CLIPBOARD: 'Read clipboard',
+    op_CAMERA: 'Camera',
+    op_RECORD_AUDIO: 'Microphone',
+    op_SYSTEM_ALERT_WINDOW: 'Display over apps',
+    pwrTitle: 'Live Power', pwrCharging: 'Charging', pwrDischarging: 'Discharging', pwrFull: 'Full',
+    pwrChgShort: 'Chg', pwrDisShort: 'Use', pwrFullShort: 'Full',
+    pwrRefresh: 'Refresh', pwrUnsupported: 'Current sensor unavailable',
+    pwrRankBtn: 'App Power Drain Ranking',
+    pwrRankTitle: 'App Power Drain Ranking',
+    pwrRankLoading: 'Reading Android batterystats…',
+    pwrRankSub: 'Since last full charge · Total est. {t} mAh (Screen {s} mAh)',
+    pwrRankEmpty: 'No per-app power drain data yet.',
+    pwrRankNote: 'Tap any app to filter it in the main list. Read on demand from batterystats with zero background sampling.',
+    pwrDualNote: 'Live power is read on demand via Android BatteryManager API (zero background cost). Dual-cell phones may report single-cell voltage.',
     riskTitle: 'Before you start',
     riskBody: 'This app drives system commands directly through ADB and is genuinely powerful. Do not freeze or restrict components the system depends on (Clock, launcher, keyboard, …) — alarms, the home screen and incoming calls can break, among other things.',
     riskLink: 'Read the full usage notes →',
@@ -1287,6 +1605,7 @@ var I18N = {
     szGranted: 'Shizuku permission granted', szWait: 'Tap Allow in the Shizuku dialog',
     idxHintNone: 'No app index yet — lookups will be slow. <b>Tap to build</b>',
     idxHintOff: 'Don\'t show again',
+    safeHintNone: 'Full app safety rules (~460 KB) not downloaded — built-in redlines only. <b>Download</b>',
     idxUnsupported: 'App lookup is not supported on this launcher yet — please open an issue so we can add it',
     idxNeedA11y: 'Accessibility could not be auto-enabled (no working debug channel): open Settings and enable "MineApp Accessibility" manually',
     idxBridgeErr: 'Bridge method not exposed: {m} (stale or broken build — please open an issue)',
@@ -1754,6 +2073,7 @@ function renderSettings(){
   if (tc) tc.checked = showTip;
   renderIcons();
   renderChan();
+  loadSafetyStatus();
 }
 
 /* 切换语言后刷新所有动态内容 */
@@ -2112,6 +2432,11 @@ function subline(a){
   if (a.wakeups > 0){
     items.push('<span class="mem-i ago">' + a.wakeups + '/W</span>');
   }
+  // 非归档应用附带按需「权限」二字入口（无箭头，排在「N进程 ›」左边，0 后台监听）
+  if (!a.frozen){
+    items.push('<span class="mem-i"><span class="proc-btn ops-btn" data-opsbtn="' + escHtml(a.pkg) + '">'
+        + T('opsBtn') + '</span></span>');
+  }
   // 有几条进程就标几条（1 条也标），点开能看是哪条、占多少内存
   if (a.procs > 0){
     items.push('<span class="mem-i"><span class="proc-btn" data-procbtn="' + a.pkg + '">'
@@ -2204,6 +2529,461 @@ function sysTag(a){
   return a.system ? '<span class="tag sys">' + T('tagSystem') + '</span>' : '';
 }
 
+/* 安全分级徽标：仅在命中内置红线或已下载词典时出现，点击看详细中文/英文解释 */
+var SF_KEY = {u: 'sfU', e: 'sfE', a: 'sfA', r: 'sfR'};
+function safeTag(a){
+  var lv = a && a.safe;
+  if (!lv || !SF_KEY[lv]) return '';
+  return '<span class="tag sf sf-' + lv + '" data-safe="' + escHtml(a.pkg) + '" role="button">'
+       + T(SF_KEY[lv]) + '</span>';
+}
+
+/* 安全识别库状态 + 规则浏览页 + 每周自动静默检查更新 */
+var safeBusy = false;
+var safeDictKnown = false, safeDictDownloaded = false;
+var SAFE_AUTO = 'safeAuto', SAFE_LAST = 'safeLast';
+var rulesLevel = '', rulesOffset = 0, rulesHasMore = false, rulesLoading = false, rulesQTimer = null;
+
+function isSafeAutoOn(){ return localStorage.getItem(SAFE_AUTO) !== '0'; }
+
+function renderSafetyState(d){
+  var st = document.getElementById('safeState');
+  var btn = document.getElementById('safeSyncBtn');
+  var clr = document.getElementById('safeClrBtn');
+  if (d && d.ok){
+    safeDictKnown = true;
+    safeDictDownloaded = !!d.downloaded;
+    if (typeof updateIdxHint === 'function') updateIdxHint();
+  }
+  if (!st || !btn) return;
+  if (!d || !d.ok){
+    st.textContent = '—';
+    return;
+  }
+  if (d.downloaded){
+    st.textContent = T2('safeStateDict', {n: d.count || 0, kb: d.size_kb || 0});
+    btn.textContent = safeBusy ? T('safeSyncing') : T('safeUpdate');
+    if (clr) clr.style.display = '';
+  } else {
+    st.textContent = T2('safeStateBuiltin', {n: d.builtin_count || 0});
+    btn.textContent = safeBusy ? T('safeSyncing') : T('safeDownload');
+    if (clr) clr.style.display = 'none';
+  }
+  btn.disabled = safeBusy;
+  if (clr) clr.disabled = safeBusy;
+}
+function loadSafetyStatus(cb){
+  fetch('/api/safetystatus', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ renderSafetyState(d); if (cb) cb(d); })
+    .catch(function(){});
+}
+function ruleSrcText(src){
+  if (src === 'runtime_home') return T('rulesSrcHome');
+  if (src === 'runtime_ime') return T('rulesSrcIme');
+  if (src === 'builtin') return T('rulesSrcBuiltin');
+  return T('rulesSrcDict');
+}
+function renderRuleBarCounts(c){
+  var bar = document.getElementById('rulesBar');
+  if (bar){
+    var btns = bar.querySelectorAll('[data-rlv]');
+    for (var i = 0; i < btns.length; i++){
+      btns[i].classList.toggle('on', (btns[i].getAttribute('data-rlv') || '') === rulesLevel);
+    }
+  }
+  var sum = document.getElementById('rulesSum');
+  if (sum && c){
+    sum.textContent = T('rulesAll') + ' ' + (c.all || 0)
+      + ' · ' + T('sfU') + ' ' + (c.u || 0)
+      + ' · ' + T('sfE') + ' ' + (c.e || 0)
+      + ' · ' + T('sfA') + ' ' + (c.a || 0)
+      + ' · ' + T('sfR') + ' ' + (c.r || 0);
+  }
+}
+function ruleRowHtml(it){
+  var lv = it.level || 'r';
+  var tag = SF_KEY[lv] ? '<span class="tag sf sf-' + lv + '">' + T(SF_KEY[lv]) + '</span>' : '';
+  return '<div class="rule-row" data-rpkg="' + escHtml(it.pkg) + '">'
+       +   '<div class="rule-hd">'
+       +     '<span class="rule-pkg">' + escHtml(it.pkg) + '</span>'
+       +     '<span class="rule-src">' + escHtml(ruleSrcText(it.source)) + '</span>'
+       +     tag
+       +   '</div>'
+       +   '<div class="rule-desc">' + escHtml(it.desc || T('sfEmpty')) + '</div>'
+       + '</div>';
+}
+function loadRules(reset){
+  if (rulesLoading) return;
+  var box = document.getElementById('rulesList');
+  if (!box) return;
+  if (reset){
+    rulesOffset = 0;
+    rulesHasMore = false;
+    box.innerHTML = '<div class="panel-loading">' + T('loading') + '</div>';
+  }
+  rulesLoading = true;
+  var qEl = document.getElementById('rulesQ');
+  var q = qEl ? qEl.value.trim() : '';
+  var reqOff = rulesOffset;
+  fetch('/api/safetybrowse', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({lang: lang() === 'en' ? 'en' : 'zh', level: rulesLevel, offset: reqOff, limit: 60, q: q})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      rulesLoading = false;
+      if (!d || !d.ok){
+        if (reset) box.innerHTML = '<div class="his-empty">' + T('tUnknown') + '</div>';
+        return;
+      }
+      renderRuleBarCounts(d.counts);
+      var items = d.items || [];
+      rulesHasMore = !!d.has_more;
+      rulesOffset = reqOff + items.length;
+      var oldMore = box.querySelector('.rule-more');
+      if (oldMore) oldMore.parentNode.removeChild(oldMore);
+      if (reset){
+        if (!items.length){
+          box.innerHTML = '<div class="his-empty">' + T('rulesEmpty') + '</div>';
+          return;
+        }
+        box.innerHTML = '';
+        box.scrollTop = 0;
+      }
+      var html = '';
+      for (var i = 0; i < items.length; i++) html += ruleRowHtml(items[i]);
+      if (rulesHasMore) html += '<div class="rule-more">' + T('rulesMore') + '</div>';
+      box.insertAdjacentHTML('beforeend', html);
+    })
+    .catch(function(){
+      rulesLoading = false;
+      if (reset) box.innerHTML = '<div class="his-empty">' + T('tUnknown') + '</div>';
+    });
+}
+var rulesTab = 'rules', permsData = null, permsBusy = false, permsCat = '';
+
+function setRulesTab(tab){
+  rulesTab = (tab === 'perms') ? 'perms' : 'rules';
+  var tabs = document.querySelectorAll('#rulesTabs [data-rtab]');
+  for (var i = 0; i < tabs.length; i++){
+    tabs[i].classList.toggle('on', tabs[i].getAttribute('data-rtab') === rulesTab);
+  }
+  var rp = document.getElementById('rulesPane');
+  var pp = document.getElementById('permsPane');
+  if (rp) rp.style.display = rulesTab === 'rules' ? '' : 'none';
+  if (pp) pp.style.display = rulesTab === 'perms' ? '' : 'none';
+  if (rulesTab === 'perms'){
+    loadPermsSummary(false);
+  }
+}
+
+function permStateText(st){
+  if (st === 'bg') return T('permsStBg');
+  if (st === 'cch') return T('permsStCch');
+  if (st === 'fgsvc') return T('permsStFgsvc');
+  if (st === 'fg') return T('permsStFg');
+  if (st === 'pers') return T('permsStPers');
+  return st || '';
+}
+
+function permMatchCat(it, cat){
+  if (!cat) return true;
+  var op = it.op || '';
+  if (cat === 'bg_act') return it.state === 'bg' || it.state === 'cch' || it.state === 'fgsvc';
+  if (cat === 'rejected') return !!it.rejected;
+  if (cat === 'wake') return op === 'WAKE_LOCK' || op === 'RUN_IN_BACKGROUND' || op === 'RUN_ANY_IN_BACKGROUND' || op === 'START_FOREGROUND' || op === 'SCHEDULE_EXACT_ALARM';
+  if (cat === 'loc') return op === 'FINE_LOCATION' || op === 'COARSE_LOCATION';
+  if (cat === 'clip') return op === 'READ_CLIPBOARD';
+  if (cat === 'av') return op === 'CAMERA' || op === 'RECORD_AUDIO';
+  if (cat === 'overlay') return op === 'SYSTEM_ALERT_WINDOW';
+  return true;
+}
+
+function renderPermsSummary(){
+  var box = document.getElementById('permsList');
+  var sum = document.getElementById('permsSum');
+  if (!box) return;
+  if (!adbOk){
+    if (sum) sum.textContent = '';
+    box.innerHTML = '<div class="his-empty">' + T('tAdbOff') + '</div>';
+    return;
+  }
+  if (permsBusy && !permsData){
+    if (sum) sum.textContent = '';
+    box.innerHTML = '<div class="panel-loading">' + T('permsLoading') + '</div>';
+    return;
+  }
+  var items = permsData || [];
+  var qEl = document.getElementById('permsQ');
+  var q = qEl ? qEl.value.trim().toLowerCase() : '';
+  var filtered = [];
+  for (var i = 0; i < items.length; i++){
+    var it = items[i];
+    if (!permMatchCat(it, permsCat)) continue;
+    if (q){
+      var nm = (it.label || '').toLowerCase();
+      var pk = (it.pkg || '').toLowerCase();
+      var opLb = (T('op_' + it.op) || it.op || '').toLowerCase();
+      if (nm.indexOf(q) < 0 && pk.indexOf(q) < 0 && opLb.indexOf(q) < 0) continue;
+    }
+    filtered.push(it);
+  }
+  if (sum) sum.textContent = T2('permsSumFmt', {n: filtered.length});
+  if (!filtered.length){
+    box.innerHTML = '<div class="his-empty">' + T('permsEmpty') + '</div>';
+    return;
+  }
+  var html = '';
+  for (var k = 0; k < filtered.length; k++){
+    var r = filtered[k];
+    var sf = (r.safe && SF_KEY[r.safe])
+      ? '<span class="tag sf sf-' + r.safe + '">' + T(SF_KEY[r.safe]) + '</span>' : '';
+    var opName = T('op_' + r.op) || r.op;
+    var stTx = permStateText(r.state);
+    var isBg = r.state === 'bg' || r.state === 'cch';
+    var tags = '<span class="perm-tag ' + (r.rejected ? 'deny' : 'allow') + '">' + escHtml(opName) + '</span>';
+    if (r.rejected){
+      tags += '<span class="perm-tag deny">' + escHtml(T('permsEvRej')) + '</span>';
+    }
+    if (stTx){
+      tags += '<span class="perm-tag' + (isBg ? ' warn' : (r.state === 'fgsvc' ? ' fg' : '')) + '">' + escHtml(stTx) + '</span>';
+    }
+    if (r.dur && r.dur !== '<1s'){
+      tags += '<span class="perm-tag">' + escHtml(T2('opsDur', {d: r.dur})) + '</span>';
+    }
+    var agoTx = r.ago ? T2('permsAgoFmt', {t: r.ago}) : '';
+    html += '<div class="rule-row" data-ppkg="' + escHtml(r.pkg) + '">'
+          +   '<div class="rule-hd">'
+          +     '<span class="rule-pkg" style="font-family:inherit;font-size:14.5px">' + escHtml(r.label || r.pkg) + '</span>'
+          +     (r.system ? '<span class="rule-src">' + T('tagSystem') + '</span>' : '')
+          +     sf
+          +     (agoTx ? '<span class="perm-ago">' + escHtml(agoTx) + '</span>' : '')
+          +   '</div>'
+          +   '<div class="perm-tags">' + tags + '</div>'
+          +   '<div class="pkg" style="margin-top:4px">' + escHtml(r.pkg) + (r.at ? ' · ' + escHtml(r.at) : '') + '</div>'
+          + '</div>';
+  }
+  box.innerHTML = html;
+}
+
+function loadPermsSummary(force){
+  if (!adbOk){ renderPermsSummary(); return; }
+  if (permsBusy) return;
+  if (permsData && !force){ renderPermsSummary(); return; }
+  permsBusy = true;
+  renderPermsSummary();
+  fetch('/api/appopssummary', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      permsBusy = false;
+      permsData = (d && d.ok && d.items) ? d.items : [];
+      renderPermsSummary();
+    })
+    .catch(function(){
+      permsBusy = false;
+      permsData = [];
+      renderPermsSummary();
+    });
+}
+
+function openRules(){
+  var ac = document.getElementById('safeAutoChk');
+  if (ac) ac.checked = isSafeAutoOn();
+  var card = document.getElementById('rulesCard');
+  if (card) card.style.display = 'none';
+  permsData = null;
+  document.getElementById('rules').classList.add('show');
+  setRulesTab('rules');
+  loadSafetyStatus();
+  loadRules(true);
+}
+function closeRules(){
+  document.getElementById('rules').classList.remove('show');
+}
+function openSafetyInfo(pkg){
+  var app = null;
+  for (var i = 0; i < apps.length; i++){ if (apps[i].pkg === pkg){ app = apps[i]; break; } }
+  var title = app ? app.label : pkg;
+  fetch('/api/safetyinfo', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({pkg: pkg, lang: lang() === 'en' ? 'en' : 'zh'})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d || !d.ok || !d.level){ toast(T('sfEmpty')); return; }
+      var lv = d.level;
+      var up = lv.toUpperCase();
+      var srcKey = d.source === 'runtime_home' ? 'sfSrcHome'
+                 : d.source === 'runtime_ime' ? 'sfSrcIme'
+                 : d.source === 'builtin' ? 'sfSrcBuiltin' : 'sfSrcDict';
+      askInfo(
+        '<div class="sf-hd">'
+        + '<div class="sf-hd-l">'
+        +   '<span class="info-title" style="margin:0">' + escHtml(title) + '</span>'
+        +   '<span class="tag sf sf-' + lv + '">' + T(SF_KEY[lv]) + '</span>'
+        + '</div>'
+        + '<span class="sf-ref">' + T('sfRefBadge') + '</span>'
+        + '</div>'
+        + '<div class="sf-pkg"><span class="sf-pkg-id">' + escHtml(pkg) + '</span>'
+        +   '<span class="sf-pkg-lv">· ' + T('sfTitle' + up) + '</span></div>'
+        + '<div class="sf-desc">' + escHtml(d.desc || T('sfEmpty')) + '</div>'
+        + '<div class="sf-adv' + (lv === 'u' ? ' u' : '') + '">' + T('sfAdv' + up) + '</div>'
+        + '<div class="sf-src">' + T(srcKey) + T('sfSrcTail') + '</div>'
+      );
+    })
+    .catch(function(){ toast(T('tUnknown')); });
+}
+(function(){
+  var sb = document.getElementById('safeSyncBtn');
+  var cb = document.getElementById('safeClrBtn');
+  var ac = document.getElementById('safeAutoChk');
+  var rq = document.getElementById('rulesQ');
+  var rb = document.getElementById('rulesBar');
+  var rl = document.getElementById('rulesList');
+  var ri = document.getElementById('rulesInfo');
+  var rt = document.getElementById('rulesTabs');
+  var pq = document.getElementById('permsQ');
+  var pb = document.getElementById('permsBar');
+  var pl = document.getElementById('permsList');
+  var pref = document.getElementById('permsRefBtn');
+  if (pref) pref.addEventListener('click', function(){
+    permsData = null;
+    loadPermsSummary(true);
+  });
+  if (ri) ri.addEventListener('click', function(){
+    var card = document.getElementById('rulesCard');
+    if (!card) return;
+    var show = card.style.display === 'none';
+    card.style.display = show ? '' : 'none';
+    if (show) loadSafetyStatus();
+  });
+  if (rt) rt.addEventListener('click', function(e){
+    var b = e.target.closest('[data-rtab]');
+    if (!b) return;
+    setRulesTab(b.getAttribute('data-rtab'));
+  });
+  if (pq) pq.addEventListener('input', renderPermsSummary);
+  if (pb) pb.addEventListener('click', function(e){
+    var b = e.target.closest('[data-pcat]');
+    if (!b) return;
+    permsCat = b.getAttribute('data-pcat') || '';
+    var all = pb.querySelectorAll('[data-pcat]');
+    for (var i = 0; i < all.length; i++){
+      all[i].classList.toggle('on', (all[i].getAttribute('data-pcat') || '') === permsCat);
+    }
+    renderPermsSummary();
+  });
+  if (pl) pl.addEventListener('click', function(e){
+    var row = e.target.closest('[data-ppkg]');
+    if (!row) return;
+    openAppOps(row.getAttribute('data-ppkg'));
+  });
+  if (ac){
+    ac.checked = isSafeAutoOn();
+    ac.addEventListener('change', function(){
+      localStorage.setItem(SAFE_AUTO, ac.checked ? '1' : '0');
+      toast(ac.checked ? T('safeAutoOn') : T('safeAutoOff'));
+    });
+  }
+  if (sb) sb.addEventListener('click', function(){
+    if (safeBusy) return;
+    safeBusy = true;
+    sb.disabled = true;
+    sb.textContent = T('safeSyncing');
+    if (cb) cb.disabled = true;
+    fetch('/api/safetysync', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({})})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        safeBusy = false;
+        if (d && d.ok){
+          // 更新/确认成功后记录本次时间，作为 7 天自动检查周期起点
+          localStorage.setItem(SAFE_LAST, String(Date.now()));
+          toast(d.up_to_date
+            ? T2('safeSyncSame', {n: d.count || 0})
+            : T2('safeSyncOk', {n: d.count || 0, kb: d.size_kb || 0}), 3600);
+          loadSafetyStatus();
+          if (document.getElementById('rules').classList.contains('show')) loadRules(true);
+          if (adbOk) load(true);
+        } else {
+          toast(T2('safeSyncFail', {m: (d && d.msg) || T('tUnknown')}), 4500);
+          loadSafetyStatus();
+        }
+      })
+      .catch(function(e){
+        safeBusy = false;
+        toast(T2('safeSyncFail', {m: String(e)}), 4500);
+        loadSafetyStatus();
+      });
+  });
+  if (cb) cb.addEventListener('click', function(){
+    if (safeBusy) return;
+    safeBusy = true;
+    fetch('/api/safetysync', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({clear: true})})
+      .then(function(r){ return r.json(); })
+      .then(function(){
+        safeBusy = false;
+        localStorage.removeItem(SAFE_LAST);
+        toast(T('safeCleared'), 3000);
+        loadSafetyStatus();
+        if (document.getElementById('rules').classList.contains('show')) loadRules(true);
+        if (adbOk) load(true);
+      })
+      .catch(function(){ safeBusy = false; loadSafetyStatus(); });
+  });
+  if (rq) rq.addEventListener('input', function(){
+    if (rulesQTimer) clearTimeout(rulesQTimer);
+    rulesQTimer = setTimeout(function(){ loadRules(true); }, 180);
+  });
+  if (rb) rb.addEventListener('click', function(e){
+    var b = e.target.closest('[data-rlv]');
+    if (!b) return;
+    rulesLevel = b.getAttribute('data-rlv') || '';
+    loadRules(true);
+  });
+  if (rl){
+    rl.addEventListener('scroll', function(){
+      if (rulesHasMore && !rulesLoading
+          && this.scrollTop + this.clientHeight > this.scrollHeight - 400){
+        loadRules(false);
+      }
+    }, {passive:true});
+    rl.addEventListener('click', function(e){
+      var row = e.target.closest('[data-rpkg]');
+      if (!row) return;
+      openSafetyInfo(row.getAttribute('data-rpkg'));
+    });
+  }
+  /* 规则已手动更新过至少 1 次后，每 7 天静默检查 1 次；
+     无论成功、已是最新还是网络失败，均立刻推进到下个 7 天周期，不重复重试打扰。 */
+  setTimeout(function(){
+    if (!isSafeAutoOn() || safeBusy) return;
+    var WEEK = 7 * 24 * 3600 * 1000;
+    loadSafetyStatus(function(st){
+      if (!st || !st.ok || !st.downloaded) return;
+      var last = parseInt(localStorage.getItem(SAFE_LAST) || '0', 10);
+      if (!last){
+        localStorage.setItem(SAFE_LAST, String(Date.now()));
+        return;
+      }
+      if (Date.now() - last < WEEK) return;
+      // 立刻落盘时间戳：即使本次断网或超时，也等下个 7 天再查，不复查
+      localStorage.setItem(SAFE_LAST, String(Date.now()));
+      safeBusy = true;
+      fetch('/api/safetysync', {method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({})})
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          safeBusy = false;
+          if (d && d.ok && !d.up_to_date){
+            loadSafetyStatus();
+            if (document.getElementById('rules').classList.contains('show')) loadRules(true);
+            if (adbOk) load(true);
+          }
+        })
+        .catch(function(){ safeBusy = false; });
+    });
+  }, 8500);
+})();
+
 /* 状态胶囊：固定放右下角，只有 正常 / 已限制 / 已归档 三种 */
 function stateTag(a){
   return a.frozen ? '<span class="tag f">' + T('tagArchived') + '</span>'
@@ -2236,6 +3016,7 @@ function rowHtml(a){
        +      '<div class="name"><span class="nm">' + a.label + '</span>'
        +        locBtn
        +        sysTag(a)
+       +        safeTag(a)
        +      '</div>'
        +      '<div class="rt-top">'
        +        (a.pss > 0 ? '<span class="kill-x" data-kill="' + a.pkg + '">×</span>' : '')
@@ -2338,7 +3119,220 @@ function updateBattery(b){
   }
   if (b.health_pct > 0) s += ' · ' + T('health') + b.health_pct + '%';
   if (b.temp > 0) s += ' · ' + b.temp + T('temp');
+  if (b.voltage_mv > 0 && b.watts !== undefined && b.watts !== null) {
+    var absW = Math.abs(Number(b.watts));
+    var isChg = !!b.charging || (!!b.full && b.plugged > 0);
+    if (b.full && b.plugged > 0 && absW < 0.1) {
+      s += ' · ' + T('pwrFullShort');
+    } else if (isChg) {
+      s += ' · ' + T('pwrChgShort') + absW.toFixed(1) + 'W';
+    } else {
+      s += ' · ' + absW.toFixed(1) + 'W';
+    }
+  }
   el.innerHTML = s + ' <span class="tip-i" style="color:var(--ink3)">ⓘ</span>';
+}
+
+function fmtPowerBox(p){
+  if (!p || !p.supported){
+    return '<div class="pwr-box"><div><div class="pwr-sub">' + T('pwrTitle') + '</div>'
+         + '<div style="font-size:13px;color:var(--ink3);margin-top:2px">' + T('pwrUnsupported') + '</div></div>'
+         + '<button class="edit" id="btnPwrRef" style="padding:0 12px;flex:none">' + T('pwrRefresh') + '</button></div>';
+  }
+  var absW = Math.abs(Number(p.watts || 0));
+  var absMa = Math.abs(Math.round(Number(p.current_ma || 0)));
+  var v = (Number(p.voltage_mv || 0) / 1000.0).toFixed(2);
+  var isChg = !!p.charging || (!!p.full && p.plugged > 0);
+  var cls = isChg ? ' chg' : ' dis';
+  var headline = p.full && p.plugged > 0
+    ? (absW >= 0.05 ? T('pwrFullShort') + ' · ' + absW.toFixed(2) + ' W' : T('pwrFullShort'))
+    : (isChg ? T('pwrChgShort') + ' ' + absW.toFixed(2) + ' W' : T('pwrDisShort') + ' ' + absW.toFixed(2) + ' W');
+  var stLabel = p.charging ? T('pwrCharging') : (p.full ? T('pwrFull') : T('pwrDischarging'));
+  return '<div class="pwr-box">'
+       +   '<div>'
+       +     '<div class="pwr-val' + cls + '">' + headline + '</div>'
+       +     '<div class="pwr-sub">' + stLabel + ' · ' + absMa + ' mA · ' + v + ' V</div>'
+       +   '</div>'
+       +   '<button class="edit" id="btnPwrRef" style="padding:0 12px;flex:none">' + T('pwrRefresh') + '</button>'
+       + '</div>';
+}
+
+function refreshLivePowerBox(){
+  var slot = document.getElementById('pwrLiveSlot');
+  if (!slot) return;
+  fetch('/api/powernow', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(p){
+      if (!document.getElementById('pwrLiveSlot')) return;
+      document.getElementById('pwrLiveSlot').innerHTML = fmtPowerBox(p);
+      var rb = document.getElementById('btnPwrRef');
+      if (rb) rb.onclick = refreshLivePowerBox;
+    })
+    .catch(function(){});
+}
+
+function openPowerRank(){
+  document.getElementById('modal').classList.remove('show');
+  if (!adbOk){ toast(T('tAdbOff')); return; }
+  document.getElementById('alertTitle').textContent = T('pwrRankTitle');
+  var body = document.getElementById('alertBody');
+  body.innerHTML = '<div class="panel-loading">' + T('pwrRankLoading') + '</div>';
+  document.getElementById('alert').classList.add('show');
+  fetch('/api/powerstats', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d || !d.ok){
+        body.innerHTML = '<div class="panel-loading">' + escHtml((d && d.msg) || T('tUnknown')) + '</div>';
+        return;
+      }
+      var items = d.items || [];
+      if (!items.length){
+        body.innerHTML = '<div class="panel-loading">' + T('pwrRankEmpty') + '</div>';
+        return;
+      }
+      var h = '<div class="info-note" style="border-top:0;padding-top:0;margin:0 0 8px">'
+            + T2('pwrRankSub', {t: d.computed_mah || 0, s: d.screen_mah || 0}) + '</div>';
+      for (var i = 0; i < items.length; i++){
+        var it = items[i];
+        var sf = (it.safe && SF_KEY[it.safe])
+          ? '<span class="tag sf sf-' + it.safe + '">' + T(SF_KEY[it.safe]) + '</span>' : '';
+        var dt = it.pkg + (it.detail ? ' · ' + it.detail : '');
+        h += '<div class="pwr-row" data-jump="' + escHtml(it.pkg) + '">'
+           +   '<div class="pwr-l">'
+           +     '<div class="pwr-nm"><span class="t">' + (i + 1) + '. ' + escHtml(it.label || it.pkg) + '</span>' + sf + '</div>'
+           +     '<div class="pwr-dt">' + escHtml(dt) + '</div>'
+           +   '</div>'
+           +   '<div class="pwr-r">'
+           +     '<div class="pwr-mah">' + it.mah + ' mAh</div>'
+           +     '<div class="pwr-pct">' + it.pct + '%</div>'
+           +   '</div>'
+           + '</div>';
+      }
+      h += '<div class="info-note">' + T('pwrRankNote') + '</div>';
+      body.innerHTML = h;
+      var rows = body.querySelectorAll('[data-jump]');
+      for (var j = 0; j < rows.length; j++){
+        rows[j].onclick = function(){
+          var p = this.getAttribute('data-jump');
+          document.getElementById('alert').classList.remove('show');
+          if (!p || p === 'android') return;
+          var found = false;
+          for (var k = 0; k < apps.length; k++){ if (apps[k].pkg === p){ found = true; break; } }
+          if (found){
+            var q = document.getElementById('q');
+            if (q){ q.value = p; render(); }
+          } else {
+            openAppOps(p);
+          }
+        };
+      }
+    })
+    .catch(function(e){
+      body.innerHTML = '<div class="panel-loading">' + escHtml(String(e)) + '</div>';
+    });
+}
+
+function fmtOpTime(it){
+  var parts = [];
+  if (it.access) parts.push(T2('opsAccess', {t: it.access}));
+  if (it.dur) parts.push(T2('opsDur', {d: it.dur}));
+  if (it.reject) parts.push(T2('opsReject', {t: it.reject}));
+  return parts.length ? parts.join(' · ') : T('opsNever');
+}
+
+function opModeText(m){
+  if (m === 'allow') return T('opsAllow');
+  if (m === 'ignore' || m === 'deny') return T('opsDeny');
+  if (m === 'foreground') return T('opsFg');
+  return T('opsDefault');
+}
+
+function openAppOps(pkg){
+  if (!adbOk){ toast(T('tAdbOff')); return; }
+  var title = appLabelOf(pkg) + ' · ' + T('opsTitle');
+  document.getElementById('alertTitle').textContent = title;
+  var body = document.getElementById('alertBody');
+  body.innerHTML = '<div class="panel-loading">' + T('opsLoading') + '</div>';
+  document.getElementById('alert').classList.add('show');
+  fetch('/api/appops', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({pkg: pkg})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d || !d.ok){
+        body.innerHTML = '<div class="panel-loading">' + escHtml((d && d.msg) || T('tUnknown')) + '</div>';
+        return;
+      }
+      var ops = d.ops || [];
+      var h = '<div class="sf-pkg" style="margin:2px 0 6px">' + escHtml(pkg) + '</div>';
+      if (d.safe === 'u'){
+        h += '<div class="sf-adv u">' + T('opsCritWarn') + '</div>';
+      }
+      h += '<div class="op-sec">' + T('opsSecBg') + '</div>';
+      for (var i = 0; i < ops.length; i++){
+        var it = ops[i];
+        if (it.group !== 'bg') continue;
+        var allowed = (it.mode !== 'ignore' && it.mode !== 'deny');
+        var label = T('op_' + it.op) || it.op;
+        h += '<div class="op-row">'
+           +   '<div class="op-l"><div class="op-nm">' + escHtml(label) + '</div>'
+           +     '<div class="op-tm">' + escHtml(fmtOpTime(it)) + '</div></div>'
+           +   '<label class="switch"><input type="checkbox" data-op="' + escHtml(it.op) + '"'
+           +     (allowed ? ' checked' : '') + '><span class="slider"></span></label>'
+           + '</div>';
+      }
+      h += '<div class="op-sec">' + T('opsSecPriv') + '</div>';
+      for (var k = 0; k < ops.length; k++){
+        var pv = ops[k];
+        if (pv.group !== 'priv') continue;
+        var pLabel = T('op_' + pv.op) || pv.op;
+        var bCls = pv.mode === 'allow' ? ' allow'
+                 : (pv.mode === 'ignore' || pv.mode === 'deny') ? ' deny'
+                 : pv.mode === 'foreground' ? ' fg' : '';
+        h += '<div class="op-row">'
+           +   '<div class="op-l"><div class="op-nm">' + escHtml(pLabel) + '</div>'
+           +     '<div class="op-tm">' + escHtml(fmtOpTime(pv)) + '</div></div>'
+           +   '<span class="op-badge' + bCls + '">' + escHtml(opModeText(pv.mode)) + '</span>'
+           + '</div>';
+      }
+      h += '<div class="info-note">' + T('opsNote') + '</div>';
+      body.innerHTML = h;
+      var cbs = body.querySelectorAll('input[data-op]');
+      for (var m = 0; m < cbs.length; m++){
+        cbs[m].onchange = function(){
+          var el = this;
+          var opName = el.getAttribute('data-op');
+          var wantAllow = el.checked;
+          el.disabled = true;
+          fetch('/api/setop', {method:'POST', headers:{'Content-Type':'application/json'},
+                body: JSON.stringify({pkg: pkg, op: opName, allow: wantAllow})})
+            .then(function(r){ return r.json(); })
+            .then(function(res){
+              el.disabled = false;
+              if (res && res.ok){
+                var actualAllow = (res.mode !== 'ignore' && res.mode !== 'deny');
+                el.checked = actualAllow;
+                toast(T2('opsSetOk', {op: T('op_' + opName) || opName, m: opModeText(res.mode)}), 2400);
+                if (opName === 'RUN_IN_BACKGROUND') setTimeout(function(){ load(true); }, 350);
+                permsData = null;
+                if (rulesTab === 'perms' && document.getElementById('rules').classList.contains('show')){
+                  setTimeout(function(){ loadPermsSummary(true); }, 300);
+                }
+              } else {
+                el.checked = !wantAllow;
+                toast(T2('opsSetFail', {m: (res && res.msg) || T('tUnknown')}), 3600);
+              }
+            })
+            .catch(function(err){
+              el.disabled = false;
+              el.checked = !wantAllow;
+              toast(T2('opsSetFail', {m: String(err)}), 3600);
+            });
+        };
+      }
+    })
+    .catch(function(e){
+      body.innerHTML = '<div class="panel-loading">' + escHtml(String(e)) + '</div>';
+    });
 }
 
 function showBatteryInfo(){
@@ -2359,16 +3353,27 @@ function showBatteryInfo(){
                                : b.design_src === 'device' ? 'Device' : 'Default');
     kv(T('battDesign'), b.design_mah, T2(srcKey, {n: b.design_mah}));
   }
+  var initPwr = (b.voltage_mv > 0 && b.current_ma !== undefined)
+    ? {supported: true, watts: b.watts, current_ma: b.current_ma, voltage_mv: b.voltage_mv,
+       charging: b.charging, full: b.full, plugged: b.plugged}
+    : null;
   askInfo(
     '<div class="info-title">' + T2('battTitle', {p: (b.health_pct > 0 ? b.health_pct + '%' : '—')}) + '</div>'
     + '<div class="info-t">' + T('battLevel') + ' <b>' + b.level + '%</b>'
     + (b.health ? ' · ' + T('battSys') + ' <b>' + healthName(b.health) + '</b>' : '')
     + (b.temp > 0 ? ' · ' + T('temp').replace('℃','') + ' <b>' + b.temp + '°C</b>' : '') + '</div>'
+    + '<div id="pwrLiveSlot">' + fmtPowerBox(initPwr) + '</div>'
     + rows
+    + '<div class="pwr-acts"><button class="ghost" id="btnPwrRank">' + T('pwrRankBtn') + '</button></div>'
     + (b.design_low ? '<div class="info-note" style="color:var(--red)">'
         + T2('battDesignLow', {d: b.design_mah, m: b.learned_min}) + '</div>' : '')
-    + '<div class="info-note">' + T('battNote') + '</div>'
+    + '<div class="info-note">' + T('battNote') + '<br>' + T('pwrDualNote') + '</div>'
   );
+  var rb = document.getElementById('btnPwrRef');
+  if (rb) rb.onclick = refreshLivePowerBox;
+  var rkb = document.getElementById('btnPwrRank');
+  if (rkb) rkb.onclick = openPowerRank;
+  refreshLivePowerBox();
 }
 
 function updateInfo(){
@@ -2377,6 +3382,9 @@ function updateInfo(){
       '<span class="i-sel">' + s
     + (keep.size > 0 ? ' <span id="clearSel">' + T('clearSel') + '</span>' : '')
     + '</span><span class="i-mem" id="infoMem"></span>';
+  var lst = document.getElementById('list');
+  if (lst) lst.classList.toggle('multi-sel', keep.size > 0);
+  document.body.classList.toggle('has-sel', keep.size > 0);
   updateMemOnly();
 }
 
@@ -2818,12 +3826,16 @@ function load(force){
   });
 }
 
+var _chkDragSuppressClick = 0;
 document.getElementById('list').addEventListener('click', function(e){
+  if (Date.now() - _chkDragSuppressClick < 320) return;
   if (e.target.closest('.aot-sw')) return;   // AOT 开关走单独的处理
   if (e.target.closest('.kill-x')) return;   // 清理按钮也走单独的处理
   if (e.target.closest('.loc-btn')) return;  // 定位按钮：只定位，不勾选这个应用
   if (e.target.closest('.proc-btn')) return; // 展开进程明细：不勾选
   if (e.target.closest('.proc-wrap')) return;// 进程面板内部的点击不勾选
+  var sf = e.target.closest('.tag.sf');
+  if (sf){ openSafetyInfo(sf.getAttribute('data-safe')); return; } // 安全徽标：看详情，不勾选
   var li = e.target.closest('li');
   if (!li || busy) return;
   var pkg = li.getAttribute('data-pkg');
@@ -2831,9 +3843,158 @@ document.getElementById('list').addEventListener('click', function(e){
   saveKeep(); render();
 });
 
+/* 复选框列滑动多选：
+   - 仅当已勾选 >= 1 个应用，且手指落点在左侧复选框列（.chk 区域）时启用；
+   - 其余区域（应用名/包名/AOT/右侧）绝不触发滑动多选，保持正常滚动与侧滑。 */
+var _chkDrag = {
+  armed: false, active: false, startX: 0, startY: 0, lastY: 0,
+  startPkg: '', startWasOn: false, mode: null, lastIdx: -1, raf: 0
+};
+(function(){
+  var lst = document.getElementById('list');
+  if (!lst) return;
+  function inChkColumn(li, x, target){
+    if (target && target.closest && target.closest('.chk')) return true;
+    var chk = li.querySelector('.chk');
+    if (!chk) return false;
+    var r = chk.getBoundingClientRect();
+    return x >= r.left - 18 && x <= r.right + 10;
+  }
+  function pkgIndex(pkg){
+    for (var i = 0; i < shownList.length; i++){
+      if (shownList[i].pkg === pkg) return i;
+    }
+    return -1;
+  }
+  function applyRowSelected(pkg, on){
+    if (!pkg) return;
+    if (on) keep.add(pkg); else keep.delete(pkg);
+    var li = lst.querySelector('li[data-pkg="' + pkg.replace(/"/g, '\\"') + '"]');
+    if (li){
+      li.classList.toggle('on', on);
+      li.classList.add('drag-hit');
+      var c = li.querySelector('.chk');
+      if (c) c.textContent = on ? '✓' : '';
+    }
+  }
+  function liAtY(y){
+    var lr = lst.getBoundingClientRect();
+    var probeX = lr.left + 32;
+    var cy = Math.max(lr.top + 4, Math.min(lr.bottom - 4, y));
+    var el = document.elementFromPoint(probeX, cy);
+    return el && el.closest ? el.closest('#list > li[data-pkg]') : null;
+  }
+  function sweepToY(y){
+    var li = liAtY(y);
+    if (!li) return;
+    var pkg = li.getAttribute('data-pkg');
+    var idx = pkgIndex(pkg);
+    if (idx < 0) return;
+    if (_chkDrag.mode === null){
+      // 起点未选 → 勾选模式；起点已选时，看滑进的下一行：未选则连选扩展，已选则连取消
+      if (!_chkDrag.startWasOn){
+        _chkDrag.mode = true;
+      } else if (pkg !== _chkDrag.startPkg){
+        _chkDrag.mode = !keep.has(pkg);
+      } else {
+        return;
+      }
+      applyRowSelected(_chkDrag.startPkg, _chkDrag.mode);
+    }
+    var from = _chkDrag.lastIdx >= 0 ? _chkDrag.lastIdx : idx;
+    var lo = Math.min(from, idx), hi = Math.max(from, idx);
+    for (var i = lo; i <= hi; i++){
+      if (shownList[i]) applyRowSelected(shownList[i].pkg, _chkDrag.mode);
+    }
+    _chkDrag.lastIdx = idx;
+    saveKeep(); updateInfo(); updateActions();
+  }
+  function stopAutoScroll(){
+    if (_chkDrag.raf){ cancelAnimationFrame(_chkDrag.raf); _chkDrag.raf = 0; }
+  }
+  function tickAutoScroll(){
+    if (!_chkDrag.active){ _chkDrag.raf = 0; return; }
+    var lr = lst.getBoundingClientRect();
+    var edge = 56, speed = 0;
+    if (_chkDrag.lastY < lr.top + edge){
+      speed = -Math.ceil((lr.top + edge - _chkDrag.lastY) / 5);
+    } else if (_chkDrag.lastY > lr.bottom - edge){
+      speed = Math.ceil((_chkDrag.lastY - (lr.bottom - edge)) / 5);
+    }
+    if (speed !== 0){
+      lst.scrollTop += speed;
+      if (lst.scrollTop + lst.clientHeight > lst.scrollHeight - 800) appendMore();
+      sweepToY(_chkDrag.lastY);
+      _chkDrag.raf = requestAnimationFrame(tickAutoScroll);
+    } else {
+      _chkDrag.raf = 0;
+    }
+  }
+  function endDrag(){
+    stopAutoScroll();
+    var wasActive = _chkDrag.active;
+    _chkDrag.armed = false;
+    _chkDrag.active = false;
+    _chkDrag.mode = null;
+    _chkDrag.lastIdx = -1;
+    lst.classList.remove('drag-sel');
+    var hits = lst.querySelectorAll('li.drag-hit');
+    for (var i = 0; i < hits.length; i++) hits[i].classList.remove('drag-hit');
+    if (wasActive){
+      _chkDragSuppressClick = Date.now();
+      saveKeep(); updateInfo(); updateActions();
+    }
+  }
+  lst.addEventListener('touchstart', function(e){
+    if (e.touches.length !== 1 || busy || keep.size === 0) return;
+    if (document.querySelector('.sheet.show, .modal.show, .risk.show')) return;
+    var li = e.target && e.target.closest ? e.target.closest('#list > li[data-pkg]') : null;
+    if (!li) return;
+    var t = e.touches[0];
+    if (!inChkColumn(li, t.clientX, e.target)) return;
+    var pkg = li.getAttribute('data-pkg');
+    _chkDrag.armed = true;
+    _chkDrag.active = false;
+    _chkDrag.startX = t.clientX;
+    _chkDrag.startY = t.clientY;
+    _chkDrag.lastY = t.clientY;
+    _chkDrag.startPkg = pkg;
+    _chkDrag.startWasOn = keep.has(pkg);
+    _chkDrag.mode = _chkDrag.startWasOn ? null : true;
+    _chkDrag.lastIdx = pkgIndex(pkg);
+  }, {passive:true});
+  lst.addEventListener('touchmove', function(e){
+    if (!_chkDrag.armed && !_chkDrag.active) return;
+    if (e.touches.length !== 1){ endDrag(); return; }
+    var t = e.touches[0];
+    var dx = t.clientX - _chkDrag.startX;
+    var dy = t.clientY - _chkDrag.startY;
+    if (!_chkDrag.active){
+      // 水平滑动优先放行给侧滑进入设置
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2){
+        _chkDrag.armed = false;
+        return;
+      }
+      if (Math.abs(dy) < 8) return;
+      _chkDrag.active = true;
+      _tsw = false;
+      lst.classList.add('drag-sel');
+      if (_chkDrag.mode !== null) applyRowSelected(_chkDrag.startPkg, _chkDrag.mode);
+    }
+    if (e.cancelable) e.preventDefault();
+    _chkDrag.lastY = t.clientY;
+    sweepToY(t.clientY);
+    if (!_chkDrag.raf) _chkDrag.raf = requestAnimationFrame(tickAutoScroll);
+  }, {passive:false});
+  lst.addEventListener('touchend', endDrag, {passive:true});
+  lst.addEventListener('touchcancel', endDrag, {passive:true});
+})();
+
 /* 进程明细：展开 / 收起。面板里的 × 已移除 —— 无 root 时杀不了单个子进程，
    留着会让人以为「只关这一个」，实际是应用级的。 */
 document.getElementById('list').addEventListener('click', function(e){
+  var ob = e.target.closest('.ops-btn');
+  if (ob){ openAppOps(ob.getAttribute('data-opsbtn')); return; }
   var b = e.target.closest('.proc-btn');
   if (!b) return;
   toggleProcs(b.getAttribute('data-procbtn'), b);
@@ -2867,7 +4028,7 @@ document.getElementById('list').addEventListener('click', function(e){
   // 下次刷新时后端如实返回（该应用没进程了就不会再带 procs 字段）。
   var li = kx.closest('li');
   if (li){
-    var pb = li.querySelector('.proc-btn');
+    var pb = li.querySelector('[data-procbtn]');
     if (pb){
       var sp = pb.previousElementSibling;
       if (sp && sp.className === 'sep') sp.parentNode.removeChild(sp);
@@ -3105,36 +4266,55 @@ function hintInjectBlocked(){
 function updateIdxHint(){
   var el = document.getElementById('idxHint');
   if (!el) return;
-  // 用户点过「不再提示」就永远不出现（存在本机，重装/清数据才会恢复）
-  if (localStorage.getItem('idxHintOff') === '1'){
-    el.style.display = 'none';
-    el.onclick = null;
-    return;
-  }
-  if (!idxReady){
+  // 复用同一条引导横幅，绝不堆两条：优先索引引导，索引已完成/已关闭再按需提示下载完整应用识别规则
+  var idxOff = localStorage.getItem('idxHintOff') === '1';
+  if (!idxOff && !idxReady){
     el.innerHTML = T('idxHintNone') + '<span class="hint-off">' + T('idxHintOff') + '</span>';
     el.style.display = '';
-    bindIdxHint(el);
-  } else if (idxPartial){
+    bindIdxHint(el, 'idxHintOff', openSettings);
+    return;
+  }
+  if (!idxOff && idxPartial){
     el.innerHTML = T('idxHintPartial') + '<span class="hint-off">' + T('idxHintOff') + '</span>';
     el.style.display = '';
-    bindIdxHint(el);
-  } else {
-    el.style.display = 'none';
-    el.onclick = null;
+    bindIdxHint(el, 'idxHintOff', openSettings);
+    return;
   }
+  if (HAS_BRIDGE && safeDictKnown && !safeDictDownloaded && localStorage.getItem('safeHintOff') !== '1'){
+    el.innerHTML = T('safeHintNone') + '<span class="hint-off">' + T('idxHintOff') + '</span>';
+    el.style.display = '';
+    bindIdxHint(el, 'safeHintOff', goRulesDownload);
+    return;
+  }
+  el.style.display = 'none';
+  el.onclick = null;
 }
 
-/* 整条点击 = 去设置页；点「不再提示」= 永久关掉，不触发跳转 */
-function bindIdxHint(el){
-  el.onclick = function(){ openSettings(); };
+/* 整条点击 = 跳转目标页；点「不再提示」= 永久关掉本项，并立即让位于下一条待展示引导 */
+function bindIdxHint(el, offKey, onTap){
+  el.onclick = onTap;
   var off = el.querySelector('.hint-off');
   if (off) off.onclick = function(e){
     if (e) { e.preventDefault(); e.stopPropagation(); }
-    localStorage.setItem('idxHintOff', '1');
-    el.style.display = 'none';
+    localStorage.setItem(offKey, '1');
+    updateIdxHint();
     return false;
   };
+}
+
+/* 从横幅直达「规则与权限」页并自动展开更新卡片 + 脉冲高亮「下载」按钮 */
+function goRulesDownload(){
+  openRules();
+  var card = document.getElementById('rulesCard');
+  if (card) card.style.display = '';
+  setTimeout(function(){
+    var b = document.getElementById('safeSyncBtn');
+    if (!b) return;
+    b.classList.remove('pulse');
+    void b.offsetWidth;
+    b.classList.add('pulse');
+    setTimeout(function(){ b.classList.remove('pulse'); }, 4500);
+  }, 200);
 }
 
 /* 跳到设置页并把「开始」按钮脉冲几下，引导点击 */
@@ -3205,9 +4385,63 @@ document.getElementById('btnFreezeSel').addEventListener('click', function(){
   }
   var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen; });
   if (!sel.length){ toast(T('tNoArchivable')); return; }
-  askConfirm(T2('cfmArchive', {n: sel.length}), function(){
-    run('/api/freeze', sel.map(function(a){ return a.pkg; }), T('archive'));
-  });
+  var hasRisk = sel.some(function(a){ return a.safe === 'u' || a.safe === 'e'; });
+  if (!hasRisk){
+    askConfirm(T2('cfmArchive', {n: sel.length}), function(){
+      run('/api/freeze', sel.map(function(a){ return a.pkg; }), T('archive'));
+    });
+    return;
+  }
+  var allPkgs = sel.map(function(a){ return a.pkg; });
+  fetch('/api/safetycheck', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({pkgs: allPkgs, lang: lang() === 'en' ? 'en' : 'zh'})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      var crit = (d && d.critical) || [];
+      var risky = (d && d.risky) || [];
+      var safePkgs = (d && d.safe_pkgs) || [];
+      var warnItems = crit.concat(risky);
+      if (!warnItems.length){
+        askConfirm(T2('cfmArchive', {n: sel.length}), function(){
+          run('/api/freeze', allPkgs, T('archive'));
+        });
+        return;
+      }
+      var lines = [T('sfWarnIntro'), ''];
+      var showN = Math.min(warnItems.length, 6);
+      for (var i = 0; i < showN; i++){
+        var it = warnItems[i];
+        var tag = it.level === 'u' ? '[' + T('sfU') + ']' : '[' + T('sfE') + ']';
+        var nm = appLabelOf(it.pkg);
+        var desc = (it.desc || '').slice(0, 72);
+        lines.push(tag + ' ' + nm + ' (' + it.pkg + ')' + (desc ? ' — ' + desc : ''));
+      }
+      if (warnItems.length > showN) lines.push(T2('sfWarnMore', {n: warnItems.length - showN}));
+      var btns = [];
+      if (safePkgs.length > 0){
+        btns.push({
+          label: T2('sfWarnSkip', {n: safePkgs.length}),
+          cb: function(){ run('/api/freeze', safePkgs, T('archive')); }
+        });
+        btns.push({
+          label: T('sfWarnForce'),
+          cb: function(){ run('/api/freeze', allPkgs, T('archive')); }
+        });
+        btns.push({label: T('cancel'), cb: null});
+      } else {
+        btns.push({label: T('sfWarnCancelSafe'), cb: null});
+        btns.push({
+          label: T('sfWarnForce'),
+          cb: function(){ run('/api/freeze', allPkgs, T('archive')); }
+        });
+      }
+      showChoice(T('sfWarnArchTitle'), escHtml(lines.join('\n')), btns);
+    })
+    .catch(function(){
+      askConfirm(T2('cfmArchive', {n: sel.length}), function(){
+        run('/api/freeze', allPkgs, T('archive'));
+      });
+    });
 });
 
 function runShortcut(pkgs){
@@ -3260,9 +4494,59 @@ document.getElementById('btnRestrict').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
   var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen; });
   if (!sel.length){ toast(T('tPickRestrict')); return; }
-  askConfirm(T2('cfmRestrict', {n: sel.length}), function(){
-    run('/api/restrict', sel.map(function(a){ return a.pkg; }), T('restrict'));
-  });
+  var hasCrit = sel.some(function(a){ return a.safe === 'u'; });
+  if (!hasCrit){
+    askConfirm(T2('cfmRestrict', {n: sel.length}), function(){
+      run('/api/restrict', sel.map(function(a){ return a.pkg; }), T('restrict'));
+    });
+    return;
+  }
+  var allPkgs = sel.map(function(a){ return a.pkg; });
+  fetch('/api/safetycheck', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({pkgs: allPkgs, lang: lang() === 'en' ? 'en' : 'zh'})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      var crit = (d && d.critical) || [];
+      if (!crit.length){
+        askConfirm(T2('cfmRestrict', {n: sel.length}), function(){
+          run('/api/restrict', allPkgs, T('restrict'));
+        });
+        return;
+      }
+      var nonCrit = sel.filter(function(a){ return a.safe !== 'u'; }).map(function(a){ return a.pkg; });
+      var lines = [T('sfWarnRestIntro'), ''];
+      var showN = Math.min(crit.length, 6);
+      for (var i = 0; i < showN; i++){
+        var it = crit[i];
+        var desc = (it.desc || '').slice(0, 72);
+        lines.push('[' + T('sfU') + '] ' + appLabelOf(it.pkg) + ' (' + it.pkg + ')' + (desc ? ' — ' + desc : ''));
+      }
+      if (crit.length > showN) lines.push(T2('sfWarnMore', {n: crit.length - showN}));
+      var btns = [];
+      if (nonCrit.length > 0){
+        btns.push({
+          label: T2('sfWarnSkipRest', {n: nonCrit.length}),
+          cb: function(){ run('/api/restrict', nonCrit, T('restrict')); }
+        });
+        btns.push({
+          label: T('sfWarnForceRest'),
+          cb: function(){ run('/api/restrict', allPkgs, T('restrict')); }
+        });
+        btns.push({label: T('cancel'), cb: null});
+      } else {
+        btns.push({label: T('sfWarnCancelSafe'), cb: null});
+        btns.push({
+          label: T('sfWarnForceRest'),
+          cb: function(){ run('/api/restrict', allPkgs, T('restrict')); }
+        });
+      }
+      showChoice(T('sfWarnRestTitle'), escHtml(lines.join('\n')), btns);
+    })
+    .catch(function(){
+      askConfirm(T2('cfmRestrict', {n: sel.length}), function(){
+        run('/api/restrict', allPkgs, T('restrict'));
+      });
+    });
 });
 
 document.getElementById('btnUnrestrict').addEventListener('click', function(){
@@ -3790,7 +5074,9 @@ document.getElementById('appTitle').addEventListener('click', openSettings);
 
 document.getElementById('setClose').onclick = closeSettings;
 
-/* 设置页右上角的时钟按钮 → 操作历史 */
+/* 设置页右上角的按钮：规则 / 授权 / 操作历史 */
+document.getElementById('setRules').onclick = openRules;
+document.getElementById('rulesClose').onclick = closeRules;
 document.getElementById('setHistory').onclick = openHistory;
 document.getElementById('setRelay').onclick = openRelay;
 document.getElementById('relayClose').onclick = closeRelay;
@@ -4074,7 +5360,7 @@ document.addEventListener('click', function(e){
    默认不联网：只有用户点「检查」或开了自动检查且距上次超过 24 小时，才会发一次 GET。
    请求只带 GitHub 公开 API 的常规头，不上传任何本机信息。 */
 var UPD_AUTO = 'updAuto', UPD_LAST = 'updLast';
-var updUrl = '', updApk = '';
+var updUrl = '', updApk = '', updSha = '';
 
 function cmpVer(a, b){
   a = String(a || '').replace(/^v/i, '').split('.');
@@ -4146,12 +5432,13 @@ function checkUpdate(silent){
       if (cmpVer(latest, curVer()) > 0){
         updUrl = d.url || '';
         updApk = d.apk || '';                 // 有资产地址就走应用内静默安装
+        updSha = d.sha256 || '';
         setUpdState('new', latest);
         toast(T2('updNew', {v: latest}));
         var label = updApk ? 'updInstall' : 'updOpen';
         if (btn){ btn.textContent = T(label); btn.setAttribute('data-t', label); }
       } else {
-        updUrl = ''; updApk = '';
+        updUrl = ''; updApk = ''; updSha = '';
         setUpdState('latest', curVer());
         if (!silent) toast(T2('updLatest', {v: curVer()}));
         if (btn){ btn.textContent = T('updCheck'); btn.setAttribute('data-t', 'updCheck'); }
@@ -4220,7 +5507,7 @@ function installUpdate(){
   stopProg();
   progTimer = setInterval(pollProg, 300);
   fetch('/api/installupdate', {method:'POST', headers:{'Content-Type':'application/json'},
-                               body: JSON.stringify({url: updApk})})
+                               body: JSON.stringify({url: updApk, sha256: updSha})})
     .then(function(r){ return r.json(); })
     .then(function(d){
       pollProg();
@@ -4268,6 +5555,36 @@ if (updChk){
   });
 }
 setUpdState('current', curVer());
+
+/* 版本号连击三下：导出本应用日志并调起系统原生文件分享面板（离线无需 ADB） */
+(function(){
+  var lb = document.getElementById('updLabel');
+  if (!lb) return;
+  var taps = 0, lastAt = 0, busyLog = false;
+  lb.addEventListener('click', function(){
+    if (busyLog) return;
+    var now = Date.now();
+    taps = (now - lastAt <= 900) ? (taps + 1) : 1;
+    lastAt = now;
+    if (taps < 3) return;
+    taps = 0;
+    busyLog = true;
+    toast(T('logSharing'), 1800);
+    fetch('/api/sharelog', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({lang: lang() === 'en' ? 'en' : 'zh'})})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        busyLog = false;
+        if (!d || !d.ok){
+          toast(T2('logShareFail', {m: (d && d.msg) || T('tUnknown')}), 3600);
+        }
+      })
+      .catch(function(e){
+        busyLog = false;
+        toast(T2('logShareFail', {m: String(e)}), 3600);
+      });
+  });
+})();
 
 /* 自动检查：默认关闭。开着也要距上次超过 24 小时才发请求，启动时不打扰 */
 setTimeout(function(){
@@ -4323,9 +5640,11 @@ document.addEventListener('touchstart', function(e){
 document.addEventListener('touchcancel', function(){ _tsw = false; }, {passive:true});
 
 function _maybeSwipe(x, y){
+  if (_chkDrag && _chkDrag.active) return;
   var dx = x - _tx, dy = y - _ty;
   if (Math.abs(dx) < 45 || Math.abs(dy) > 70 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
   _tsw = false;
+  if (document.querySelector('#rules.show, #relay.show, #history.show, #alert.show, #tune.show, #millet.show')) return;
   var st = document.getElementById('settings');
   if (st && st.classList.contains('show')){
     if (dx < 0) closeSettings();          // 从右往左 → 退回主界面
@@ -4361,6 +5680,19 @@ window.__onMem = function(total, avail, pct){
   updateMemOnly();
 };
 
+/* 电池实时功率同样由 KeepAliveService 顺手推送，主界面温度后的「3.2W」常显并随亮屏实时刷新 */
+window.__onPower = function(watts, currentMa, voltageMv, charging, full, plugged, temp){
+  if (!lastBattery || !voltageMv) return;
+  lastBattery.watts = watts;
+  lastBattery.current_ma = currentMa;
+  lastBattery.voltage_mv = voltageMv;
+  lastBattery.charging = !!charging;
+  lastBattery.full = !!full;
+  lastBattery.plugged = plugged || 0;
+  if (temp > 0) lastBattery.temp = temp;
+  updateBattery(lastBattery);
+};
+
 /* Termux 版没有 Java 桥，图标选择器无从落地，整段（标题 + 展开 + 网格）一起藏掉 */
 if (!HAS_BRIDGE) {
   ['iconSec', 'iconGrid'].forEach(function(id){
@@ -4368,6 +5700,8 @@ if (!HAS_BRIDGE) {
     if (el) el.style.display = 'none';
   });
 }
+window.load = load;
+if (HAS_BRIDGE) loadSafetyStatus();
 load();
 </script>
 </body>

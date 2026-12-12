@@ -100,9 +100,20 @@ SHIM = r"""
     else if (path === '/api/opensetting') p = call('opensetting', String(body.k || ''));
     else if (path === '/api/battsettings') p = call('battSettings', '');
     else if (path === '/api/keepalive') p = call('keepalive', '');
-    else if (path === '/api/installupdate') p = call('installupdate', String(body.url || ''));
+    else if (path === '/api/installupdate') p = call('installupdate', String(body.url || '') + (body.sha256 ? '|' + String(body.sha256) : ''));
     else if (path === '/api/installprogress') p = call('installprogress', '');
     else if (path === '/api/hiderecents') p = call('hiderecents', body.on ? '1' : '0');
+    else if (path === '/api/safetystatus') p = call('safetystatus', '');
+    else if (path === '/api/safetyinfo') p = call('safetyinfo', (body.pkg || '') + '|' + (body.lang || 'zh'));
+    else if (path === '/api/safetycheck') p = call('safetycheck', (body.lang || 'zh') + '|' + pkgs);
+    else if (path === '/api/safetysync') p = call('safetysync', body.clear ? 'clear' : '');
+    else if (path === '/api/safetybrowse') p = call('safetybrowse', (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
+    else if (path === '/api/powernow') p = call('powernow', '');
+    else if (path === '/api/powerstats') p = call('powerstats', '');
+    else if (path === '/api/appops') p = call('appops', String(body.pkg || ''));
+    else if (path === '/api/setop') p = call('setop', (body.pkg || '') + '|' + (body.op || '') + '|' + (body.allow ? '1' : '0'));
+    else if (path === '/api/appopssummary') p = call('appopssummary', '');
+    else if (path === '/api/sharelog') p = call('sharelog', body.lang || 'zh');
     else p = Promise.resolve({});
     return p.then(function(d){
       return { ok: true, json: function(){ return Promise.resolve(d); } };
@@ -250,8 +261,34 @@ def _minify_css(css: str) -> str:
     return css.strip()
 
 
+def _find_esbuild() -> str:
+    """自动发现本机 esbuild（环境变量 / PATH / 全局 npm wrangler 内置），找不到则无痛回退纯 Python 压缩。"""
+    cand = [os.environ.get("ESBUILD", ""), shutil.which("esbuild") or ""]
+    appdata = os.environ.get("APPDATA", "")
+    if appdata:
+        cand.extend([
+            os.path.join(appdata, "npm", "node_modules", "wrangler", "node_modules", "@esbuild", "win32-x64", "esbuild.exe"),
+            os.path.join(appdata, "npm", "node_modules", "@esbuild", "win32-x64", "esbuild.exe"),
+            os.path.join(appdata, "npm", "node_modules", "esbuild", "bin", "esbuild"),
+        ])
+    for p in cand:
+        if p and os.path.isfile(p):
+            return p
+    return ""
+
+
+def _esbuild_minify(esb: str, code: str, loader: str, iife: bool = False) -> str:
+    src = ("(function(){\n" + code + "\n})();") if iife else code
+    cmd = [esb, f"--loader={loader}", "--minify", "--target=es2017", "--charset=utf8"]
+    r = subprocess.run(cmd, input=src.encode("utf-8"), capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"esbuild ({loader}) failed:\n" + r.stderr.decode("utf-8", "replace"))
+    return r.stdout.decode("utf-8").strip()
+
+
 def minify(html: str) -> str:
-    """语法安全的 HTML/CSS/JS 注释与空白压缩，不改变量名、不破坏语义。"""
+    """语法安全的 HTML/CSS/JS 压缩：优先用 esbuild 深度压缩混淆（零运行功耗开销、解析更快），缺失时回退纯 Python。"""
+    esb = _find_esbuild()
     tokens = re.split(r"(<script[^>]*>.*?</script>|<style[^>]*>.*?</style>)", html, flags=re.S)
     parts = []
     for tok in tokens:
@@ -260,21 +297,32 @@ def minify(html: str) -> str:
         if tok.startswith("<style"):
             m = re.match(r"(<style[^>]*>)(.*?)(</style>)", tok, flags=re.S)
             if m:
-                parts.append(m.group(1) + _minify_css(m.group(2)) + m.group(3))
+                css = _esbuild_minify(esb, m.group(2), "css") if esb else _minify_css(m.group(2))
+                parts.append(m.group(1) + css + m.group(3))
             else:
                 parts.append(tok)
         elif tok.startswith("<script"):
             m = re.match(r"(<script[^>]*>)(.*?)(</script>)", tok, flags=re.S)
             if m:
-                parts.append(m.group(1) + "\n" + _strip_js_comments(m.group(2)) + "\n" + m.group(3))
+                body = m.group(2)
+                if esb:
+                    # 仅对主脚本包一层 IIFE 供局部变量/函数名混淆（SHIM 自身已是 IIFE）；
+                    # 所有 Java→JS 入口均已挂在 window.*（__bridgeResult/__onMem/__onPower/__onAdbRecovered/__idxDone/load）
+                    need_iife = "window.__bridgeResult" not in body
+                    js = _esbuild_minify(esb, body, "js", iife=need_iife)
+                    parts.append(m.group(1) + js + m.group(3))
+                else:
+                    parts.append(m.group(1) + "\n" + _strip_js_comments(body) + "\n" + m.group(3))
             else:
                 parts.append(tok)
         else:
             cleaned = re.sub(r"<!--.*?-->", "", tok, flags=re.S)
             lines = [l.strip() for l in cleaned.split("\n") if l.strip()]
             if lines:
-                parts.append("\n".join(lines))
-    return "\n".join(parts)
+                frag = "".join(lines)
+                frag = re.sub(r">\s+<", "><", frag)
+                parts.append(frag)
+    return "".join(parts)
 
 
 def verify_js_syntax(html: str) -> None:
@@ -338,6 +386,7 @@ def main() -> int:
         return 1
     pairs = re.findall(r'"([^"]+)"\s*:\s*"([^"]+)"', m.group(1))
 
+    packed = "\\n".join("%s=%s" % (k, v) for k, v in pairs)
     lines = [
         "package com.henry.appmanager;",
         "",
@@ -348,10 +397,16 @@ def main() -> int:
         "public final class AppNames {",
         "    public static final Map<String, String> MAP = new HashMap<String, String>();",
         "    static {",
+        '        for (String s : "%s".split("\\n")) {' % packed,
+        "            int i = s.indexOf('=');",
+        "            if (i > 0) MAP.put(s.substring(0, i), s.substring(i + 1));",
+        "        }",
+        "    }",
+        "",
+        "    private AppNames() { }",
+        "}",
+        "",
     ]
-    for k, v in pairs:
-        lines.append('        MAP.put("%s", "%s");' % (k, v))
-    lines += ["    }", "", "    private AppNames() { }", "}", ""]
 
     os.makedirs(PKG_DIR, exist_ok=True)
     with open(os.path.join(PKG_DIR, "AppNames.java"), "w", encoding="utf-8", newline="\n") as f:

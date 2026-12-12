@@ -512,9 +512,17 @@ public class Bridge {
                 instBytes = 0;
                 instTotal = 0;
                 try {
+                    String rawArg = arg == null ? "" : arg.trim();
+                    String urlStr = rawArg;
+                    String expectSha = "";
+                    int pipe = rawArg.indexOf('|');
+                    if (pipe > 0) {
+                        urlStr = rawArg.substring(0, pipe).trim();
+                        expectSha = rawArg.substring(pipe + 1).trim().toLowerCase();
+                    }
                     apk = new java.io.File(web.getContext().getExternalFilesDir(null), "update.apk");
                     java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                            new java.net.URL(arg).openConnection();
+                            new java.net.URL(urlStr).openConnection();
                     c.setConnectTimeout(10000);
                     c.setReadTimeout(30000);
                     c.setRequestProperty("User-Agent", "MineApp");
@@ -523,12 +531,15 @@ public class Bridge {
                     instTotal = c.getContentLength();
                     java.io.InputStream in = c.getInputStream();
                     java.io.FileOutputStream fos = new java.io.FileOutputStream(apk);
+                    java.security.MessageDigest md = expectSha.length() == 64
+                            ? java.security.MessageDigest.getInstance("SHA-256") : null;
                     byte[] buf = new byte[16384];
                     int n;
                     long total = 0;
                     int mark = 0;
                     while ((n = in.read(buf)) > 0) {
                         fos.write(buf, 0, n);
+                        if (md != null) md.update(buf, 0, n);
                         total += n;
                         instBytes = total;
                         if (instTotal > 0) instPct = (int) (total * 100 / instTotal);
@@ -538,6 +549,20 @@ public class Bridge {
                     fos.close();
                     in.close();
                     c.disconnect();
+                    if (md != null) {
+                        byte[] dig = md.digest();
+                        StringBuilder sb = new StringBuilder(64);
+                        for (int i = 0; i < dig.length; i++) {
+                            int v = dig[i] & 0xff;
+                            if (v < 16) sb.append('0');
+                            sb.append(Integer.toHexString(v));
+                        }
+                        if (!expectSha.equals(sb.toString())) {
+                            if (apk.exists()) apk.delete();
+                            instPhase = "fail";
+                            return err("sha256_mismatch");
+                        }
+                    }
 
                     instPct = 100;
                     // 先让进度条填满停留 1 秒再开始装 —— 否则界面还空着就被重启了，观感很差
@@ -3466,6 +3491,25 @@ public class Bridge {
         });
     }
 
+    static void pushPower(final double watts, final int currentMa, final int voltageMv,
+                          final boolean charging, final boolean full, final int plugged, final double temp) {
+        if (!FOREGROUND) return;
+        final WebView w = (LIVE_WEB == null) ? null : LIVE_WEB.get();
+        if (w == null) return;
+        w.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    w.evaluateJavascript("window.__onPower&&window.__onPower("
+                            + watts + "," + currentMa + "," + voltageMv + ","
+                            + (charging ? "true" : "false") + ","
+                            + (full ? "true" : "false") + ","
+                            + plugged + ","
+                            + temp + ")", null);
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
     /** 比较 "4.10" 与 "4.9"：按点分段转数字比，非数字尾巴直接忽略 */
     private static int cmpVer(String a, String b) {
         if (a == null) a = "";
@@ -3950,22 +3994,24 @@ public class Bridge {
         });
     }
 
+    private static final String SITE_BASE = "https://www.mineapp.download/";
+    private static final String SITE_LATEST_URL = "https://www.mineapp.download/latest.json";
+
     @JavascriptInterface
     public void update(int id, String arg) {
-        // 5.5 直接发行：从 Release 列表里挑最新的 version tag，再按当前包名
-        // 选择对应资产（经典版不能落到 multi 包，反之亦然）。
+        // 标准版与多通道版统一从官网 https://www.mineapp.download/latest.json 检查更新（不再走 GitHub API）
         dispatchNet(id, new Task() {
             @Override
             public String run() {
                 java.net.HttpURLConnection c = null;
                 try {
-                    java.net.URL u = new java.net.URL(
-                            "https://api.github.com/repos/henry-97/MineApp"
-                            + "/releases?per_page=30");
+                    java.net.URL u = new java.net.URL(SITE_LATEST_URL);
                     c = (java.net.HttpURLConnection) u.openConnection();
                     c.setConnectTimeout(15000);
                     c.setReadTimeout(15000);
-                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    c.setUseCaches(false);
+                    c.setRequestProperty("Accept", "application/json");
+                    c.setRequestProperty("Cache-Control", "no-cache");
                     c.setRequestProperty("User-Agent", "MineApp");
                     int code = c.getResponseCode();
 
@@ -3983,8 +4029,7 @@ public class Bridge {
                     while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
                     in.close();
 
-                    org.json.JSONArray arr = new org.json.JSONArray(
-                            new String(bos.toByteArray(), "UTF-8"));
+                    JSONObject root = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
                     boolean multi = isMulti();
                     String curVer = "";
                     try {
@@ -3992,26 +4037,23 @@ public class Bridge {
                                 .getPackageInfo(web.getContext().getPackageName(), 0).versionName;
                     } catch (Throwable ignored) { }
 
-                    JSONObject latest = null;
-                    String latestVer = "";
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject x = arr.optJSONObject(i);
-                        if (x == null || x.optBoolean("draft")) continue;
-                        if (!multi && x.optBoolean("prerelease")) continue;
-                        String tag = x.optString("tag_name", "");
-                        String v = verOfTag(tag);
-                        if (v.length() == 0) continue;
-                        if (latest == null || cmpVer(v, latestVer) > 0) {
-                            latest = x;
-                            latestVer = v;
-                        }
-                    }
+                    JSONObject ed = root.optJSONObject(multi ? "multi" : "main");
+                    String latestVer = ed != null
+                            ? ed.optString("version", root.optString("version", "")).trim()
+                            : root.optString("version", "").trim();
+                    String apk = ed != null ? ed.optString("apk", "").trim() : "";
+                    long size = ed != null ? ed.optLong("size", 0L) : 0L;
+                    String sha256 = ed != null ? ed.optString("sha256", "").trim().toLowerCase() : "";
+                    String page = root.optString("page", SITE_BASE).trim();
+                    if (page.isEmpty()) page = SITE_BASE;
+
+                    // 安全校验：只信任官网直链且版本类型严格匹配（标准版不能拿到 multi，反之亦然）
+                    boolean apkValid = apk.startsWith(SITE_BASE)
+                            && apk.toLowerCase().endsWith(".apk")
+                            && (apk.toLowerCase().contains("multi") == multi);
 
                     o.put("ok", true);
-                    if (latest == null
-                            || cmpVer(latestVer, curVer) <= 0
-                            || !hasAssetFor(latest, multi)) {
-                        o.put("ok", true);
+                    if (latestVer.isEmpty() || cmpVer(latestVer, curVer) <= 0 || !apkValid) {
                         o.put("tag", "");
                         o.put("ver", "");
                         o.put("url", "");
@@ -4019,30 +4061,13 @@ public class Bridge {
                         return o.toString();
                     }
 
-                    JSONObject r = latest;
-                    String apk = null;
-                    long size = 0;
-                    org.json.JSONArray assets = r.optJSONArray("assets");
-                    if (assets != null) {
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject a = assets.optJSONObject(i);
-                            if (a == null) continue;
-                            String nm = a.optString("name", "").toLowerCase();
-                            if (!nm.endsWith(".apk")) continue;
-                            if (nm.contains("multi") != multi) continue;
-                            apk = a.optString("browser_download_url");
-                            size = a.optLong("size");
-                            break;
-                        }
-                    }
-
-                    o.put("ok", true);
-                    o.put("tag", r.optString("tag_name", ""));
+                    o.put("tag", "v" + latestVer);
                     o.put("ver", latestVer);
-                    o.put("url", r.optString("html_url"));
-                    o.put("name", r.optString("name"));
+                    o.put("url", page);
+                    o.put("name", "MineApp " + latestVer);
                     o.put("apk", apk);
                     o.put("size", size);
+                    if (sha256.length() == 64) o.put("sha256", sha256);
                     return o.toString();
                 } catch (Throwable e) {
                     try {
@@ -4301,6 +4326,192 @@ public class Bridge {
         });
     }
 
+    /** 查询安全识别库与内置防变砖红线状态（纯本地只读，不阻塞 ADB worker） */
+    @JavascriptInterface
+    public void safetystatus(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return PkgSafety.statusJson(ctx);
+            }
+        });
+    }
+
+    /** arg = "<pkg>|<zh|en>"：按需读取单个包的安全分级与详细中文/英文说明 */
+    @JavascriptInterface
+    public void safetyinfo(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                String s = arg == null ? "" : arg;
+                int sep = s.indexOf('|');
+                String pkg = sep >= 0 ? s.substring(0, sep) : s;
+                boolean zh = sep < 0 || !"en".equals(s.substring(sep + 1));
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return PkgSafety.infoJson(ctx, pkg, zh);
+            }
+        });
+    }
+
+    /** arg = "<zh|en>|<json pkg array>"：批量归档/限制前的防变砖红线检查 */
+    @JavascriptInterface
+    public void safetycheck(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                String s = arg == null ? "" : arg;
+                int sep = s.indexOf('|');
+                boolean zh = sep < 0 || !"en".equals(s.substring(0, sep));
+                String jsonArr = sep >= 0 ? s.substring(sep + 1) : s;
+                java.util.List<String> pkgs = new java.util.ArrayList<String>();
+                try {
+                    org.json.JSONArray arr = new org.json.JSONArray(jsonArr);
+                    for (int i = 0; i < arr.length(); i++) {
+                        String p = arr.optString(i, "").trim();
+                        if (!p.isEmpty()) pkgs.add(p);
+                    }
+                } catch (Throwable ignored) { }
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return PkgSafety.checkBatchJson(ctx, pkgs, zh);
+            }
+        });
+    }
+
+    /** arg = "" 下载/更新；"clear" 清除已下载的离线词典（保留内置红线） */
+    @JavascriptInterface
+    public void safetysync(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                if ("clear".equals(arg)) {
+                    return PkgSafety.clear(ctx);
+                }
+                return PkgSafety.download(ctx);
+            }
+        });
+    }
+
+    /** arg = "<lang>|<level>|<offset>|<limit>|<query>"：规则浏览页分页检索 */
+    @JavascriptInterface
+    public void safetybrowse(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                String s = arg == null ? "" : arg;
+                String[] parts = s.split("\\|", 5);
+                boolean zh = parts.length == 0 || !"en".equals(parts[0]);
+                String level = parts.length > 1 ? parts[1] : "";
+                int offset = parts.length > 2 ? parseIntSafe(parts[2], 0) : 0;
+                int limit = parts.length > 3 ? parseIntSafe(parts[3], 60) : 60;
+                String query = parts.length > 4 ? parts[4] : "";
+                return PkgSafety.browseJson(ctx, query, level, offset, limit, zh);
+            }
+        });
+    }
+
+    /** 读取实时充/放电功率（纯系统 API，不跑 shell，无后台常驻） */
+    @JavascriptInterface
+    public void powernow(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return AppOpsPower.readLivePower(ctx).toString();
+            }
+        });
+    }
+
+    private final ExecutorService diagExec = Executors.newSingleThreadExecutor();
+
+    private void dispatchDiag(final int id, final Task task) {
+        diagExec.execute(new Runnable() {
+            @Override
+            public void run() {
+                String json;
+                try {
+                    json = task.run();
+                } catch (Throwable e) {
+                    android.util.Log.w("Bridge", "诊断查询失败: " + e, e);
+                    json = "{\"ok\":false,\"msg\":\"" + e.getMessage() + "\"}";
+                }
+                final String payload = JSONObject.quote(json);
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        web.evaluateJavascript(
+                                "window.__bridgeResult(" + id + "," + payload + ")", null);
+                    }
+                });
+            }
+        });
+    }
+
+    /** 按需读取系统原生耗电大户排行（dumpsys batterystats --charged） */
+    @JavascriptInterface
+    public void powerstats(final int id, final String arg) {
+        dispatchDiag(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return AppOpsPower.powerStatsJson(service, ctx);
+            }
+        });
+    }
+
+    /** arg = "<pkg>"：按需读取单应用后台权限与敏感行为最近调用记录 */
+    @JavascriptInterface
+    public void appops(final int id, final String arg) {
+        dispatchDiag(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return AppOpsPower.appOpsJson(service, ctx, arg == null ? "" : arg.trim());
+            }
+        });
+    }
+
+    /** arg = "<pkg>|<OP>|<1|0>"：切换白名单内单项后台权限并回读确认 */
+    @JavascriptInterface
+    public void setop(final int id, final String arg) {
+        dispatchDiag(id, new Task() {
+            @Override
+            public String run() {
+                String s = arg == null ? "" : arg;
+                String[] parts = s.split("\\|");
+                if (parts.length < 3) return "{\"ok\":false,\"msg\":\"bad_arg\"}";
+                return AppOpsPower.setAppOp(service, parts[0].trim(), parts[1].trim(), "1".equals(parts[2].trim()));
+            }
+        });
+    }
+
+    /** 全局权限审计汇总（按需单次批量 query-op，供「规则与权限 → 权限」页签使用） */
+    @JavascriptInterface
+    public void appopssummary(final int id, final String arg) {
+        dispatchDiag(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return AppOpsPower.appOpsSummaryJson(service, ctx);
+            }
+        });
+    }
+
+    /** 设置页版本号连击三下：导出本应用日志并拉起系统原生文件分享面板（无需 ADB） */
+    @JavascriptInterface
+    public void sharelog(final int id, final String arg) {
+        final boolean zh = !"en".equals(arg);
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return LogShareProvider.exportAndShare(ctx, zh);
+            }
+        });
+    }
+
     /** 6 套图标，顺序与 tools/gen_icon.py 的 SHAPES × COLORS 一致 */
     static final String[] ICON_KEYS = {
             "sq_g", "sq_y", "sq_k",
@@ -4430,5 +4641,6 @@ public class Bridge {
     public void shutdown() {
         worker.shutdownNow();
         heavy.shutdownNow();
+        diagExec.shutdownNow();
     }
 }

@@ -2,8 +2,8 @@
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="302"
-    android:versionName="6.0.2">
+    android:versionCode="310"
+    android:versionName="6.1">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -50,6 +50,14 @@
             android:authorities="com.henry.appmanager.relay"
             android:exported="true"
             android:enabled="true" />
+
+        <!-- 日志导出分享 Provider：exported=false + grantUriPermissions=true，
+             版本号连击三下时把私有缓存日志通过系统原生分享面板交给用户。 -->
+        <provider
+            android:name="com.henry.appmanager.LogShareProvider"
+            android:authorities="com.henry.appmanager.logs"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- 12 个桌面入口：名称 × 图标，同一时间只启用一个 -->
         <activity-alias

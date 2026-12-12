@@ -54,6 +54,8 @@ public class KeepAliveService extends Service {
 
     /** 上次全量刷新拿到的电池段与计数，小刷新时沿用 */
     private JSONObject cachedBattery;
+    private JSONObject cachedLivePower;
+    private String lastPwrPushKey = "";
     private int cachedArchived = -1;
     private int cachedRestricted = -1;
     private int tickCount = 0;
@@ -94,7 +96,7 @@ public class KeepAliveService extends Service {
                     // sForceFull：用户手动点了刷新，本轮必须全量，不看时间间隔
                     boolean full = sForceFull || (lastFullAt == 0) || (now - lastFullAt >= gap);
                     if (sForceFull) sForceFull = false;
-                    refresh(full);
+                    refresh(full, on);
                     if (full) lastFullAt = now;
                     AotKeeper.onBackgroundTick(KeepAliveService.this, service, on);
                     ArchiveShortcut.checkDueDeadlines(KeepAliveService.this);
@@ -256,7 +258,7 @@ public class KeepAliveService extends Service {
         } catch (Throwable ignored) { }
     }
 
-    private void refresh(boolean full) {
+    private void refresh(boolean full, boolean screenOn) {
         // 若仍停在旧版无线 TLS 通道（例如从 5.5.2 升级上来），空闲时静默升成持久 tcpip:5555，
         // 避免无线调试稍后被系统关闭导致整条通道掉线；Shizuku 通道同样在后台预热 5555 保活。
         AdbService.promoteIfWirelessIdle(this);
@@ -282,6 +284,28 @@ public class KeepAliveService extends Service {
                 LIVE_MEM_PCT = s.optDouble("mem_pct", 0);
                 Bridge.pushMem(LIVE_MEM_TOTAL, LIVE_MEM_AVAIL, LIVE_MEM_PCT);
             }
+            // 实时电池功率：仅在亮屏时读一次 BatteryManager（纯本地 API，0 shell）；
+            // 熄屏期间无人查看通知与界面，直接沿用缓存，做到熄屏零新增开销。
+            JSONObject livePwr = cachedLivePower;
+            if (screenOn) {
+                livePwr = AppOpsPower.readLivePower(this);
+                cachedLivePower = livePwr;
+            }
+            boolean hasLivePwr = livePwr != null && livePwr.optBoolean("supported");
+            if (screenOn && hasLivePwr && Bridge.FOREGROUND) {
+                double w = livePwr.optDouble("watts", 0);
+                int ma = livePwr.optInt("current_ma", 0);
+                int mv = livePwr.optInt("voltage_mv", 0);
+                boolean chg = livePwr.optBoolean("charging", false);
+                boolean isFull = livePwr.optBoolean("full", false);
+                int plugged = livePwr.optInt("plugged", 0);
+                double tp = livePwr.optDouble("temp", 0);
+                String key = Math.round(w * 10.0) + "|" + chg + "|" + isFull + "|" + plugged + "|" + Math.round(tp * 10.0);
+                if (!key.equals(lastPwrPushKey)) {
+                    lastPwrPushKey = key;
+                    Bridge.pushPower(w, ma, mv, chg, isFull, plugged, tp);
+                }
+            }
             if (full) {
                 cachedBattery = s.optJSONObject("battery");
                 cachedArchived = s.optInt("archived", -1);
@@ -294,20 +318,37 @@ public class KeepAliveService extends Service {
             if (b == null) {
                 text = "调试未连接";
             } else {
-                // 电池整段都塞进标题行。文案刻意压短：
-                // 原来「电池 良好 · 健康97% · 34℃」在某些机型上宽度不够，
-                // 缩小字号后仍差一个「℃」放不下（实测 400px 宽的通知卡就是这么挤）。
-                // 现在去掉健康词、把「电池健康」连写，`Mine App · 电池健康 97% · 34℃`
-                // 比原来少 5 个字符，小幅度的机型差异也能兜住。
+                // 通知标题行改显实时功率（两字「功率」或「充电」节约空间）：
+                //   · 充电中：`Mine App · 充电 18.5W · 34℃`
+                //   · 放电中：`Mine App · 功率 2.4W · 34℃`
+                //   · 已充满：`Mine App · 充满 0.1W · 34℃`（功率为 0 时 `已充满`）
                 String ht = b.optString("health_text", "");
                 int hpct = b.optInt("health_pct", 0);
-                double temp = b.optDouble("temp", 0);
+                double temp = (livePwr != null && livePwr.optDouble("temp", 0) > 0)
+                        ? livePwr.optDouble("temp", 0)
+                        : b.optDouble("temp", 0);
 
                 StringBuilder head = new StringBuilder();
-                if (hpct > 0) {
+                if (hasLivePwr) {
+                    double absW = Math.abs(livePwr.optDouble("watts", 0));
+                    boolean chg = livePwr.optBoolean("charging", false);
+                    boolean isFull = livePwr.optBoolean("full", false);
+                    boolean plugged = livePwr.optInt("plugged", 0) != 0;
+                    if (chg) {
+                        head.append("充电 ").append(String.format(java.util.Locale.US, "%.1fW", absW));
+                    } else if (isFull && plugged) {
+                        if (absW >= 0.1) {
+                            head.append("充电 ").append(String.format(java.util.Locale.US, "%.1fW", absW));
+                        } else {
+                            head.append("已充满");
+                        }
+                    } else {
+                        head.append("功率 ").append(String.format(java.util.Locale.US, "%.1fW", absW));
+                    }
+                } else if (hpct > 0) {
                     head.append("电池健康 ").append(hpct).append('%');
                 } else if (!ht.isEmpty()) {
-                    head.append("电池").append(ht);      // 读不到百分比时退回文字描述
+                    head.append("电池").append(ht);      // 读不到时退回文字描述
                 }
                 if (temp > 0) {
                     if (head.length() > 0) head.append(" · ");

@@ -98,6 +98,12 @@ fi
   ${LINK_EXTRA[@]+"${LINK_EXTRA[@]}"} \
   --auto-add-overlay
 
+"$BT/aapt2" optimize \
+  --shorten-resource-paths \
+  --collapse-resource-names \
+  --deduplicate-entry-values \
+  -o "$BUILD/base_opt.apk" "$BUILD/base.apk"
+
 echo "== 3. javac =="
 # 剔除已废弃的跨包迁移类（Migrate / ApkPkg / ApkProvider）
 find "$BASE/src/java" -name "*.java" \
@@ -143,9 +149,9 @@ find "$BUILD/classes" -name "*.class" > "$BUILD/classlist.txt"
   @"$BUILD/classlist.txt" \
   ${R8_EXTRA_JARS[@]+"${R8_EXTRA_JARS[@]}"}
 
-echo "== 5. package (Deflate level 9 + resources.arsc/WebP STORED) =="
+echo "== 5. package (Zopfli/Deflate + resources.arsc/WebP STORED) =="
 # 无线配对已重构为纯 Java TLS 1.3（PairTls.java），不再打包 554 KB libpairtls.so
-"$PYTHON" "$BASE/tools/repack_apk.py" "$BUILD/base.apk" "$BUILD/dex/classes.dex" "$BUILD/unsigned.apk"
+"$PYTHON" "$BASE/tools/repack_apk.py" "$BUILD/base_opt.apk" "$BUILD/dex/classes.dex" "$BUILD/unsigned.apk"
 
 echo "== 6. zipalign =="
 "$BT/zipalign" -f -p 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"

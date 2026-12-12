@@ -3,7 +3,8 @@
 
 -allowaccessmodification
 -repackageclasses ''
--keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
+-overloadaggressively
+-keepattributes RuntimeVisibleAnnotations
 
 # 避免 Shizuku JAR 中的可选编译期注解引发告警
 -dontwarn androidx.**
@@ -12,14 +13,16 @@
 -dontwarn rikka.shizuku.**
 -dontwarn rikka.sui.**
 
-# 1. AndroidManifest 声明的全部四大组件（经典版与多通道版）
--keep public class com.henry.appmanager.MainActivity { *; }
--keep public class com.henry.appmanager.LaunchProxyActivity { *; }
--keep public class com.henry.appmanager.KeepAliveService { *; }
--keep public class com.henry.appmanager.BootReceiver { *; }
--keep public class com.henry.appmanager.AdbRecoverJobService { *; }
--keep public class com.henry.appmanager.MineAppAccessibilityService { *; }
--keep public class com.henry.appmanager.RelayProvider { *; }
+# 1. AndroidManifest 声明的全部四大组件（仅保留类名与无参构造，框架覆写方法由 R8 按 android.jar 自动保留，
+#    其余私有方法与字段允许 R8 自由内联、混淆与裁剪，大幅压减 DEX 体积）
+-keep public class com.henry.appmanager.MainActivity { public <init>(); }
+-keep public class com.henry.appmanager.LaunchProxyActivity { public <init>(); }
+-keep public class com.henry.appmanager.KeepAliveService { public <init>(); }
+-keep public class com.henry.appmanager.BootReceiver { public <init>(); }
+-keep public class com.henry.appmanager.AdbRecoverJobService { public <init>(); }
+-keep public class com.henry.appmanager.MineAppAccessibilityService { public <init>(); }
+-keep public class com.henry.appmanager.RelayProvider { public <init>(); }
+-keep public class com.henry.appmanager.LogShareProvider { public <init>(); }
 
 # 2. WebView @JavascriptInterface 入口（必须保留方法名与 RuntimeVisibleAnnotations）
 -keepclassmembers class com.henry.appmanager.Bridge {

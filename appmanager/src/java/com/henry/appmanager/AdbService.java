@@ -1343,6 +1343,11 @@ public class AdbService {
     private String shR(String cmd) throws Exception {        return sh(cmd, 30000, true);
     }
 
+    /** 同包模块（如 AppOpsPower）按需执行诊断查询，走独立重查询连接，不阻塞主列表刷新。 */
+    String shDiag(String cmd, int timeoutMs) throws Exception {
+        return shSlow(cmd, timeoutMs);
+    }
+
     /** 对应早期 Python 服务端的 adb_state：返回 ok / unauthorized / disconnected。 */
     public String state() {
         // Shizuku 通道下没有 ADB 连接是正常的：只要拿到 binder 且已授权就是「可用」，
@@ -1824,6 +1829,7 @@ public class AdbService {
             o.put("design_mah", designMah);
             o.put("design_src", designSrc);
             o.put("design_low", designLow);
+            AppOpsPower.attachLivePower(appCtx, o);
         } catch (Exception ignored) { }
         return o;
     }
@@ -2820,6 +2826,7 @@ public class AdbService {
         } catch (Exception ignored) { }
 
         Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
+        PkgSafety.ensureLoaded(appCtx);
 
         for (String pkg : sortedPkgs) {
             if (pkg.equals(selfPkg)) continue;
@@ -2862,6 +2869,9 @@ public class AdbService {
                 // 桌面索引里没有这个名字 = 桌面上没有它的图标，定位必然失败 → 不显示按钮
                 a.put("in_index", locIndexKeys != null && locIndexKeys.contains(label));
                 a.put("idx_ready", locIndexReady);
+                // 系统包安全等级码（u=红线 / e=谨慎 / a=进阶 / r=推荐），未命中不写字段省体积
+                String safeLvl = PkgSafety.levelOf(appCtx, pkg);
+                if (!safeLvl.isEmpty()) a.put("safe", safeLvl);
             } catch (Exception ignored) { }
             apps.add(a);
         }

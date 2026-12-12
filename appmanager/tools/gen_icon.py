@@ -330,7 +330,14 @@ def legacy_master(shape, color):
 
 def save_webp(img, path, size):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    img.resize((size, size), Image.LANCZOS).save(path, format="WEBP", lossless=True, method=6)
+    im = img.resize((size, size), Image.LANCZOS).convert("RGBA")
+    px = im.load()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            if px[x, y][3] == 0:
+                px[x, y] = (0, 0, 0, 0)
+    im.save(path, format="WEBP", lossless=True, quality=100, method=6)
 
 
 ADAPTIVE = (

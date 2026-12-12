@@ -64,3 +64,18 @@ original licences**; using any of them also requires complying with the original
   no source changes were made.
 - Apache-2.0 is **one-way compatible** with GPL-3.0: Apache-2.0 code may be incorporated into a
   GPL-3.0 project.
+
+---
+
+## 系统应用安全识别词典（`appmanager/tools/gen_pkg_safety.py` 与官网可选下载词典）
+
+MineApp 客户端内置了极简设备感知防变砖红线，同时支持用户在设置页**按需下载**由 `gen_pkg_safety.py` 聚合生成的离线词典（托管于 `www.mineapp.download/rules/`，不打包进 APK）。该词典融合了以下开源项目的数据，保留并遵守各自原始授权：
+
+| 数据源 / Source | 上游 / Upstream | 授权 / Licence | 用途 / Purpose |
+|---|---|---|---|
+| **Universal Android Debloater Next Generation (UAD-ng)** | <https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation> | **GPL-3.0** | `uad_lists.json` 系统包基础安全分级与英文说明 |
+| **TelemetryCleaner** | <https://github.com/Eynnzerr/TelemetryCleaner> | **MIT** | 国产机型运营商自注册/遥测组件补充清单 |
+| **unicanta (Canta fork)** | <https://github.com/303562915/unicanta> | **LGPL-3.0** | `bloat_descriptions.json` 中文说明与维护者核验的分级修正（`bloat_overrides.json`），以及设备感知安全规则设计参考 |
+
+- 上述三项开源协议（GPL-3.0、MIT、LGPL-3.0）均与本仓库 **GPL-3.0** 兼容；本仓库仅按静态词典方式生成并在官网托管只读数据文件，不连接任何第三方遥测或社区后端服务器。
+- All three upstream licences (GPL-3.0, MIT, LGPL-3.0) are compatible with this repository's **GPL-3.0**. Only curated static dictionary data is generated and hosted read-only on `www.mineapp.download`; no third-party telemetry or backend server is contacted.

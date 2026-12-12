@@ -45,8 +45,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="302"
-    android:versionName="6.0.2">
+    android:versionCode="310"
+    android:versionName="6.1">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -93,6 +93,14 @@ __SHIZUKU_APP_BLOCK__
             android:authorities="__RELAY_AUTHORITY__"
             android:exported="true"
             android:enabled="true" />
+
+        <!-- 日志导出分享 Provider：exported=false + grantUriPermissions=true，
+             版本号连击三下时把私有缓存日志通过系统原生分享面板交给用户。 -->
+        <provider
+            android:name="com.henry.appmanager.LogShareProvider"
+            android:authorities="__LOG_AUTHORITY__"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- 12 个桌面入口：名称 × 图标，同一时间只启用一个 -->
 '''
@@ -182,6 +190,7 @@ def main():
     body = body.replace("__SHIZUKU_APP_BLOCK__", SHIZUKU_APP_BLOCK if is_multi else "")
     body = body.replace("__SHIZUKU_AUTHORITY__", pkg + ".shizuku")
     body = body.replace("__RELAY_AUTHORITY__", pkg + ".relay")
+    body = body.replace("__LOG_AUTHORITY__", pkg + ".logs")
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
     print("manifest ok  edition=%s  shizuku=%s  aliases=%d  default=%s" % (
