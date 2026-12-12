@@ -69,6 +69,9 @@ mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" "$BUILD/stage_res" "$BUILD/s
 
 # 仅拷贝必要的手写静态资源（values / xml），杜绝旧版废弃/重复 PNG 混入 APK
 cp -r "$BASE/res/values" "$BUILD/stage_res/values"
+if [ -d "$BASE/res/values-night" ]; then
+  cp -r "$BASE/res/values-night" "$BUILD/stage_res/values-night"
+fi
 cp -r "$BASE/res/xml" "$BUILD/stage_res/xml"
 
 echo "== 0. 生成清单、精简前端与无损 WebP 图标 =="

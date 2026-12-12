@@ -3714,6 +3714,12 @@ public class Bridge {
      * 🔴 不做这一步，深色界面顶上会一直顶一条浅色状态栏（两个版本都有）。
      * 必须在主线程改 WindowInsetsController，所以走 main.post。
      */
+    /** 同步返回当前系统是否处于深色模式（直读 Configuration.uiMode，绕开澎湃 OS 等 ROM 的 WebView prefers-color-scheme 失效问题）。 */
+    @JavascriptInterface
+    public int sysnight() {
+        return MainActivity.isSystemNight(web == null ? null : web.getContext()) ? 1 : 0;
+    }
+
     @JavascriptInterface
     public void setnight(final int id, String arg) {
         final boolean dark = "1".equals(arg) || "dark".equals(arg);

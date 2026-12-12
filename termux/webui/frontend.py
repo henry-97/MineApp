@@ -88,7 +88,10 @@ HTML = r'''<!DOCTYPE html>
 /* 首帧前先套主题，避免闪白 */
 try{
   var _t = localStorage.getItem('theme') || 'auto';
-  var _d = _t === 'dark' || (_t === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var _sn = (typeof Bridge !== 'undefined' && typeof Bridge.sysnight === 'function')
+    ? (Bridge.sysnight() === 1)
+    : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var _d = _t === 'dark' || (_t === 'auto' && _sn);
   if (_d) document.documentElement.className = 'dark';
 }catch(e){}
 </script>
@@ -1848,10 +1851,21 @@ function renderIcons(){
 }
 
 var _mqDark = (window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null);
+var sysNight = null;
+
+function isSysDark(){
+  if (sysNight !== null) return sysNight;
+  try {
+    if (typeof Bridge !== 'undefined' && typeof Bridge.sysnight === 'function'){
+      return Bridge.sysnight() === 1;
+    }
+  } catch (e) { }
+  return !!(_mqDark && _mqDark.matches);
+}
 
 function applyTheme(){
   var dark = themeMode === 'dark'
-    || (themeMode === 'auto' && _mqDark && _mqDark.matches);
+    || (themeMode === 'auto' && isSysDark());
   document.documentElement.classList.toggle('dark', dark);
   // 系统状态栏 / 手势条跟着一起翻。只改页面不管栏的话，深色界面顶上会
   // 一直顶一条浅色状态栏，沉浸感全无（两个版本以前都是这样）。
@@ -1861,6 +1875,12 @@ function applyTheme(){
       .catch(function(){});
   } catch (e) { }
 }
+
+/* 原生层实时推送系统深浅切换（覆盖澎湃 OS / MIUI / ColorOS 等 ROM 的 WebView 媒体查询失效场景） */
+window.__onSysNight = function(n){
+  sysNight = !!n;
+  if (themeMode === 'auto') applyTheme();
+};
 
 /* 「跟随系统」时用户在系统设置里切了深色，页面和状态栏要立刻跟上 */
 if (_mqDark) {

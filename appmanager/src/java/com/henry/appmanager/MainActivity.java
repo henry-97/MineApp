@@ -78,7 +78,8 @@ public class MainActivity extends Activity {
         prepareEdgeToEdge();
 
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor(PAGE_BG));
+        boolean initNight = isSystemNight(this);
+        web.setBackgroundColor(Color.parseColor(initNight ? "#141413" : PAGE_BG));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -109,6 +110,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 injectInsets();
+                pushSystemNight(isSystemNight(MainActivity.this));
             }
 
             /**
@@ -185,8 +187,8 @@ public class MainActivity extends Activity {
         setContentView(web, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // decorView 已挂载，此时才能安全设置系统栏外观。
-        // 先按浅色铺底；前端 applyTheme() 会在脚本跑起来后立刻纠正（深色主题会调 setnight）。
-        applyBarAppearance(getWindow(), false);
+        // 按当前系统深浅模式铺底；前端 applyTheme() 会按用户显式主题设置再精确同步。
+        applyBarAppearance(getWindow(), initNight);
         web.loadUrl("file:///android_asset/index.html");
 
         // 应用装/卸/更新后，AOT 记录会因 versionCode 变化而失效 —— 主动重拉一次，
@@ -446,10 +448,46 @@ public class MainActivity extends Activity {
      * 前台状态同步给 Bridge：只有在前台才往 WebView 推实时内存。
      * 后台时界面不可见，推过去只是空跑；通知栏由 Service 自己 notify，不受影响。
      */
+    static boolean isSystemNightConfig(android.content.res.Configuration cfg) {
+        if (cfg == null) return false;
+        return (cfg.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    static boolean isSystemNight(android.content.Context ctx) {
+        if (ctx == null) return false;
+        try {
+            return isSystemNightConfig(ctx.getResources().getConfiguration());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void pushSystemNight(final boolean dark) {
+        if (web == null) return;
+        web.post(new Runnable() {
+            @Override public void run() {
+                if (web == null) return;
+                try {
+                    web.evaluateJavascript(
+                            "window.__onSysNight&&window.__onSysNight(" + (dark ? "1" : "0") + ")",
+                            null);
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        pushSystemNight(isSystemNightConfig(newConfig));
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         Bridge.FOREGROUND = true;
+        pushSystemNight(isSystemNight(this));
         ArchiveShortcut.onHostActivityResumed();
         // 批量建标期间系统确认弹窗关闭会频繁触发 onResume，此时跳过整表刷新避免干扰队列
         if (ArchiveShortcut.isPinningBatch()) return;

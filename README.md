@@ -9,7 +9,7 @@
 <h1 align="center">Mine App · 应用管理器</h1>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-6.2-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-6.2.1-0F6E56">
   <img alt="APK" src="https://img.shields.io/badge/APK-201%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
@@ -215,8 +215,8 @@ App 内置精简 ADB 客户端，用私有目录里的 RSA 密钥完成认证，
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（首选推荐）** | `com.henry.appmanager`<br>`MineApp-6.2.apk` | 纯无线 ADB / 本地 ADB 通道，无任何外部依赖；**授权保持经过反复压力测试，运行最稳定**，重启不丢限制，且**安装包体积最小** | **绝大多数用户（默认首选）**，追求省心耐用与极致轻量 |
-| **多通道版（独立兼容版）** | `com.henry.appmanager.multi`<br>`MineApp-6.2-multi.apk` | 作为独立兼容版本发布：在完整保留无线 ADB 通道的同时，额外兼容 **Shizuku 授权** 与 **Root 授权**，安装包体积稍大 | 已 Root 或日常习惯使用 Shizuku 授权的用户，可按各自习惯灵活切换 |
+| **经典版（首选推荐）** | `com.henry.appmanager`<br>`MineApp-6.2.1.apk` | 纯无线 ADB / 本地 ADB 通道，无任何外部依赖；**授权保持经过反复压力测试，运行最稳定**，重启不丢限制，且**安装包体积最小** | **绝大多数用户（默认首选）**，追求省心耐用与极致轻量 |
+| **多通道版（独立兼容版）** | `com.henry.appmanager.multi`<br>`MineApp-6.2.1-multi.apk` | 作为独立兼容版本发布：在完整保留无线 ADB 通道的同时，额外兼容 **Shizuku 授权** 与 **Root 授权**，安装包体积稍大 | 已 Root 或日常习惯使用 Shizuku 授权的用户，可按各自习惯灵活切换 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。

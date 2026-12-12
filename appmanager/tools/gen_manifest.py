@@ -45,8 +45,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="320"
-    android:versionName="6.2">
+    android:versionCode="321"
+    android:versionName="6.2.1">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -67,13 +67,13 @@ __SHIZUKU_PERM__
         android:label="Mine App"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/AppTheme"
         android:allowBackup="false">
 __SHIZUKU_APP_BLOCK__
         <activity
             android:name="com.henry.appmanager.MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
         <!-- 归档快捷方式（「建标」）的透明中转页：点击后按原归档方式临时还原并拉起应用，
              不进最近任务、不闪现主界面；全限定类名兼容多通道版 rename-manifest-package。 -->
