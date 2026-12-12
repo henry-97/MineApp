@@ -6,7 +6,6 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -34,6 +33,8 @@ public class MainActivity extends Activity {
     private android.content.BroadcastReceiver pkgReceiver;
     private AdbService service;
     private Bridge bridge;
+    /** Android 13+ 系统返回手势回调（兼容 targetSdk=35 预测性返回，不退出 App 而是逐层收起弹层） */
+    private Object backCallback;
 
     /** 正式版（无 android:debuggable）返回 false：WebView 远程调试与 JS 日志都据此关闭 */
     private boolean isDebuggable() {
@@ -213,7 +214,45 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) { }
 
+        registerSystemBack();
         startKeepAlive();
+    }
+
+    private void registerSystemBack() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                android.window.OnBackInvokedCallback cb = new android.window.OnBackInvokedCallback() {
+                    @Override
+                    public void onBackInvoked() {
+                        handleBack();
+                    }
+                };
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+                backCallback = cb;
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private void handleBack() {
+        if (web == null) {
+            finish();
+            return;
+        }
+        if (web.canGoBack()) {
+            web.goBack();
+            return;
+        }
+        web.evaluateJavascript(
+                "(typeof window.__onBack === 'function') ? window.__onBack() : 'exit'",
+                new android.webkit.ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String v) {
+                        if (!"\"handled\"".equals(v)) {
+                            finish();
+                        }
+                    }
+                });
     }
 
     /**
@@ -398,12 +437,9 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && web != null && web.canGoBack()) {
-            web.goBack();
-            return true;
-        }
-        return super.onKeyDown(keyCode, event);
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleBack();
     }
 
     /**
@@ -440,6 +476,13 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                        (android.window.OnBackInvokedCallback) backCallback);
+            } catch (Throwable ignored) { }
+            backCallback = null;
+        }
         if (pkgReceiver != null) {
             try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) { }
             pkgReceiver = null;

@@ -373,6 +373,16 @@ html.dark .sf-ref{color:#fbbf24}
 .sf-adv{font-size:12.5px;line-height:1.55;padding:8px 10px;border-radius:9px;background:var(--bg);color:var(--ink2);margin-bottom:8px;overflow-wrap:anywhere;word-break:break-word}
 .sf-adv.u{background:var(--redbg);color:var(--red)}
 .sf-src{font-size:11.5px;line-height:1.55;color:var(--ink3);overflow-wrap:anywhere;word-break:break-word}
+.fb-lv{display:flex;gap:6px;margin:8px 0 10px}
+.fb-lv button{flex:1;min-height:30px;padding:0 4px;font-size:12.5px;border-radius:8px;
+background:var(--bg);color:var(--ink2);border:0.5px solid var(--line)}
+.fb-lv button.on{background:#0f6e56;color:#fff;border-color:#0f6e56}
+.fb-ta{width:100%;min-height:94px;padding:10px 12px;border-radius:10px;border:0.5px solid var(--line);
+background:var(--bg);color:var(--ink);font-size:14px;line-height:1.55;font-family:inherit;
+resize:none;outline:none;box-sizing:border-box}
+.fb-ta:focus{border-color:#0f6e56}
+.fb-ta::placeholder{color:var(--ink3)}
+.fb-note{font-size:11.5px;line-height:1.5;color:var(--ink3);margin-top:8px}
 .rules-tabs{display:inline-flex;align-items:center;padding:2px;border-radius:10px;
 background:var(--card);border:0.5px solid var(--line);gap:2px;flex:none;margin-left:8px}
 .rules-tabs .rtab{border:0;background:transparent;color:var(--ink2);font-size:13px;font-weight:500;
@@ -1165,9 +1175,21 @@ var I18N = {
     sfSrcIme: '来源：本机实时保护（当前默认输入法）',
     sfSrcBuiltin: '来源：内置防变砖红线（离线生效）',
     sfSrcDict: '来源：可选离线词典（UAD-ng / TelemetryCleaner）',
+    sfSrcUnknown: '来源：暂未收录',
     sfSrcTail: '，仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理',
     sfRefBadge: '(仅供参考)',
     sfEmpty: '暂无详细说明。',
+    sfUnlistedTitle: '暂未收录',
+    sfUnlistedDesc: '该应用暂未收录，如有相关信息，欢迎反馈',
+    sfFbBtn: '反馈', sfFbTitle: '反馈应用信息',
+    sfFbLvLabel: '建议分级（可选）：',
+    sfFbPh: '请填写这个包卸载或归档后，会影响什么功能（例如：停用后无法打开系统相册、无明显影响等）',
+    sfFbNote: '提交至官网（feedback.mineapp.download），仅含包名、机型/ROM 类别与你填写的说明，不含个人隐私。',
+    sfFbSubmit: '提交', sfFbSending: '提交中…',
+    sfFbShort: '请至少填写 2 个字的功能影响说明',
+    sfFbOk: '感谢反馈！已提交至官网审核',
+    sfFbLimit: '提交过于频繁，请稍后再试',
+    sfFbFail: '提交失败：{m}',
     rulesBtn: '规则', rulesTitle: '规则与权限', rulesSearchPh: '搜索包名或中文/英文说明',
     rulesTabRules: '规则', rulesTabPerms: '权限',
     rulesAll: '全部', rulesEmpty: '没有匹配的规则', rulesMore: '上滑加载更多…',
@@ -1495,9 +1517,21 @@ var I18N = {
     sfSrcIme: 'Source: Live device guard (active default IME)',
     sfSrcBuiltin: 'Source: Built-in anti-brick redlines (offline)',
     sfSrcDict: 'Source: Optional offline DB (UAD-ng / TelemetryCleaner)',
+    sfSrcUnknown: 'Source: Not yet listed',
     sfSrcTail: '. Reference only — improper ADB management risks data loss; verify carefully before proceeding.',
     sfRefBadge: '(Reference only)',
     sfEmpty: 'No detailed description available.',
+    sfUnlistedTitle: 'Unlisted Package',
+    sfUnlistedDesc: 'Not yet listed in the safety DB. If you know what this package does, feedback is welcome.',
+    sfFbBtn: 'Feedback', sfFbTitle: 'Report Package Info',
+    sfFbLvLabel: 'Suggested level (optional):',
+    sfFbPh: 'What breaks or works fine after disabling/archiving this package?',
+    sfFbNote: 'Sent to feedback.mineapp.download with package name, device/ROM type, and your note only (no personal data).',
+    sfFbSubmit: 'Submit', sfFbSending: 'Sending…',
+    sfFbShort: 'Please enter at least 2 characters describing the impact',
+    sfFbOk: 'Thanks! Feedback submitted to MineApp',
+    sfFbLimit: 'Too many submissions — please wait a moment',
+    sfFbFail: 'Submission failed: {m}',
     rulesBtn: 'Rules', rulesTitle: 'Rules & Perms', rulesSearchPh: 'Search package or description',
     rulesTabRules: 'Rules', rulesTabPerms: 'Perms',
     rulesAll: 'All', rulesEmpty: 'No matching rules', rulesMore: 'Scroll for more…',
@@ -2296,6 +2330,10 @@ function askConfirm(msg, onOk, opt){
     box.style.display = 'none';
   }
   cancel.style.display = '';
+  cancel.style.flex = '';
+  ok.style.flex = '';
+  ok.disabled = false;
+  cancel.disabled = false;
   ok.textContent = T('confirm');
   m.classList.add('show');
   ok.onclick = function(){
@@ -2312,9 +2350,15 @@ function askConfirm(msg, onOk, opt){
 function askInfo(html){
   var m = document.getElementById('modal');
   document.getElementById('modal-msg').innerHTML = html;
-  document.getElementById('modal-cancel').style.display = 'none';
-  document.getElementById('modal-cancel').textContent = T('cancel');
+  var cancel = document.getElementById('modal-cancel');
+  cancel.style.display = 'none';
+  cancel.style.flex = '';
+  cancel.disabled = false;
+  cancel.textContent = T('cancel');
+  document.getElementById('modal-opt').style.display = 'none';
   var ok = document.getElementById('modal-ok');
+  ok.style.flex = '';
+  ok.disabled = false;
   ok.textContent = T('ok');
   m.classList.add('show');
   ok.onclick = function(){ m.classList.remove('show'); };
@@ -2529,11 +2573,11 @@ function sysTag(a){
   return a.system ? '<span class="tag sys">' + T('tagSystem') + '</span>' : '';
 }
 
-/* 安全分级徽标：仅在命中内置红线或已下载词典时出现，点击看详细中文/英文解释 */
+/* 安全分级徽标：已收录按分级显示；暂未收录的应用统一显示「谨慎」标签，点击查看并可反馈 */
 var SF_KEY = {u: 'sfU', e: 'sfE', a: 'sfA', r: 'sfR'};
 function safeTag(a){
-  var lv = a && a.safe;
-  if (!lv || !SF_KEY[lv]) return '';
+  if (!a || !a.pkg) return '';
+  var lv = (a.safe && SF_KEY[a.safe]) ? a.safe : 'e';
   return '<span class="tag sf sf-' + lv + '" data-safe="' + escHtml(a.pkg) + '" role="button">'
        + T(SF_KEY[lv]) + '</span>';
 }
@@ -2799,6 +2843,81 @@ function openRules(){
 function closeRules(){
   document.getElementById('rules').classList.remove('show');
 }
+function openRuleFeedback(pkg, title, curLevel){
+  var picked = (curLevel && SF_KEY[curLevel]) ? curLevel : '';
+  var m = document.getElementById('modal');
+  var msg = document.getElementById('modal-msg');
+  var cancel = document.getElementById('modal-cancel');
+  var ok = document.getElementById('modal-ok');
+  document.getElementById('modal-opt').style.display = 'none';
+  msg.innerHTML =
+    '<div class="info-title" style="margin:0 0 4px">' + T('sfFbTitle') + '</div>'
+    + '<div class="sf-pkg" style="margin-bottom:8px"><span class="sf-pkg-id">' + escHtml(title)
+    + (title !== pkg ? ' · ' + escHtml(pkg) : '') + '</span></div>'
+    + '<div style="font-size:12px;color:var(--ink2)">' + T('sfFbLvLabel') + '</div>'
+    + '<div class="fb-lv" id="fbLvBar">'
+    +   '<button type="button" data-fblv="u">' + T('sfU') + '</button>'
+    +   '<button type="button" data-fblv="e">' + T('sfE') + '</button>'
+    +   '<button type="button" data-fblv="a">' + T('sfA') + '</button>'
+    +   '<button type="button" data-fblv="r">' + T('sfR') + '</button>'
+    + '</div>'
+    + '<textarea class="fb-ta" id="fbText" rows="4" maxlength="400" placeholder="' + escHtml(T('sfFbPh')) + '"></textarea>'
+    + '<div class="fb-note">' + T('sfFbNote') + '</div>';
+  var bar = document.getElementById('fbLvBar');
+  function syncLv(){
+    var bs = bar ? bar.querySelectorAll('[data-fblv]') : [];
+    for (var i = 0; i < bs.length; i++){
+      bs[i].classList.toggle('on', bs[i].getAttribute('data-fblv') === picked);
+    }
+  }
+  syncLv();
+  if (bar) bar.onclick = function(e){
+    var b = e.target.closest('[data-fblv]');
+    if (!b) return;
+    var v = b.getAttribute('data-fblv');
+    picked = (picked === v) ? '' : v;
+    syncLv();
+  };
+  cancel.style.display = '';
+  cancel.style.flex = '1';
+  cancel.disabled = false;
+  cancel.textContent = T('cancel');
+  ok.style.flex = '2';
+  ok.disabled = false;
+  ok.textContent = T('sfFbSubmit');
+  m.classList.add('show');
+  cancel.onclick = function(){ m.classList.remove('show'); };
+  ok.onclick = function(){
+    var ta = document.getElementById('fbText');
+    var note = ta ? ta.value.trim() : '';
+    if (note.length < 2){ toast(T('sfFbShort')); return; }
+    ok.disabled = true;
+    cancel.disabled = true;
+    ok.textContent = T('sfFbSending');
+    fetch('/api/safetyfeedback', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({pkg: pkg, label: title, level: picked, note: note, lang: lang() === 'en' ? 'en' : 'zh'})})
+      .then(function(r){ return r.json(); })
+      .then(function(res){
+        ok.disabled = false;
+        cancel.disabled = false;
+        ok.textContent = T('sfFbSubmit');
+        if (res && res.ok){
+          m.classList.remove('show');
+          toast(T('sfFbOk'), 3200);
+        } else {
+          var em = (res && res.msg === 'rate_limited') ? T('sfFbLimit')
+                 : T2('sfFbFail', {m: (res && res.msg) || T('tUnknown')});
+          toast(em, 3600);
+        }
+      })
+      .catch(function(err){
+        ok.disabled = false;
+        cancel.disabled = false;
+        ok.textContent = T('sfFbSubmit');
+        toast(T2('sfFbFail', {m: String(err)}), 3600);
+      });
+  };
+}
 function openSafetyInfo(pkg){
   var app = null;
   for (var i = 0; i < apps.length; i++){ if (apps[i].pkg === pkg){ app = apps[i]; break; } }
@@ -2807,10 +2926,13 @@ function openSafetyInfo(pkg){
         body: JSON.stringify({pkg: pkg, lang: lang() === 'en' ? 'en' : 'zh'})})
     .then(function(r){ return r.json(); })
     .then(function(d){
-      if (!d || !d.ok || !d.level){ toast(T('sfEmpty')); return; }
-      var lv = d.level;
+      var hasLevel = !!(d && d.ok && d.level && SF_KEY[d.level]);
+      var lv = hasLevel ? d.level : 'e';
       var up = lv.toUpperCase();
-      var srcKey = d.source === 'runtime_home' ? 'sfSrcHome'
+      var lvTitle = hasLevel ? T('sfTitle' + up) : T('sfUnlistedTitle');
+      var desc = hasLevel ? (d.desc || T('sfEmpty')) : T('sfUnlistedDesc');
+      var srcKey = !hasLevel ? 'sfSrcUnknown'
+                 : d.source === 'runtime_home' ? 'sfSrcHome'
                  : d.source === 'runtime_ime' ? 'sfSrcIme'
                  : d.source === 'builtin' ? 'sfSrcBuiltin' : 'sfSrcDict';
       askInfo(
@@ -2822,11 +2944,19 @@ function openSafetyInfo(pkg){
         + '<span class="sf-ref">' + T('sfRefBadge') + '</span>'
         + '</div>'
         + '<div class="sf-pkg"><span class="sf-pkg-id">' + escHtml(pkg) + '</span>'
-        +   '<span class="sf-pkg-lv">· ' + T('sfTitle' + up) + '</span></div>'
-        + '<div class="sf-desc">' + escHtml(d.desc || T('sfEmpty')) + '</div>'
+        +   '<span class="sf-pkg-lv">· ' + lvTitle + '</span></div>'
+        + '<div class="sf-desc">' + escHtml(desc) + '</div>'
         + '<div class="sf-adv' + (lv === 'u' ? ' u' : '') + '">' + T('sfAdv' + up) + '</div>'
         + '<div class="sf-src">' + T(srcKey) + T('sfSrcTail') + '</div>'
       );
+      // 「知道了」左侧加「反馈」按钮，长度比例 1:2（比「知道了」小一倍）
+      var cancel = document.getElementById('modal-cancel');
+      var ok = document.getElementById('modal-ok');
+      cancel.style.display = '';
+      cancel.style.flex = '1';
+      cancel.textContent = T('sfFbBtn');
+      ok.style.flex = '2';
+      cancel.onclick = function(){ openRuleFeedback(pkg, title, hasLevel ? lv : ''); };
     })
     .catch(function(){ toast(T('tUnknown')); });
 }
@@ -5700,6 +5830,31 @@ if (!HAS_BRIDGE) {
     if (el) el.style.display = 'none';
   });
 }
+/* 系统返回手势 / 返回键：按视觉层级由顶到底逐层关闭弹层与子页，仅在干净主界面才退出 App */
+window.__onBack = function(){
+  var rk = document.getElementById('risk');
+  if (rk && rk.classList.contains('show')) return 'exit';
+  var md = document.getElementById('modal');
+  if (md && md.classList.contains('show')){ md.classList.remove('show'); return 'handled'; }
+  var al = document.getElementById('alert');
+  if (al && al.classList.contains('show')){ al.classList.remove('show'); return 'handled'; }
+  var rl = document.getElementById('rules');
+  if (rl && rl.classList.contains('show')){ closeRules(); return 'handled'; }
+  var ry = document.getElementById('relay');
+  if (ry && ry.classList.contains('show')){ closeRelay(); return 'handled'; }
+  var hs = document.getElementById('history');
+  if (hs && hs.classList.contains('show')){ closeHistory(); return 'handled'; }
+  var ml = document.getElementById('millet');
+  if (ml && ml.classList.contains('show')){ ml.classList.remove('show'); return 'handled'; }
+  var tn = document.getElementById('tune');
+  if (tn && tn.classList.contains('show')){ tn.classList.remove('show'); return 'handled'; }
+  var st = document.getElementById('settings');
+  if (st && st.classList.contains('show')){ closeSettings(); return 'handled'; }
+  var q = document.getElementById('q');
+  if (q && q.value){ q.value = ''; render(); return 'handled'; }
+  return 'exit';
+};
+
 window.load = load;
 if (HAS_BRIDGE) loadSafetyStatus();
 load();

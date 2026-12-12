@@ -53,6 +53,7 @@ public final class PkgSafety {
 
     private static final String TAG = "PkgSafety";
     private static final String BASE_URL = "https://www.mineapp.download/rules/";
+    private static final String FEEDBACK_URL = "https://feedback.mineapp.download/v1/rule";
     private static final String META_NAME = "pkg-safety-meta.json";
     private static final String DATA_NAME = "pkg-safety-v1.json.gz";
     private static final String PREF_NAME = "pkg_safety";
@@ -686,6 +687,84 @@ public final class PkgSafety {
             return o.toString();
         } catch (Throwable t) {
             return "{\"ok\":false}";
+        }
+    }
+
+    /** 用户主动提交某包的卸载/归档影响反馈至官网 feedback.mineapp.download（纯按需单次 POST，零后台开销）。 */
+    public static String submitFeedback(Context ctx, String pkg, String label,
+                                        String level, String note, String lang) {
+        JSONObject o = new JSONObject();
+        HttpURLConnection c = null;
+        try {
+            String p = pkg == null ? "" : pkg.trim();
+            String n = note == null ? "" : note.trim();
+            String lv = level == null ? "" : level.trim().toLowerCase(Locale.US);
+            if (p.length() < 2 || n.length() < 2) {
+                o.put("ok", false);
+                o.put("msg", "note_too_short");
+                return o.toString();
+            }
+            if (!"u".equals(lv) && !"e".equals(lv) && !"a".equals(lv) && !"r".equals(lv)) lv = "";
+            String appVer = "";
+            if (ctx != null) {
+                try {
+                    appVer = ctx.getPackageManager()
+                            .getPackageInfo(ctx.getPackageName(), 0).versionName;
+                } catch (Throwable ignored) { }
+            }
+            JSONObject body = new JSONObject();
+            body.put("pkg", p);
+            body.put("label", label == null ? "" : label.trim());
+            body.put("level", lv);
+            body.put("note", n.length() > 450 ? n.substring(0, 450) : n);
+            body.put("rom", detectRom());
+            body.put("brand", detectBrand());
+            body.put("model", Build.MODEL == null ? "" : Build.MODEL.trim());
+            body.put("sdk", Build.VERSION.SDK_INT);
+            body.put("app_ver", appVer == null ? "" : appVer);
+            body.put("lang", "en".equals(lang) ? "en" : "zh");
+
+            byte[] payload = body.toString().getBytes("UTF-8");
+            c = (HttpURLConnection) new URL(FEEDBACK_URL).openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(12000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            c.setRequestProperty("User-Agent", "MineApp");
+            c.getOutputStream().write(payload);
+            c.getOutputStream().flush();
+
+            int code = c.getResponseCode();
+            InputStream in = (code >= 200 && code < 400) ? c.getInputStream() : c.getErrorStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            if (in != null) {
+                byte[] buf = new byte[4096];
+                int r;
+                while ((r = in.read(buf)) > 0 && bos.size() < 16384) bos.write(buf, 0, r);
+                in.close();
+            }
+            String respText = new String(bos.toByteArray(), "UTF-8");
+            if (code == 200) {
+                try {
+                    JSONObject res = new JSONObject(respText);
+                    if (res.optBoolean("ok")) return res.toString();
+                } catch (Throwable ignored) { }
+                o.put("ok", true);
+                return o.toString();
+            }
+            o.put("ok", false);
+            o.put("code", code);
+            o.put("msg", code == 429 ? "rate_limited" : ("HTTP " + code));
+            return o.toString();
+        } catch (Throwable t) {
+            try {
+                o.put("ok", false);
+                o.put("msg", t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+            } catch (Throwable ignored) { }
+            return o.toString();
+        } finally {
+            if (c != null) c.disconnect();
         }
     }
 

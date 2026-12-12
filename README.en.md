@@ -9,8 +9,8 @@
 <h1 align="center">Mine App · App Manager</h1>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-6.1-0F6E56">
-  <img alt="APK" src="https://img.shields.io/badge/APK-197%20KB-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-6.2-0F6E56">
+  <img alt="APK" src="https://img.shields.io/badge/APK-201%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-0F6E56">
@@ -22,7 +22,7 @@
 
 > **Mine App is a featherweight Android app manager that brings sluggish devices back to life — without root or heavy frameworks.**
 >
-> - **Zero Bloat, Zero Dependencies**: No third-party libraries whatsoever — AndroidX included. Built purely on platform APIs and a pure-Java RFC 8446 TLS 1.3 client: **197 KB Classic Edition (213 KB Multi-Channel), 0 native `.so` libraries, 16 APK entries**, and under 10 MB total on-device footprint. No Gradle on the build side, no root, no resident Shizuku.
+> - **Zero Bloat, Zero Dependencies**: No third-party libraries whatsoever — AndroidX included. Built purely on platform APIs and a pure-Java RFC 8446 TLS 1.3 client: **201 KB Classic Edition (217 KB Multi-Channel), 0 native `.so` libraries, 16 APK entries**, and under 10 MB total on-device footprint. No Gradle on the build side, no root, no resident Shizuku.
 > - **Zero-PC Wireless Auto-Pairing & Boot Auto-Recover**: On Android 11+, Mine App pairs Wireless debugging right on the phone in ~6–7 seconds and promotes it to a persistent local `127.0.0.1:5555` channel. Enable **Boot Auto-Recover** and the channel restores automatically (~2 s) once Wi-Fi connects after a reboot, with zero idle drain outdoors.
 > - **Restrictions survive a reboot**: **set it once, and it's permanent**. Archive and restrict are written into system state, so they **stay in effect after the phone reboots** — even if ADB has not reconnected yet.
 > - **Faster, Lighter & Quieter**: Pair Archive + **Home-Screen Archive Shortcuts** (auto re-archive after 30 s default), 3-step deep Restrictions, and a rootless **Cached Apps Freezer** toggle. **Dynamic Zero-Event Accessibility** stays at `eventTypes = 0` 99.9% of the time (no privacy-log spam); RAM polling uses system APIs with zero shell forks in 45 s background tests.
@@ -48,7 +48,7 @@ The app ships a minimal ADB client, authenticates with an RSA key kept in its pr
 
 **After that the PC is completely out of the picture** — archiving, home-screen archive shortcuts, deep restrictions, Cached Apps Freezer toggle, AOT compilation, and performance profiles all happen on the phone. Even before re-connecting after a reboot, every archive and restriction remains active in Android system state.
 
-**One app, and that is the whole setup.** Just **197 KB** for Classic Edition (**213 KB** for Multi-Channel) with zero third-party dependencies and zero native `.so` libraries: no Shizuku, no Ice Box, no Hail, no third-party daemon — just one ongoing notification showing battery and memory.
+**One app, and that is the whole setup.** Just **201 KB** for Classic Edition (**217 KB** for Multi-Channel) with zero third-party dependencies and zero native `.so` libraries: no Shizuku, no Ice Box, no Hail, no third-party daemon — just one ongoing notification showing battery and memory.
 
 <p align="center">
   <img src="docs/main-en.jpg" width="320" alt="Main screen">
@@ -100,7 +100,7 @@ screen off.**
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **197 KB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **201 KB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -121,7 +121,7 @@ screen off.**
 | Feature | What it does |
 |---|---|
 | **On-device wireless pairing & Boot Auto-Recover** (6.0) | Pure-Java RFC 8446 TLS 1.3 pairing (64–101 ms, 0 `.so`) pairs Android 11+ Wireless debugging in ~6–7 s and promotes to persistent `127.0.0.1:5555`; optional Boot Auto-Recover restores `5555` once Wi-Fi connects after reboot, zero idle drain outdoors |
-| **Anti-brick redlines & optional 5,411-entry DB** (6.1) | Built-in live Home/IME guard + cross-ROM anti-brick redlines (offline), plus an optional on-demand 460 KB bilingual DB from `mineapp.download` (SHA-256 verified, zero telemetry); batch actions automatically offer a one-tap "Skip risky items" guard |
+| **Anti-brick redlines, DB & feedback** (6.1–6.2) | Built-in live Home/IME guard + cross-ROM anti-brick redlines (offline), plus an optional on-demand 460 KB bilingual DB (SHA-256 verified, zero telemetry); unlisted packages show Caution with one-tap in-app feedback, and full Android 8–17 system back-gesture navigation closes overlays layer by layer |
 | **Live battery power & drain ranking** (6.1) | Native `BatteryManager` live power readout (0 shell, skipped when screen is off) shown beside temperature and in the notification (`Power / Chg / Full`); Battery modal adds a ~0.6 s on-demand per-app power drain ranking |
 | **AppOps controls & activity timeline** (6.1) | Tap inline **Perms** to toggle 5 background/wake ops and audit recent sensitive access; the **Rules & Perms → Perms** tab reads `dumpsys appops` on demand (~0.6 s, zero background cost) for a newest-first device-wide access/block timeline |
 | **Archive (freeze)** | `pm disable-user` — the app never runs, disappears from recents, and its **launcher icon disappears entirely** (MIUI / HyperOS doesn't render a greyed-out state) |
@@ -231,8 +231,8 @@ screen off.**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic Edition (Recommended)** | `com.henry.appmanager`<br>`MineApp-6.1.apk` | Pure Wireless ADB / Local ADB with zero external dependencies; **stress-tested authorization stability**, restrictions survive reboots, and **smallest APK footprint** | **Most users (default choice)** looking for maximum stability and minimal size |
-| **Multi-Channel Edition (Compatibility Build)** | `com.henry.appmanager.multi`<br>`MineApp-6.1-multi.apk` | Shipped as a dedicated compatibility edition: keeps Wireless ADB while adding **Shizuku** and **Root** authorization support (slightly larger APK) | Users who already run **Root** or prefer **Shizuku** and want to stick with their existing workflow |
+| **Classic Edition (Recommended)** | `com.henry.appmanager`<br>`MineApp-6.2.apk` | Pure Wireless ADB / Local ADB with zero external dependencies; **stress-tested authorization stability**, restrictions survive reboots, and **smallest APK footprint** | **Most users (default choice)** looking for maximum stability and minimal size |
+| **Multi-Channel Edition (Compatibility Build)** | `com.henry.appmanager.multi`<br>`MineApp-6.2-multi.apk` | Shipped as a dedicated compatibility edition: keeps Wireless ADB while adding **Shizuku** and **Root** authorization support (slightly larger APK) | Users who already run **Root** or prefer **Shizuku** and want to stick with their existing workflow |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).

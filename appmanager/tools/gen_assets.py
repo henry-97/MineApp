@@ -108,6 +108,7 @@ SHIM = r"""
     else if (path === '/api/safetycheck') p = call('safetycheck', (body.lang || 'zh') + '|' + pkgs);
     else if (path === '/api/safetysync') p = call('safetysync', body.clear ? 'clear' : '');
     else if (path === '/api/safetybrowse') p = call('safetybrowse', (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
+    else if (path === '/api/safetyfeedback') p = call('safetyfeedback', JSON.stringify(body || {}));
     else if (path === '/api/powernow') p = call('powernow', '');
     else if (path === '/api/powerstats') p = call('powerstats', '');
     else if (path === '/api/appops') p = call('appops', String(body.pkg || ''));

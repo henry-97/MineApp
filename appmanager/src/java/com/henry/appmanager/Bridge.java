@@ -4499,6 +4499,29 @@ public class Bridge {
         });
     }
 
+    /** arg = JSON {pkg,label,level,note,lang}：提交应用规则反馈至官网 feedback.mineapp.download */
+    @JavascriptInterface
+    public void safetyfeedback(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                try {
+                    android.content.Context ctx = web == null ? null : web.getContext();
+                    JSONObject j = new JSONObject(arg == null ? "{}" : arg);
+                    return PkgSafety.submitFeedback(
+                            ctx,
+                            j.optString("pkg", ""),
+                            j.optString("label", ""),
+                            j.optString("level", ""),
+                            j.optString("note", ""),
+                            j.optString("lang", "zh"));
+                } catch (Throwable t) {
+                    return "{\"ok\":false,\"msg\":\"bad_arg\"}";
+                }
+            }
+        });
+    }
+
     /** 设置页版本号连击三下：导出本应用日志并拉起系统原生文件分享面板（无需 ADB） */
     @JavascriptInterface
     public void sharelog(final int id, final String arg) {
