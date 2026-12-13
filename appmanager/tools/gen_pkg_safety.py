@@ -10,7 +10,8 @@ Data sources (all GPL-3.0 compatible; attributed in THIRD-PARTY-NOTICES.md):
      (Unverified auto-merged community votes are intentionally excluded.)
 
 Outputs into --out-dir (default: D:/deepcode_default/Codex_alt/.codex/tmp/MineApp_web_staging/rules):
-  - pkg-safety-v1.json.gz : compact gzip-9 JSON {"v":1,"updated":"YYYY-MM-DD","count":N,"p":{pkg:[lvl,zh,en]}}
+  - pkg-safety-v1.json.gz : compact gzip-9 JSON
+    {"v":1,"updated":"YYYY-MM-DD","count":N,"p":{pkg:[lvl,zh,en,source]}}
   - pkg-safety-meta.json  : small metadata JSON with sha256, bytes, count, updated
 """
 from __future__ import annotations
@@ -46,6 +47,10 @@ LEVEL_MAP = {
     "expert": "e",
     "unsafe": "u",
 }
+
+DAU_SEED_PATH = Path(__file__).with_name("dau_active2000.json")
+DAU_ZH = "该应用属于日常 App，通常可按需管理；归档前请确认具体功能。"
+DAU_EN = "This is a daily-use app and is generally manageable; verify its actual behavior before archiving."
 
 # Curated safety floor for well-known Chinese OEM critical packages that must never
 # be rated safer than Unsafe/Expert in the hosted dictionary.
@@ -108,7 +113,7 @@ def build_dictionary() -> dict:
             continue
         en_desc = trim_desc(entry.get("description", ""), 220)
         zh_desc = trim_desc(zh_map.get(pkg, ""), 220)
-        merged[pkg] = [lvl, zh_desc, en_desc]
+        merged[pkg] = [lvl, zh_desc, en_desc, "uad"]
 
     # 2. TelemetryCleaner carrier telemetry additions (MIT)
     for pkg, entry in extra_pkgs.items():
@@ -119,7 +124,7 @@ def build_dictionary() -> dict:
             continue
         en_desc = trim_desc(entry.get("description", ""), 220)
         zh_desc = trim_desc(zh_map.get(pkg, ""), 220)
-        merged[pkg] = [lvl, zh_desc, en_desc]
+        merged[pkg] = [lvl, zh_desc, en_desc, "telemetry"]
 
     # 3. Maintainer-verified overrides only (LGPL-3.0; no unverified community votes)
     for pkg, ov in override_pkgs.items():
@@ -132,7 +137,7 @@ def build_dictionary() -> dict:
         cur = merged.get(pkg)
         if cur is None:
             if lvl:
-                merged[pkg] = [lvl, zh_note, en_note]
+                merged[pkg] = [lvl, zh_note, en_note, "unicanta"]
         else:
             if lvl:
                 cur[0] = lvl
@@ -140,15 +145,26 @@ def build_dictionary() -> dict:
                 cur[1] = zh_note
             if en_note:
                 cur[2] = en_note
+            cur[3] = "unicanta"
 
     # 4. Curated critical safety floors
     for pkg, (lvl, zh_note) in CURATED_FLOORS.items():
         cur = merged.get(pkg)
         if cur is None:
-            merged[pkg] = [lvl, zh_note, ""]
+            merged[pkg] = [lvl, zh_note, "", "curated"]
         else:
             cur[0] = lvl
             cur[1] = zh_note
+            cur[3] = "curated"
+
+    # 5. Public daily-app seed (ranked fallback, never overrides a real source).
+    if DAU_SEED_PATH.is_file():
+        dau = json.loads(DAU_SEED_PATH.read_text(encoding="utf-8"))
+        for pkg in dau.get("packages", []):
+            pkg = str(pkg).strip()
+            if not pkg or pkg in merged:
+                continue
+            merged[pkg] = ["r", DAU_ZH, DAU_EN, "web_daily"]
 
     today = datetime.date.today().isoformat()
     ordered = {k: merged[k] for k in sorted(merged.keys())}
@@ -182,9 +198,12 @@ def main() -> int:
     gz_path.write_bytes(gz_bytes)
 
     counts = {"r": 0, "a": 0, "e": 0, "u": 0}
+    source_counts: dict[str, int] = {}
     zh_covered = 0
     for val in doc["p"].values():
         counts[val[0]] = counts.get(val[0], 0) + 1
+        src = val[3] if len(val) > 3 else "dict"
+        source_counts[src] = source_counts.get(src, 0) + 1
         if val[1]:
             zh_covered += 1
 
@@ -194,6 +213,7 @@ def main() -> int:
         "count": doc["count"],
         "zh_count": zh_covered,
         "levels": counts,
+        "source_counts": source_counts,
         "file": "pkg-safety-v1.json.gz",
         "bytes": len(gz_bytes),
         "raw_bytes": len(raw_bytes),
@@ -202,6 +222,7 @@ def main() -> int:
             "UAD-ng (GPL-3.0)",
             "TelemetryCleaner (MIT)",
             "unicanta curated zh descriptions & maintainer overrides (LGPL-3.0)",
+            "public web daily-app seed (fallback only)",
         ],
     }
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

@@ -423,6 +423,9 @@ def main() -> int:
     ex_base = os.environ.get(
         "MINEAPP_EX_BASE_URL", "https://feedback.mineapp.download"
     ).rstrip("/").replace("\\", "\\\\").replace('"', '\\"')
+    safety_base = os.environ.get(
+        "MINEAPP_PKG_SAFETY_BASE_URL", "https://www.mineapp.download/rules/"
+    ).rstrip("/").replace("\\", "\\\\").replace('"', '\\"') + "/"
     cfg = [
         "package com.henry.appmanager;",
         "",
@@ -436,6 +439,9 @@ def main() -> int:
         "",
         "    /** Exclusive-feedback base URL; default is production. */",
         "    public static final String EX_BASE_URL = \"%s\";" % ex_base,
+        "",
+        "    /** Public package-safety dictionary base URL; default is production. */",
+        "    public static final String PKG_SAFETY_BASE_URL = \"%s\";" % safety_base,
         "",
         "    private BuildCfg() { }",
         "}",

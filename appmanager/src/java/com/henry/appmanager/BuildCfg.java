@@ -11,5 +11,8 @@ public final class BuildCfg {
     /** Exclusive-feedback base URL; default is production. */
     public static final String EX_BASE_URL = "https://feedback.mineapp.download";
 
+    /** Public package-safety dictionary base URL; default is production. */
+    public static final String PKG_SAFETY_BASE_URL = "https://www.mineapp.download/rules/";
+
     private BuildCfg() { }
 }

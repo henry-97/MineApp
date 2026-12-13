@@ -1407,6 +1407,11 @@ public class AdbService {
         return best;
     }
 
+    /** Snapshot of installed package names for local dictionary pruning. */
+    public Set<String> packageNamesSnapshot() throws Exception {
+        return pkgs();
+    }
+
     /** 解析 dumpsys meminfo 的 Total PSS by process；同一应用的子进程累加。 */
     /** getPss 的结果：每个包的 PSS、活动标记、累计 CPU 时间 */
     static final class PssInfo {

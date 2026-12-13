@@ -7,6 +7,7 @@ import android.webkit.WebView;
 
 import org.json.JSONObject;
 
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -4422,7 +4423,13 @@ public class Bridge {
                 if ("clear".equals(arg)) {
                     return PkgSafety.clear(ctx);
                 }
-                return PkgSafety.download(ctx);
+                Set<String> installed = null;
+                try {
+                    if (service != null && "ok".equals(service.state())) {
+                        installed = service.packageNamesSnapshot();
+                    }
+                } catch (Throwable ignored) { }
+                return PkgSafety.download(ctx, installed);
             }
         });
     }

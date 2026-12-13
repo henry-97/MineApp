@@ -79,3 +79,13 @@ MineApp 客户端内置了极简设备感知防变砖红线，同时支持用户
 
 - 上述三项开源协议（GPL-3.0、MIT、LGPL-3.0）均与本仓库 **GPL-3.0** 兼容；本仓库仅按静态词典方式生成并在官网托管只读数据文件，不连接任何第三方遥测或社区后端服务器。
 - All three upstream licences (GPL-3.0, MIT, LGPL-3.0) are compatible with this repository's **GPL-3.0**. Only curated static dictionary data is generated and hosted read-only on `www.mineapp.download`; no third-party telemetry or backend server is contacted.
+
+### 公开日常应用包名种子 / Public daily-app package seed
+
+`appmanager/tools/dau_active2000.json` 仅保存公开榜单页面和公开应用目录中的**包名事实数据**，用于给尚未被其他信源收录的日常应用提供保守的 `可管` 兜底分级；不复制第三方代码、图标或说明文本。生成词典时，UAD-ng、TelemetryCleaner、unicanta 和 MineApp 维护规则优先，包名种子只填充空位，不会覆盖更可信的信源。
+
+The seed file stores only **package-name facts** gathered from public ranking pages and public app catalogues. It is a fallback for daily apps not covered by another source and contains no third-party code, icons, or description text. UAD-ng, TelemetryCleaner, unicanta, and MineApp curated rules take priority; the seed only fills gaps.
+
+- App2China App Index: <https://www.app2china.com/app-index/all>
+- GKD common app package list: <https://github.com/zhangyusheng211/subscription>
+- AndroidTopApps public package list: <https://github.com/packmad/AndroidTopApps>

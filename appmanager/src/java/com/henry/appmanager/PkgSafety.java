@@ -26,13 +26,17 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * 系统包安全分级与防变砖红线引擎（纯 Java，零第三方依赖，零遥测）。
@@ -54,7 +58,7 @@ import java.util.zip.GZIPInputStream;
 public final class PkgSafety {
 
     private static final String TAG = "PkgSafety";
-    private static final String BASE_URL = "https://www.mineapp.download/rules/";
+    private static final String BASE_URL = BuildCfg.PKG_SAFETY_BASE_URL;
     private static final String FEEDBACK_URL = "https://feedback.mineapp.download/v1/rule";
     private static final String EX_LOOKUP_URL = BuildCfg.EX_BASE_URL + "/v1/ex/lookup";
     private static final String EX_STATUS_URL = BuildCfg.EX_BASE_URL + "/v1/ex/status";
@@ -599,32 +603,132 @@ public final class PkgSafety {
     }
 
     private static Map<String, String[]> parseGzipFile(File f) throws Exception {
-        InputStream in = new GZIPInputStream(new FileInputStream(f));
+        InputStream in = new FileInputStream(f);
         try {
             ByteArrayOutputStream bos = new ByteArrayOutputStream(65536);
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            JSONObject root = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
-            JSONObject p = root.optJSONObject("p");
-            Map<String, String[]> out = new HashMap<String, String[]>(p == null ? 16 : p.length() * 2);
-            if (p != null) {
-                Iterator<String> it = p.keys();
-                while (it.hasNext()) {
-                    String k = it.next();
-                    JSONArray arr = p.optJSONArray(k);
-                    if (arr == null || arr.length() < 1) continue;
-                    String lvl = arr.optString(0, "");
-                    if (!"r".equals(lvl) && !"a".equals(lvl) && !"e".equals(lvl) && !"u".equals(lvl)) continue;
-                    String zh = arr.length() > 1 ? arr.optString(1, "") : "";
-                    String en = arr.length() > 2 ? arr.optString(2, "") : "";
-                    out.put(k, new String[] { lvl, zh, en });
-                }
-            }
-            return out;
+            return parseGzipBytes(bos.toByteArray());
         } finally {
             try { in.close(); } catch (Throwable ignored) { }
         }
+    }
+
+    private static Map<String, String[]> parseGzipBytes(byte[] gzBytes) throws Exception {
+        String json = new String(gunzipBytes(gzBytes), "UTF-8");
+        JSONObject root = new JSONObject(json);
+        JSONObject p = root.optJSONObject("p");
+        Map<String, String[]> out = new HashMap<String, String[]>(p == null ? 16 : p.length() * 2);
+        if (p != null) {
+            Iterator<String> it = p.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONArray arr = p.optJSONArray(k);
+                if (arr == null || arr.length() < 1) continue;
+                String lvl = arr.optString(0, "");
+                if (!"r".equals(lvl) && !"a".equals(lvl) && !"e".equals(lvl) && !"u".equals(lvl)) continue;
+                String zh = arr.length() > 1 ? arr.optString(1, "") : "";
+                String en = arr.length() > 2 ? arr.optString(2, "") : "";
+                String src = arr.length() > 3 ? arr.optString(3, "dict") : "dict";
+                if (src.isEmpty()) src = "dict";
+                out.put(k, new String[] { lvl, zh, en, src });
+            }
+        }
+        return out;
+    }
+
+    private static byte[] gunzipBytes(byte[] gzBytes) throws Exception {
+        InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(gzBytes));
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(65536);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toByteArray();
+        } finally {
+            try { in.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static byte[] gzipPruned(Map<String, String[]> entries, String updated) throws Exception {
+        TreeMap<String, String[]> ordered = new TreeMap<String, String[]>(entries);
+        JSONObject p = new JSONObject();
+        for (Map.Entry<String, String[]> e : ordered.entrySet()) {
+            String[] v = e.getValue();
+            if (v == null || v.length < 3) continue;
+            JSONArray arr = new JSONArray();
+            arr.put(v[0]);
+            arr.put(v[1]);
+            arr.put(v[2]);
+            arr.put(v.length > 3 && !v[3].isEmpty() ? v[3] : "dict");
+            p.put(e.getKey(), arr);
+        }
+        JSONObject root = new JSONObject();
+        root.put("v", 1);
+        root.put("updated", updated);
+        root.put("count", p.length());
+        root.put("p", p);
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        GZIPOutputStream gz = new GZIPOutputStream(bos);
+        try {
+            gz.write(root.toString().getBytes("UTF-8"));
+        } finally {
+            gz.close();
+        }
+        return bos.toByteArray();
+    }
+
+    private static Set<String> installedPackageNames(Context ctx) {
+        Set<String> result = new HashSet<String>();
+        if (ctx == null) return result;
+        PackageManager pm = ctx.getPackageManager();
+        try {
+            for (PackageInfo pi : pm.getInstalledPackages(0)) {
+                if (pi != null && pi.packageName != null && !pi.packageName.isEmpty()) {
+                    result.add(pi.packageName);
+                }
+            }
+        } catch (Throwable ignored) { }
+        // Some OEM builds apply package-visibility filtering even when
+        // QUERY_ALL_PACKAGES is granted. Launcher-resolvable packages are still
+        // observable through the normal intent query and cover the daily apps
+        // this dictionary is intended to protect.
+        try {
+            Intent launcher = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo ri : pm.queryIntentActivities(launcher, 0)) {
+                if (ri != null && ri.activityInfo != null
+                        && ri.activityInfo.packageName != null
+                        && !ri.activityInfo.packageName.isEmpty()) {
+                    result.add(ri.activityInfo.packageName);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return result;
+    }
+
+    private static String installedPackagesHash(Context ctx) throws Exception {
+        return installedPackagesHash(installedPackageNames(ctx));
+    }
+
+    private static String installedPackagesHash(Set<String> installed) throws Exception {
+        List<String> names = new ArrayList<String>(installed);
+        Collections.sort(names);
+        StringBuilder sb = new StringBuilder();
+        for (String name : names) sb.append(name).append('\n');
+        return sha256Hex(sb.toString().getBytes("UTF-8"));
+    }
+
+    private static Map<String, String[]> filterInstalled(
+            Map<String, String[]> source, Set<String> installed) {
+        TreeMap<String, String[]> out = new TreeMap<String, String[]>();
+        if (source == null) return out;
+        for (Map.Entry<String, String[]> e : source.entrySet()) {
+            if (installed.contains(e.getKey())) out.put(e.getKey(), e.getValue());
+        }
+        return out;
     }
 
     /** 快速返回包的安全等级码：u / e / a / r，无记录返回空串（纯本地，独家反馈不参与）。 */
@@ -718,7 +822,7 @@ public final class PkgSafety {
                 String[] e = d == null ? null : d.get(pkg);
                 if (e != null) {
                     o.put("level", e[0]);
-                    o.put("source", "dict");
+                    o.put("source", e.length > 3 && !e[3].isEmpty() ? e[3] : "dict");
                     String text = zh
                             ? (e[1].isEmpty() ? e[2] : e[1])
                             : (e[2].isEmpty() ? e[1] : e[2]);
@@ -792,8 +896,17 @@ public final class PkgSafety {
         return downloadFromBase(ctx, BASE_URL);
     }
 
+    /** 由当前执行通道提供完整包名快照，避免 Android 包可见性把日常 App 过滤掉。 */
+    public static String download(Context ctx, Set<String> installed) {
+        return downloadFromBase(ctx, BASE_URL, installed);
+    }
+
     /** 可测试入口：支持本地 HTTP 测试验证公开词典的元数据、解析与 SHA-256 校验链路。 */
     static String downloadFromBase(Context ctx, String baseUrl) {
+        return downloadFromBase(ctx, baseUrl, null);
+    }
+
+    private static String downloadFromBase(Context ctx, String baseUrl, Set<String> installedOverride) {
         JSONObject o = new JSONObject();
         try {
             if (ctx == null) {
@@ -820,8 +933,12 @@ public final class PkgSafety {
             File target = cacheFile(ctx);
             boolean pubChanged = false;
             ensureLoaded(ctx);
+            Set<String> installed = installedOverride == null
+                    ? installedPackageNames(ctx) : new HashSet<String>(installedOverride);
+            String installedHash = installedPackagesHash(installed);
 
             if (!target.isFile() || !expectedSha.equals(sp.getString("sha256", ""))
+                    || !installedHash.equals(sp.getString("installed_hash", ""))
                     || downloadedMap == null || downloadedMap.isEmpty()) {
                 byte[] gzBytes = httpGet(base + fileName, MAX_DOWNLOAD_BYTES);
                 String actualSha = sha256Hex(gzBytes);
@@ -830,22 +947,41 @@ public final class PkgSafety {
                     o.put("msg", "sha256_mismatch");
                     return o.toString();
                 }
-                File tmp = new File(ctx.getFilesDir(), DATA_NAME + ".tmp");
-                writeBytesAtomic(tmp, target, gzBytes);
-                Map<String, String[]> parsed = parseGzipFile(target);
+                Map<String, String[]> all = parseGzipBytes(gzBytes);
+                Map<String, String[]> parsed = filterInstalled(all, installed);
+                Log.i(TAG, "公开词典本地修剪: source=" + all.size()
+                        + " installed=" + installed.size() + " matched=" + parsed.size());
                 if (parsed.isEmpty()) {
-                    target.delete();
+                    if (target.exists()) target.delete();
+                    synchronized (LOCK) {
+                        downloadedMap = parsed;
+                        downloadedChecked = true;
+                    }
+                    ed.putString("sha256", actualSha)
+                      .putString("installed_hash", installedHash)
+                      .putString("updated", updated)
+                      .putInt("count", 0)
+                      .putInt("source_count", all.size())
+                      .putLong("local_bytes", 0L)
+                      .apply();
                     o.put("ok", false);
-                    o.put("msg", "empty_dict");
+                    o.put("msg", "no_local_matches");
                     return o.toString();
                 }
+                byte[] prunedGz = gzipPruned(parsed, updated);
+                File tmp = new File(ctx.getFilesDir(), DATA_NAME + ".tmp");
+                writeBytesAtomic(tmp, target, prunedGz);
+                parsed = parseGzipFile(target);
                 synchronized (LOCK) {
                     downloadedMap = parsed;
                     downloadedChecked = true;
                 }
                 ed.putString("sha256", actualSha)
+                  .putString("installed_hash", installedHash)
                   .putString("updated", updated)
-                  .putInt("count", parsed.size());
+                  .putInt("count", parsed.size())
+                  .putInt("source_count", all.size())
+                  .putLong("local_bytes", prunedGz.length);
                 pubChanged = true;
             }
 
@@ -935,7 +1071,8 @@ public final class PkgSafety {
                     String text = zh
                             ? ((v.length > 1 && !v[1].isEmpty()) ? v[1] : (v.length > 2 ? v[2] : ""))
                             : ((v.length > 2 && !v[2].isEmpty()) ? v[2] : (v.length > 1 ? v[1] : ""));
-                    merged.put(e.getKey(), new String[] { v[0], "dict", text });
+                    String src = (v.length > 3 && !v[3].isEmpty()) ? v[3] : "dict";
+                    merged.put(e.getKey(), new String[] { v[0], src, text });
                 }
             }
 
@@ -1100,7 +1237,8 @@ public final class PkgSafety {
                 ctx.getSharedPreferences(EX_PREF, 0).edit().clear().apply();
                 SharedPreferences sp = ctx.getSharedPreferences(PREF_NAME, 0);
                 SharedPreferences.Editor ed = sp.edit();
-                ed.remove("sha256").remove("updated").remove("count").apply();
+                ed.remove("sha256").remove("installed_hash").remove("updated")
+                  .remove("count").remove("source_count").remove("local_bytes").apply();
             }
             synchronized (LOCK) {
                 downloadedMap = null;

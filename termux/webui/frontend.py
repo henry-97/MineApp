@@ -1191,6 +1191,11 @@ var I18N = {
     sfSrcIme: '来源：本机实时保护（当前默认输入法）',
     sfSrcBuiltin: '来源：内置防变砖红线（离线生效）',
     sfSrcDict: '来源：可选离线词典（UAD-ng / TelemetryCleaner）',
+    sfSrcWebDaily: '来源：网络公开信息',
+    sfSrcUad: '来源：UAD-ng 公开词典',
+    sfSrcTelemetry: '来源：TelemetryCleaner 公开词典',
+    sfSrcUnicanta: '来源：unicanta 公开词典',
+    sfSrcCurated: '来源：MineApp 维护规则',
     sfSrcEx: '来源：MineApp 独家反馈（在线查询，仅发送包名）',
     sfSrcUnknown: '来源：暂未收录',
     sfSrcTail: '，仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理',
@@ -1212,6 +1217,8 @@ var I18N = {
     rulesTabRules: '规则', rulesTabPerms: '权限',
     rulesAll: '全部', rulesEmpty: '没有匹配的规则', rulesMore: '上滑加载更多…',
     rulesSrcHome: '本机桌面', rulesSrcIme: '本机输入法', rulesSrcBuiltin: '内置', rulesSrcDict: '词典',
+    rulesSrcWebDaily: '网络公开信息', rulesSrcUad: 'UAD-ng', rulesSrcTelemetry: 'TelemetryCleaner',
+    rulesSrcUnicanta: 'unicanta', rulesSrcCurated: 'MineApp 维护',
     permsSearchPh: '搜索应用名、包名或权限', permsLoading: '正在按需读取系统权限调用记录…',
     permsEmpty: '暂无匹配调用记录', permsSumFmt: '近期 {n} 条记录 · 按时间倒序（零后台监控）',
     permsCatAll: '全部', permsCatBgAct: '后台调用', permsCatRej: '已拦截', permsCatWake: '唤醒/后台',
@@ -1222,14 +1229,15 @@ var I18N = {
     safeAutoOn: '已开启每周自动检查规则更新', safeAutoOff: '已关闭每周自动检查规则更新',
     safeTitle: '应用识别库', safeDownload: '下载', safeUpdate: '更新',
     safeSyncing: '下载中…', safeClear: '清除',
-    safeNote: '内置关键系统防变砖红线（离线生效）；按需从官网下载公开识别库（开源 UAD-ng + TelemetryCleaner）与经审核的 MineApp 独家用户反馈（按需在线查询，仅发送包名）。规则仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理。',
+    safeNote: '内置关键系统防变砖红线（离线生效）；按需下载公开识别库，下载后只保留本机已安装包，并显示修剪后的条数和大小。规则仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理。',
     safeStateBuiltin: '仅内置红线（{n} 条）',
-    safeStatePub: '{n} 条公开信源',
+    safeStatePub: '本机 {n} 条公开信源',
     safeStateEx: '{ex} 条 MineApp 独家反馈',
     safeExOffline: '独家反馈需联网查看',
-    safeSyncOk: '识别库已更新：{n} 条公开信源 · {ex} 条独家反馈（{kb} KB）',
-    safeSyncSame: '识别库已是最新：{n} 条公开信源 · {ex} 条独家反馈',
+    safeSyncOk: '识别库已更新：本机保留 {n} 条公开信源 · {ex} 条独家反馈（{kb} KB）',
+    safeSyncSame: '识别库已是最新：本机保留 {n} 条公开信源 · {ex} 条独家反馈',
     safeSyncFail: '识别库下载失败：{m}',
+    safeSyncNone: '识别库已下载；本机没有匹配到公开信源条目，已不保留离线词典',
     safeCleared: '已清除离线识别库，保留内置防变砖红线',
     sfWarnArchTitle: '防变砖安全警告',
     sfWarnRestTitle: '系统红线提醒',
@@ -1537,6 +1545,11 @@ var I18N = {
     sfSrcIme: 'Source: Live device guard (active default IME)',
     sfSrcBuiltin: 'Source: Built-in anti-brick redlines (offline)',
     sfSrcDict: 'Source: Optional offline DB (UAD-ng / TelemetryCleaner)',
+    sfSrcWebDaily: 'Source: Public web information',
+    sfSrcUad: 'Source: UAD-ng public DB',
+    sfSrcTelemetry: 'Source: TelemetryCleaner public DB',
+    sfSrcUnicanta: 'Source: unicanta public DB',
+    sfSrcCurated: 'Source: MineApp curated rule',
     sfSrcEx: 'Source: MineApp Exclusive verified feedback (online lookup, package name only)',
     sfSrcUnknown: 'Source: Not yet listed',
     sfSrcTail: '. Reference only — improper ADB management risks data loss; verify carefully before proceeding.',
@@ -1558,6 +1571,8 @@ var I18N = {
     rulesTabRules: 'Rules', rulesTabPerms: 'Perms',
     rulesAll: 'All', rulesEmpty: 'No matching rules', rulesMore: 'Scroll for more…',
     rulesSrcHome: 'Home', rulesSrcIme: 'IME', rulesSrcBuiltin: 'Built-in', rulesSrcDict: 'DB',
+    rulesSrcWebDaily: 'Public web', rulesSrcUad: 'UAD-ng', rulesSrcTelemetry: 'TelemetryCleaner',
+    rulesSrcUnicanta: 'unicanta', rulesSrcCurated: 'MineApp',
     permsSearchPh: 'Search app, package, or permission', permsLoading: 'Reading Android AppOps activity timeline…',
     permsEmpty: 'No matching activity records', permsSumFmt: '{n} recent events · newest first (zero background cost)',
     permsCatAll: 'All', permsCatBgAct: 'Background', permsCatRej: 'Blocked', permsCatWake: 'Wake / BG',
@@ -1568,14 +1583,15 @@ var I18N = {
     safeAutoOn: 'Weekly rule auto-update enabled', safeAutoOff: 'Weekly rule auto-update disabled',
     safeTitle: 'Safety DB', safeDownload: 'Download', safeUpdate: 'Update',
     safeSyncing: 'Downloading…', safeClear: 'Clear',
-    safeNote: 'Built-in critical redlines work offline. Optionally download the public DB (UAD-ng + TelemetryCleaner) plus curated MineApp Exclusive feedback on demand (online lookup, package name only). Reference only — improper ADB management risks data loss.',
+    safeNote: 'Built-in critical redlines work offline. The optional download is pruned to packages installed on this device; the displayed count and size are the local pruned result. Reference only — improper ADB management risks data loss.',
     safeStateBuiltin: 'Built-in redlines only ({n})',
-    safeStatePub: '{n} public rules',
+    safeStatePub: 'Local {n} public rules',
     safeStateEx: '{ex} MineApp Exclusive',
     safeExOffline: 'Exclusive feedback needs network',
-    safeSyncOk: 'Safety DB updated: {n} public · {ex} Exclusive ({kb} KB)',
-    safeSyncSame: 'Safety DB up to date: {n} public · {ex} Exclusive',
+    safeSyncOk: 'Safety DB updated: {n} local public rules · {ex} Exclusive ({kb} KB)',
+    safeSyncSame: 'Safety DB up to date: {n} local public rules · {ex} Exclusive',
     safeSyncFail: 'Safety DB download failed: {m}',
+    safeSyncNone: 'The DB downloaded, but no installed package matched; no offline DB was retained',
     safeCleared: 'Offline Safety DB cleared; built-in redlines remain active',
     sfWarnArchTitle: 'Anti-Brick Safety Warning',
     sfWarnRestTitle: 'Critical Component Notice',
@@ -2614,11 +2630,11 @@ function sysTag(a){
   return a.system ? '<span class="tag sys">' + T('tagSystem') + '</span>' : '';
 }
 
-/* 安全分级徽标：已收录按分级显示；暂未收录的应用统一显示「谨慎」标签，点击查看并可反馈 */
+/* 安全分级徽标：已收录按分级显示；未收录系统应用谨慎，未收录普通应用进阶兜底 */
 var SF_KEY = {u: 'sfU', e: 'sfE', a: 'sfA', r: 'sfR'};
 function safeTag(a){
   if (!a || !a.pkg) return '';
-  var lv = (a.safe && SF_KEY[a.safe]) ? a.safe : 'e';
+  var lv = (a.safe && SF_KEY[a.safe]) ? a.safe : (a.system ? 'e' : 'a');
   return '<span class="tag sf sf-' + lv + '" data-safe="' + escHtml(a.pkg) + '" role="button">'
        + T(SF_KEY[lv]) + '</span>';
 }
@@ -2688,6 +2704,11 @@ function ruleSrcText(src){
   if (src === 'runtime_home') return T('rulesSrcHome');
   if (src === 'runtime_ime') return T('rulesSrcIme');
   if (src === 'builtin') return T('rulesSrcBuiltin');
+  if (src === 'web_daily') return T('rulesSrcWebDaily');
+  if (src === 'uad') return T('rulesSrcUad');
+  if (src === 'telemetry') return T('rulesSrcTelemetry');
+  if (src === 'unicanta') return T('rulesSrcUnicanta');
+  if (src === 'curated') return T('rulesSrcCurated');
   return T('rulesSrcDict');
 }
 function renderRuleBarCounts(c){
@@ -3057,19 +3078,20 @@ function openSafetyInfo(pkg, allowEx){
     .then(function(r){ return r.json(); })
     .then(function(d){
       var hasPub = !!(d && d.ok && d.level && SF_KEY[d.level]);
-      var lv = hasPub ? d.level : 'e';
+      var lv = hasPub ? d.level : ((app && app.system) ? 'e' : 'a');
       var up = lv.toUpperCase();
       var lvTitle = hasPub ? T('sfTitle' + up) : T('sfUnlistedTitle');
-      var srcKey = hasPub
-                 ? (d.source === 'runtime_home' ? 'sfSrcHome'
-                    : d.source === 'runtime_ime' ? 'sfSrcIme'
-                    : d.source === 'builtin' ? 'sfSrcBuiltin' : 'sfSrcDict')
-                 : 'sfSrcUnknown';
+      var srcMap = {
+        runtime_home: 'sfSrcHome', runtime_ime: 'sfSrcIme', builtin: 'sfSrcBuiltin',
+        web_daily: 'sfSrcWebDaily', uad: 'sfSrcUad', telemetry: 'sfSrcTelemetry',
+        unicanta: 'sfSrcUnicanta', curated: 'sfSrcCurated', dict: 'sfSrcDict'
+      };
+      var srcKey = hasPub ? (srcMap[d.source] || 'sfSrcDict') : 'sfSrcUnknown';
       var pubHtml = hasPub
                   ? '<div class="sf-desc">' + escHtml(d.desc || T('sfEmpty')) + '</div>'
                   : '<div class="sf-desc">' + escHtml(T('sfUnlistedDesc')) + '</div>';
       curInfoPkg = pkg;
-      curInfoLv = hasPub ? lv : '';
+      curInfoLv = lv;
       askInfo(
         '<div class="sf-hd">'
         + '<div class="sf-hd-l">'
@@ -3170,7 +3192,10 @@ function openSafetyInfo(pkg, allowEx){
           if (document.getElementById('rules').classList.contains('show')) loadRules(true);
           if (adbOk) load(true);
         } else {
-          toast(T2('safeSyncFail', {m: (d && d.msg) || T('tUnknown')}), 4500);
+          var em = (d && d.msg === 'no_local_matches')
+            ? T('safeSyncNone')
+            : T2('safeSyncFail', {m: (d && d.msg) || T('tUnknown')});
+          toast(em, 4500);
           loadSafetyStatus();
         }
       })
