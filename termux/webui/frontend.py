@@ -3000,6 +3000,23 @@ function sfApplyLevel(lv, lvTitle){
   if (adv){ adv.className = 'sf-adv' + (lv === 'u' ? ' u' : ''); adv.textContent = T('sfAdv' + lv.toUpperCase()); }
 }
 
+function applyExclusiveListLevel(pkg, exLv){
+  if (!pkg || !exLv || !SF_KEY[exLv]) return;
+  for (var i = 0; i < apps.length; i++){
+    if (apps[i].pkg === pkg && apps[i].safe !== 'u') apps[i].safe = exLv;
+  }
+  var rows = document.querySelectorAll('li[data-pkg]');
+  for (var j = 0; j < rows.length; j++){
+    if (rows[j].getAttribute('data-pkg') !== pkg) continue;
+    var tag = rows[j].querySelector('.tag.sf');
+    if (tag){
+      tag.className = 'tag sf sf-' + exLv;
+      tag.textContent = T(SF_KEY[exLv]);
+    }
+    break;
+  }
+}
+
 function loadExclusiveCard(pkg, title, hasPub, baseLv, baseSource){
   fetch('/api/safetyexinfo', {method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({pkg: pkg, lang: lang() === 'en' ? 'en' : 'zh'})})
@@ -3012,14 +3029,20 @@ function loadExclusiveCard(pkg, title, hasPub, baseLv, baseSource){
       var exLv = (ex.level && SF_KEY[ex.level]) ? ex.level : '';
       var slot = document.getElementById('sfExSlot');
       if (slot) slot.innerHTML = sfExCardHtml(ex, exLv);
-      if (!hasPub && exLv){
+      var currentLv = curInfoLv || baseLv;
+      var levelTag = document.getElementById('sfLvTag');
+      if (levelTag){
+        if (levelTag.classList.contains('sf-u')) currentLv = 'u';
+        else if (levelTag.classList.contains('sf-e')) currentLv = 'e';
+        else if (levelTag.classList.contains('sf-a')) currentLv = 'a';
+        else if (levelTag.classList.contains('sf-r')) currentLv = 'r';
+      }
+      if (exLv && currentLv !== 'u'){
         curInfoLv = exLv;
         sfApplyLevel(exLv, T('sfTitle' + exLv.toUpperCase()));
         var src = document.getElementById('sfSrcLine');
         if (src) src.textContent = T('sfSrcEx') + T('sfSrcTail');
-      } else if (hasPub && exLv === 'u' && baseSource !== 'runtime_home'){
-        curInfoLv = 'u';
-        sfApplyLevel('u', T('sfTitleU'));
+        applyExclusiveListLevel(pkg, exLv);
       }
     })
     .catch(function(){});

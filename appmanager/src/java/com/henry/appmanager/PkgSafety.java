@@ -3,6 +3,7 @@ package com.henry.appmanager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Build;
@@ -55,13 +56,14 @@ public final class PkgSafety {
     private static final String TAG = "PkgSafety";
     private static final String BASE_URL = "https://www.mineapp.download/rules/";
     private static final String FEEDBACK_URL = "https://feedback.mineapp.download/v1/rule";
-    private static final String EX_LOOKUP_URL = "https://feedback.mineapp.download/v1/ex/lookup";
-    private static final String EX_STATUS_URL = "https://feedback.mineapp.download/v1/ex/status";
+    private static final String EX_LOOKUP_URL = BuildCfg.EX_BASE_URL + "/v1/ex/lookup";
+    private static final String EX_STATUS_URL = BuildCfg.EX_BASE_URL + "/v1/ex/status";
     private static final String META_NAME = "pkg-safety-meta.json";
     private static final String DATA_NAME = "pkg-safety-v1.json.gz";
     private static final String PREF_NAME = "pkg_safety";
     private static final String EX_PREF = "pkg_safety_ex";
     private static final long EX_CACHE_TTL_MS = 24L * 60 * 60 * 1000;
+    private static final long EX_MISS_CACHE_TTL_MS = 6L * 60 * 60 * 1000;
     private static final int EX_CACHE_MAX = 200;
     private static final int MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 
@@ -340,15 +342,28 @@ public final class PkgSafety {
             JSONObject cached = readExCache(ctx, pkg, zh);
             if (cached != null) {
                 o.put("ok", true);
-                o.put("found", true);
-                o.put("exclusive", cached);
+                if (cached.optBoolean("miss", false)) {
+                    o.put("found", false);
+                } else {
+                    o.put("found", true);
+                    o.put("exclusive", cached);
+                }
                 o.put("cached", true);
+                return o.toString();
+            }
+            if (!exclusiveEnabled(ctx)) {
+                o.put("ok", true);
+                o.put("found", false);
                 return o.toString();
             }
 
             JSONObject req = new JSONObject();
             req.put("pkg", pkg);
-            String resp = httpPostJson(EX_LOOKUP_URL, req.toString(), 16 * 1024, installId(ctx));
+            req.put("v", 2);
+            addPackageContext(ctx, pkg, req);
+            String body = req.toString();
+            Map<String, String> proofHeaders = ExclusiveClient.lookupHeaders(ctx, body);
+            String resp = httpPostJson(EX_LOOKUP_URL, body, 16 * 1024, installId(ctx), proofHeaders);
             JSONObject r = new JSONObject(resp);
             if (!r.optBoolean("ok")) {
                 o.put("ok", false);
@@ -358,6 +373,7 @@ public final class PkgSafety {
             if (!r.optBoolean("found")) {
                 o.put("ok", true);
                 o.put("found", false);
+                writeExMissCache(ctx, pkg);
                 return o.toString();
             }
             String lv = r.optString("level", "").trim().toLowerCase(Locale.US);
@@ -419,6 +435,7 @@ public final class PkgSafety {
             JSONObject r = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
             o.put("ok", r.optBoolean("ok", false));
             o.put("count", r.optInt("count", 0));
+            o.put("enabled", r.optBoolean("enabled", r.optInt("count", 0) > 0));
             o.put("updated", r.optString("updated", ""));
             return o.toString();
         } catch (Throwable t) {
@@ -438,7 +455,11 @@ public final class PkgSafety {
             String raw = sp.getString(pkg, null);
             if (raw == null) return null;
             JSONObject c = new JSONObject(raw);
-            if (System.currentTimeMillis() - c.optLong("t", 0L) >= EX_CACHE_TTL_MS) return null;
+            long age = System.currentTimeMillis() - c.optLong("t", 0L);
+            if (c.optBoolean("miss", false)) {
+                return age < EX_MISS_CACHE_TTL_MS ? new JSONObject("{\"miss\":true}") : null;
+            }
+            if (age >= EX_CACHE_TTL_MS) return null;
             String zhTxt = c.optString("z", "");
             String enTxt = c.optString("n", "");
             String desc = zh ? (zhTxt.isEmpty() ? enTxt : zhTxt) : (enTxt.isEmpty() ? zhTxt : enTxt);
@@ -450,6 +471,46 @@ public final class PkgSafety {
             return ex;
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    /** 仅在本地没有正/负缓存时检查服务端开关，避免空库时继续上传包名。 */
+    private static boolean exclusiveEnabled(Context ctx) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_NAME, 0);
+            long at = sp.getLong("ex_enabled_at", 0L);
+            if (System.currentTimeMillis() - at < 10L * 60L * 1000L) {
+                return sp.getBoolean("ex_enabled", true);
+            }
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(EX_STATUS_URL).openConnection();
+                c.setConnectTimeout(2000);
+                c.setReadTimeout(2500);
+                c.setRequestProperty("User-Agent", "MineApp");
+                c.setRequestProperty("Accept-Encoding", "identity");
+                if (c.getResponseCode() != 200) return true;
+                InputStream in = c.getInputStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream(2048);
+                byte[] buf = new byte[1024];
+                int n;
+                int total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > 8192) break;
+                    out.write(buf, 0, n);
+                }
+                in.close();
+                JSONObject r = new JSONObject(new String(out.toByteArray(), "UTF-8"));
+                boolean enabled = r.optBoolean("enabled", r.optInt("count", 0) > 0);
+                sp.edit().putBoolean("ex_enabled", enabled)
+                        .putLong("ex_enabled_at", System.currentTimeMillis()).apply();
+                return enabled;
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        } catch (Throwable ignored) {
+            return true;
         }
     }
 
@@ -467,7 +528,37 @@ public final class PkgSafety {
         } catch (Throwable ignored) { }
     }
 
-    private static String httpPostJson(String urlStr, String body, int maxBytes, String installId) throws Exception {
+    private static void writeExMissCache(Context ctx, String pkg) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(EX_PREF, 0);
+            if (sp.getAll().size() >= EX_CACHE_MAX) sp.edit().clear().apply();
+            JSONObject c = new JSONObject();
+            c.put("t", System.currentTimeMillis());
+            c.put("miss", true);
+            sp.edit().putString(pkg, c.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    private static void addPackageContext(Context ctx, String pkg, JSONObject req) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(pkg, 0);
+            long vc = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            req.put("vc", vc);
+            String cert = RelayGrant.digest(ctx, pkg);
+            if (cert != null && cert.length() >= 16) {
+                req.put("cert8", cert.substring(0, 16));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static String httpPostJson(
+            String urlStr, String body, int maxBytes, String installId) throws Exception {
+        return httpPostJson(urlStr, body, maxBytes, installId, null);
+    }
+
+    private static String httpPostJson(
+            String urlStr, String body, int maxBytes, String installId,
+            Map<String, String> extraHeaders) throws Exception {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -479,6 +570,11 @@ public final class PkgSafety {
             c.setRequestProperty("User-Agent", "MineApp");
             if (installId != null && !installId.isEmpty()) {
                 c.setRequestProperty("X-MineApp-Id", installId);
+            }
+            if (extraHeaders != null) {
+                for (Map.Entry<String, String> e : extraHeaders.entrySet()) {
+                    c.setRequestProperty(e.getKey(), e.getValue());
+                }
             }
             byte[] payload = body.getBytes("UTF-8");
             c.getOutputStream().write(payload);
@@ -533,6 +629,15 @@ public final class PkgSafety {
 
     /** 快速返回包的安全等级码：u / e / a / r，无记录返回空串（纯本地，独家反馈不参与）。 */
     public static String levelOf(Context ctx, String pkg) {
+        String pub = publicLevelOf(ctx, pkg);
+        String ex = cachedExclusiveLevel(ctx, pkg);
+        // Exclusive feedback is the primary user-facing level, but a public
+        // built-in redline must never be downgraded by a lower exclusive level.
+        if (ex != null && !"u".equals(pub)) return ex;
+        return pub;
+    }
+
+    private static String publicLevelOf(Context ctx, String pkg) {
         if (pkg == null || pkg.isEmpty()) return "";
         if (pkg.equals(activeHomePkg)) return "u";
         BuiltinRule b = getBuiltinMap().get(pkg);
@@ -545,6 +650,23 @@ public final class PkgSafety {
             if (entry != null && entry.length > 0) return entry[0];
         }
         return "";
+    }
+
+    private static String cachedExclusiveLevel(Context ctx, String pkg) {
+        if (ctx == null || pkg == null || pkg.isEmpty()) return null;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(EX_PREF, 0);
+            String raw = sp.getString(pkg, null);
+            if (raw == null) return null;
+            JSONObject c = new JSONObject(raw);
+            if (c.optBoolean("miss", false)) return null;
+            if (System.currentTimeMillis() - c.optLong("t", 0L) >= EX_CACHE_TTL_MS) return null;
+            String lv = c.optString("l", "").trim().toLowerCase(Locale.US);
+            return ("u".equals(lv) || "e".equals(lv) || "a".equals(lv) || "r".equals(lv))
+                    ? lv : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /** 单个包的完整安全说明 JSON（规则浏览页调用默认不附带独家信息）。 */

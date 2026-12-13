@@ -45,8 +45,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="350"
-    android:versionName="6.5">
+    android:versionCode="351"
+    android:versionName="6.5.1">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
@@ -68,7 +68,8 @@ __SHIZUKU_PERM__
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        __CLEARTEXT__>
 __SHIZUKU_APP_BLOCK__
         <activity
             android:name="com.henry.appmanager.MainActivity"
@@ -191,6 +192,11 @@ def main():
     body = body.replace("__SHIZUKU_AUTHORITY__", pkg + ".shizuku")
     body = body.replace("__RELAY_AUTHORITY__", pkg + ".relay")
     body = body.replace("__LOG_AUTHORITY__", pkg + ".logs")
+    body = body.replace(
+        "__CLEARTEXT__",
+        'android:usesCleartextTraffic="true"' if os.environ.get(
+            "MINEAPP_ALLOW_CLEARTEXT", "0") == "1" else "",
+    )
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
     print("manifest ok  edition=%s  shizuku=%s  aliases=%d  default=%s" % (

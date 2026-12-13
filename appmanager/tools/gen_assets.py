@@ -420,6 +420,9 @@ def main() -> int:
     ma = re.search(r"var AUTO_LANG = '(\w+)';", src)
     auto_lang = ma.group(1) if ma else "en"
     is_multi = args.edition.lower() == "multi"
+    ex_base = os.environ.get(
+        "MINEAPP_EX_BASE_URL", "https://feedback.mineapp.download"
+    ).rstrip("/").replace("\\", "\\\\").replace('"', '\\"')
     cfg = [
         "package com.henry.appmanager;",
         "",
@@ -430,6 +433,9 @@ def main() -> int:
         "",
         "    /** 编译期版本标记：false = 经典版（R8 树摇剔除多通道专有分支），true = 多通道版 */",
         "    public static final boolean IS_MULTI = %s;" % ("true" if is_multi else "false"),
+        "",
+        "    /** Exclusive-feedback base URL; default is production. */",
+        "    public static final String EX_BASE_URL = \"%s\";" % ex_base,
         "",
         "    private BuildCfg() { }",
         "}",

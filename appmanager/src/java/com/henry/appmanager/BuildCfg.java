@@ -8,5 +8,8 @@ public final class BuildCfg {
     /** 编译期版本标记：false = 经典版（R8 树摇剔除多通道专有分支），true = 多通道版 */
     public static final boolean IS_MULTI = false;
 
+    /** Exclusive-feedback base URL; default is production. */
+    public static final String EX_BASE_URL = "https://feedback.mineapp.download";
+
     private BuildCfg() { }
 }
