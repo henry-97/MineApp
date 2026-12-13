@@ -853,7 +853,7 @@ padding-top:10px;border-top:0.5px solid var(--line)}
       <span data-t="safeAuto">每周自动检查规则更新</span>
       <label class="switch"><input type="checkbox" id="safeAutoChk" checked><span class="slider"></span></label>
     </div>
-    <div class="idx-note" data-t="safeNote" style="margin:7px 0 0">内置关键系统防变砖红线（离线生效）；按需从官网下载轻量中文识别库（约 460 KB，开源 UAD-ng + TelemetryCleaner，零遥测）。</div>
+    <div class="idx-note" data-t="safeNote" style="margin:7px 0 0">内置关键系统防变砖红线（离线生效）；按需从官网下载轻量中文识别库（约 1.7 MB，开源 UAD-ng + TelemetryCleaner，零遥测）。</div>
   </div>
   <div class="rule-pane" id="rulesPane">
     <div class="msearch"><input type="search" id="rulesQ" data-tp="rulesSearchPh" placeholder="搜索包名或中文/英文说明" autocomplete="off"></div>
@@ -1236,6 +1236,7 @@ var I18N = {
     safeExOffline: '独家反馈需联网查看',
     safeSyncOk: '识别库已更新：本机保留 {n} 条公开信源 · {ex} 条独家反馈（{kb} KB）',
     safeSyncSame: '识别库已是最新：本机保留 {n} 条公开信源 · {ex} 条独家反馈',
+    safeSyncVersionOld: '版本过低，请先更新到最新版',
     safeSyncFail: '识别库下载失败：{m}',
     safeSyncNone: '识别库已下载；本机没有匹配到公开信源条目，已不保留离线词典',
     safeCleared: '已清除离线识别库，保留内置防变砖红线',
@@ -1325,7 +1326,7 @@ var I18N = {
     szGranted: '已获得 Shizuku 授权', szWait: '请在 Shizuku 的弹框里点「允许」',
     idxHintNone: '还没有建立应用索引 —— 查找应用会很慢。<b>点此构建</b>',
     idxHintOff: '不再提示',
-    safeHintNone: '尚未下载完整应用识别规则（约 460 KB）—— 仅内置核心红线。<b>去下载</b>',
+    safeHintNone: '尚未下载完整应用识别规则（约 1.7 MB）—— 仅内置核心红线。<b>去下载</b>',
     idxUnsupported: '检测到应用查找暂不支持本系统，建议反馈 issue，以便持续更新',
     idxNeedA11y: '无障碍没能自动开启（当前没有可用的调试通道）：请到系统设置里手动打开「MineApp无障碍」',
     idxBridgeErr: '接口未注册：{m}（应用装的是旧版或构建异常，请反馈 issue）',
@@ -1590,6 +1591,7 @@ var I18N = {
     safeExOffline: 'Exclusive feedback needs network',
     safeSyncOk: 'Safety DB updated: {n} local public rules · {ex} Exclusive ({kb} KB)',
     safeSyncSame: 'Safety DB up to date: {n} local public rules · {ex} Exclusive',
+    safeSyncVersionOld: 'Your app version is too old. Update to the latest version first.',
     safeSyncFail: 'Safety DB download failed: {m}',
     safeSyncNone: 'The DB downloaded, but no installed package matched; no offline DB was retained',
     safeCleared: 'Offline Safety DB cleared; built-in redlines remain active',
@@ -1679,7 +1681,7 @@ var I18N = {
     szGranted: 'Shizuku permission granted', szWait: 'Tap Allow in the Shizuku dialog',
     idxHintNone: 'No app index yet — lookups will be slow. <b>Tap to build</b>',
     idxHintOff: 'Don\'t show again',
-    safeHintNone: 'Full app safety rules (~460 KB) not downloaded — built-in redlines only. <b>Download</b>',
+    safeHintNone: 'Full app safety rules (~1.7 MB) not downloaded — built-in redlines only. <b>Download</b>',
     idxUnsupported: 'App lookup is not supported on this launcher yet — please open an issue so we can add it',
     idxNeedA11y: 'Accessibility could not be auto-enabled (no working debug channel): open Settings and enable "MineApp Accessibility" manually',
     idxBridgeErr: 'Bridge method not exposed: {m} (stale or broken build — please open an issue)',
@@ -3045,6 +3047,10 @@ function loadExclusiveCard(pkg, title, hasPub, baseLv, baseSource){
     .then(function(d){
       var modal = document.getElementById('modal');
       if (curInfoPkg !== pkg || !modal || !modal.classList.contains('show')) return;
+      if (d && d.msg === 'version_too_old') {
+        toast(T('safeSyncVersionOld'), 4500);
+        return;
+      }
       if (!d || !d.ok || !d.exclusive || !d.exclusive.desc) return;
       var ex = d.exclusive;
       var exLv = (ex.level && SF_KEY[ex.level]) ? ex.level : '';
@@ -3192,9 +3198,11 @@ function openSafetyInfo(pkg, allowEx){
           if (document.getElementById('rules').classList.contains('show')) loadRules(true);
           if (adbOk) load(true);
         } else {
-          var em = (d && d.msg === 'no_local_matches')
-            ? T('safeSyncNone')
-            : T2('safeSyncFail', {m: (d && d.msg) || T('tUnknown')});
+          var em = (d && d.msg === 'version_too_old')
+            ? T('safeSyncVersionOld')
+            : ((d && d.msg === 'no_local_matches')
+              ? T('safeSyncNone')
+              : T2('safeSyncFail', {m: (d && d.msg) || T('tUnknown')}));
           toast(em, 4500);
           loadSafetyStatus();
         }

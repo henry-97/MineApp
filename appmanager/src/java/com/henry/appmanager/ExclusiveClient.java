@@ -249,7 +249,9 @@ final class ExclusiveClient {
             c.setReadTimeout(8000);
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            c.setRequestProperty("User-Agent", "MineApp-6.5.1");
+            c.setRequestProperty("User-Agent", "MineApp");
+            c.setRequestProperty("X-MineApp-Version", BuildCfg.APP_VERSION);
+            c.setRequestProperty("X-MineApp-Version-Code", String.valueOf(BuildCfg.APP_VERSION_CODE));
             if (headers != null) {
                 for (Map.Entry<String, String> e : headers.entrySet()) {
                     c.setRequestProperty(e.getKey(), e.getValue());

@@ -10,9 +10,9 @@ Data sources (all GPL-3.0 compatible; attributed in THIRD-PARTY-NOTICES.md):
      (Unverified auto-merged community votes are intentionally excluded.)
 
 Outputs into --out-dir (default: D:/deepcode_default/Codex_alt/.codex/tmp/MineApp_web_staging/rules):
-  - pkg-safety-v1.json.gz : compact gzip-9 JSON
+  - pkg-safety-v2.json.gz : compact gzip-9 JSON
     {"v":1,"updated":"YYYY-MM-DD","count":N,"p":{pkg:[lvl,zh,en,source]}}
-  - pkg-safety-meta.json  : small metadata JSON with sha256, bytes, count, updated
+  - pkg-safety-meta-v2.json : metadata with sha256, bytes, count, updated, min version
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ import datetime
 import gzip
 import hashlib
 import json
+import re
 import urllib.request
 from pathlib import Path
 
@@ -49,8 +50,19 @@ LEVEL_MAP = {
 }
 
 DAU_SEED_PATH = Path(__file__).with_name("dau_active100000.json")
+MANIFEST_PATH = Path(__file__).resolve().parents[1] / "src" / "AndroidManifest.xml"
 DAU_ZH = "该应用属于日常 App，通常可按需管理；归档前请确认具体功能。"
 DAU_EN = "This is a daily-use app and is generally manageable; verify its actual behavior before archiving."
+
+
+def current_app_version() -> tuple[str, int]:
+    try:
+        manifest = MANIFEST_PATH.read_text(encoding="utf-8")
+        name = re.search(r'android:versionName="([^"]+)"', manifest)
+        code = re.search(r'android:versionCode="(\d+)"', manifest)
+        return (name.group(1) if name else "0.0.0", int(code.group(1)) if code else 0)
+    except Exception:
+        return ("0.0.0", 0)
 
 # Curated safety floor for well-known Chinese OEM critical packages that must never
 # be rated safer than Unsafe/Expert in the hosted dictionary.
@@ -193,8 +205,8 @@ def main() -> int:
     gz_bytes = gzip.compress(raw_bytes, compresslevel=9, mtime=0)
     sha = hashlib.sha256(gz_bytes).hexdigest()
 
-    gz_path = out_dir / "pkg-safety-v1.json.gz"
-    meta_path = out_dir / "pkg-safety-meta.json"
+    gz_path = out_dir / "pkg-safety-v2.json.gz"
+    meta_path = out_dir / "pkg-safety-meta-v2.json"
     gz_path.write_bytes(gz_bytes)
 
     counts = {"r": 0, "a": 0, "e": 0, "u": 0}
@@ -207,6 +219,7 @@ def main() -> int:
         if val[1]:
             zh_covered += 1
 
+    app_version, app_version_code = current_app_version()
     meta = {
         "v": 1,
         "updated": doc["updated"],
@@ -214,7 +227,9 @@ def main() -> int:
         "zh_count": zh_covered,
         "levels": counts,
         "source_counts": source_counts,
-        "file": "pkg-safety-v1.json.gz",
+        "file": "pkg-safety-v2.json.gz",
+        "min_version": app_version,
+        "min_version_code": app_version_code,
         "bytes": len(gz_bytes),
         "raw_bytes": len(raw_bytes),
         "sha256": sha,
@@ -229,7 +244,8 @@ def main() -> int:
 
     print(
         f"Built {gz_path} ({len(gz_bytes)/1024:.1f} KB gz, {len(raw_bytes)/1024:.1f} KB raw) "
-        f"| count={doc['count']} zh={zh_covered} levels={counts} sha256={sha[:12]}..."
+        f"| count={doc['count']} zh={zh_covered} levels={counts} "
+        f"min_version={app_version}/{app_version_code} sha256={sha[:12]}..."
     )
     return 0
 

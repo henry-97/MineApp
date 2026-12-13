@@ -372,7 +372,8 @@ def main() -> int:
     ver = mv.group(1) if mv else "?"
     html = html.replace("__APP_VERSION__", ver)
     mc = re.search(r'android:versionCode="(\d+)"', man)
-    html = html.replace("__VERSION_CODE__", mc.group(1) if mc else "0")
+    version_code = mc.group(1) if mc else "0"
+    html = html.replace("__VERSION_CODE__", version_code)
 
     os.makedirs(args.assets_out, exist_ok=True)
     raw = len(html.encode("utf-8"))
@@ -436,6 +437,10 @@ def main() -> int:
         "",
         "    /** 编译期版本标记：false = 经典版（R8 树摇剔除多通道专有分支），true = 多通道版 */",
         "    public static final boolean IS_MULTI = %s;" % ("true" if is_multi else "false"),
+        "",
+        "    /** 当前构建版本；公开识别库会用它做最低版本校验。 */",
+        "    public static final String APP_VERSION = \"%s\";" % ver,
+        "    public static final int APP_VERSION_CODE = %s;" % version_code,
         "",
         "    /** Exclusive-feedback base URL; default is production. */",
         "    public static final String EX_BASE_URL = \"%s\";" % ex_base,

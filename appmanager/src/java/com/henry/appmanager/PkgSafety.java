@@ -45,7 +45,7 @@ import java.util.zip.GZIPOutputStream;
  *   1. 本机运行时保护：当前默认桌面启动器 → 红线(u)；当前默认输入法 → 谨慎(e)。
  *   2. 内置设备感知红线：按本机 ROM 家族 / 品牌匹配（ROM > BRAND > ALL），离线生效；
  *      内置红线(u) 永远高于外部词典，杜绝外部列表误降级。
- *   3. 可选下载的轻量中文识别库（getFilesDir()/pkg_safety_v1.json.gz，约 460 KB）：
+ *   3. 可选下载的轻量中文识别库（getFilesDir()/pkg-safety-v2.json.gz，约 1.7 MB）：
  *      仅在用户主动点击「下载/更新」时从 www.mineapp.download/rules/ 拉取并校验 SHA-256，
  *      不上传任何设备或包名信息。
  *
@@ -62,8 +62,8 @@ public final class PkgSafety {
     private static final String FEEDBACK_URL = "https://feedback.mineapp.download/v1/rule";
     private static final String EX_LOOKUP_URL = BuildCfg.EX_BASE_URL + "/v1/ex/lookup";
     private static final String EX_STATUS_URL = BuildCfg.EX_BASE_URL + "/v1/ex/status";
-    private static final String META_NAME = "pkg-safety-meta.json";
-    private static final String DATA_NAME = "pkg-safety-v1.json.gz";
+    private static final String META_NAME = "pkg-safety-meta-v2.json";
+    private static final String DATA_NAME = "pkg-safety-v2.json.gz";
     private static final String PREF_NAME = "pkg_safety";
     private static final String EX_PREF = "pkg_safety_ex";
     private static final long EX_CACHE_TTL_MS = 24L * 60 * 60 * 1000;
@@ -418,6 +418,7 @@ public final class PkgSafety {
             c.setConnectTimeout(3000);
             c.setReadTimeout(4000);
             c.setRequestProperty("User-Agent", "MineApp");
+            setClientVersionHeaders(c);
             c.setRequestProperty("Accept-Encoding", "identity");
             int code = c.getResponseCode();
             if (code != 200) {
@@ -492,6 +493,7 @@ public final class PkgSafety {
                 c.setConnectTimeout(2000);
                 c.setReadTimeout(2500);
                 c.setRequestProperty("User-Agent", "MineApp");
+                setClientVersionHeaders(c);
                 c.setRequestProperty("Accept-Encoding", "identity");
                 if (c.getResponseCode() != 200) return true;
                 InputStream in = c.getInputStream();
@@ -572,6 +574,7 @@ public final class PkgSafety {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             c.setRequestProperty("User-Agent", "MineApp");
+            setClientVersionHeaders(c);
             if (installId != null && !installId.isEmpty()) {
                 c.setRequestProperty("X-MineApp-Id", installId);
             }
@@ -918,6 +921,13 @@ public final class PkgSafety {
             byte[] metaBytes = httpGet(base + META_NAME, 128 * 1024);
             JSONObject meta = new JSONObject(new String(metaBytes, "UTF-8"));
             int ver = meta.optInt("v", 0);
+            int minVersionCode = meta.optInt("min_version_code", 0);
+            if (minVersionCode > BuildCfg.APP_VERSION_CODE) {
+                o.put("ok", false);
+                o.put("msg", "version_too_old");
+                o.put("min_version", meta.optString("min_version", ""));
+                return o.toString();
+            }
             String expectedSha = meta.optString("sha256", "").trim().toLowerCase(Locale.US);
             String fileName = meta.optString("file", DATA_NAME).trim();
             String updated = meta.optString("updated", "").trim();
@@ -1189,6 +1199,7 @@ public final class PkgSafety {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             c.setRequestProperty("User-Agent", "MineApp");
+            setClientVersionHeaders(c);
             c.getOutputStream().write(payload);
             c.getOutputStream().flush();
 
@@ -1259,6 +1270,7 @@ public final class PkgSafety {
             c.setConnectTimeout(15000);
             c.setReadTimeout(25000);
             c.setRequestProperty("User-Agent", "MineApp");
+            setClientVersionHeaders(c);
             c.setRequestProperty("Accept-Encoding", "identity");
             int code = c.getResponseCode();
             if (code != 200) throw new RuntimeException("HTTP " + code);
@@ -1277,6 +1289,12 @@ public final class PkgSafety {
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    private static void setClientVersionHeaders(HttpURLConnection c) {
+        if (c == null) return;
+        c.setRequestProperty("X-MineApp-Version", BuildCfg.APP_VERSION);
+        c.setRequestProperty("X-MineApp-Version-Code", String.valueOf(BuildCfg.APP_VERSION_CODE));
     }
 
     private static String sha256Hex(byte[] data) throws Exception {
