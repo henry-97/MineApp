@@ -4344,7 +4344,7 @@ public class Bridge {
         });
     }
 
-    /** arg = "<pkg>|<zh|en>[|<0|1>]"：按需读取单个包的安全分级与详细说明；仅主列表规则按钮传入 1 时附加解密单条独家反馈 */
+    /** arg = "<pkg>|<zh|en>[|<0|1>]"：按需读取单个包的安全分级与详细说明；allowExclusive 仅作为前端异步查询独家反馈的提示 */
     @JavascriptInterface
     public void safetyinfo(final int id, final String arg) {
         dispatchNet(id, new Task() {
@@ -4357,6 +4357,33 @@ public class Bridge {
                 boolean allowEx = parts.length >= 3 && "1".equals(parts[2]);
                 android.content.Context ctx = web == null ? null : web.getContext();
                 return PkgSafety.infoJson(ctx, pkg, zh, allowEx);
+            }
+        });
+    }
+
+    /** arg = "<pkg>|<zh|en>"：在线查询单条 MineApp 独家反馈（仅发送包名，离线返回 found=false） */
+    @JavascriptInterface
+    public void safetyexinfo(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                String s = arg == null ? "" : arg;
+                int sep = s.indexOf('|');
+                String pkg = sep >= 0 ? s.substring(0, sep) : s;
+                boolean zh = sep < 0 || !"en".equals(s.substring(sep + 1));
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return PkgSafety.exclusiveJson(ctx, pkg, zh);
+            }
+        });
+    }
+
+    /** 在线获取 MineApp 独家反馈条数（离线返回 ok:false，不影响规则页其余信息） */
+    @JavascriptInterface
+    public void exstatus(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                return PkgSafety.exclusiveStatusJson();
             }
         });
     }

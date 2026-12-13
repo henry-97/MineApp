@@ -22,7 +22,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -31,12 +30,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.zip.GZIPInputStream;
-
-import javax.crypto.Cipher;
-import javax.crypto.Mac;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * 系统包安全分级与防变砖红线引擎（纯 Java，零第三方依赖，零遥测）。
@@ -60,10 +55,14 @@ public final class PkgSafety {
     private static final String TAG = "PkgSafety";
     private static final String BASE_URL = "https://www.mineapp.download/rules/";
     private static final String FEEDBACK_URL = "https://feedback.mineapp.download/v1/rule";
+    private static final String EX_LOOKUP_URL = "https://feedback.mineapp.download/v1/ex/lookup";
+    private static final String EX_STATUS_URL = "https://feedback.mineapp.download/v1/ex/status";
     private static final String META_NAME = "pkg-safety-meta.json";
     private static final String DATA_NAME = "pkg-safety-v1.json.gz";
-    private static final String EX_DATA_NAME = "pkg-safety-ex-v1.bin";
     private static final String PREF_NAME = "pkg_safety";
+    private static final String EX_PREF = "pkg_safety_ex";
+    private static final long EX_CACHE_TTL_MS = 24L * 60 * 60 * 1000;
+    private static final int EX_CACHE_MAX = 200;
     private static final int MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 
     private static final class BuiltinRule {
@@ -157,7 +156,6 @@ public final class PkgSafety {
     private static volatile String cachedBrand;
     private static volatile Map<String, BuiltinRule> builtinForDevice;
     private static volatile Map<String, String[]> downloadedMap;
-    private static volatile Map<String, byte[]> exclusiveCipherMap;
     private static volatile boolean downloadedChecked;
     private static volatile String activeHomePkg = "";
     private static volatile String activeImePkg = "";
@@ -293,11 +291,7 @@ public final class PkgSafety {
         return new File(ctx.getFilesDir(), DATA_NAME);
     }
 
-    private static File exCacheFile(Context ctx) {
-        return new File(ctx.getFilesDir(), EX_DATA_NAME);
-    }
-
-    /** 若用户已下载识别库，按需加载到内存；独家库仅载入密文索引（绝不批量解密），未下载时零开销。 */
+    /** 若用户已下载公开识别库，按需加载到内存；未下载时零开销。 */
     public static void ensureLoaded(Context ctx) {
         if (ctx == null) return;
         refreshRuntime(ctx);
@@ -317,126 +311,195 @@ public final class PkgSafety {
                     downloadedMap = null;
                 }
             }
-            if (ExKey.enabled()) {
-                File ef = exCacheFile(ctx);
-                if (ef.isFile() && ef.length() >= 16) {
-                    try {
-                        Map<String, byte[]> exParsed = parseExclusiveFile(ef);
-                        exclusiveCipherMap = exParsed;
-                        Log.i(TAG, "已加载独家密文索引: " + exParsed.size() + " 条");
-                    } catch (Throwable t) {
-                        Log.w(TAG, "加载独家密文索引失败: " + t);
-                        exclusiveCipherMap = null;
-                    }
-                }
-            }
         }
+    }
+
+    /** 本机匿名安装标识：仅用于服务端按安装限速，不含任何设备信息。 */
+    private static String installId(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREF_NAME, 0);
+        String id = sp.getString("ex_install_id", "");
+        if (id == null || id.length() < 8) {
+            id = UUID.randomUUID().toString();
+            sp.edit().putString("ex_install_id", id).apply();
+        }
+        return id;
     }
 
     /**
-     * 解析 MineApp 独家密文文件（MEX1）：文件与内存均只保存「12B 盲化索引标签 -> AES-GCM 密文块」，
-     * 不含明文包名、不批量解密，仅在点击单个包规则按钮时按包名即时解密单条。
+     * 查询单条 MineApp 独家反馈（在线，仅发送包名与本机匿名安装标识）。
+     * 先读 24 小时本地缓存；离线、限速或未收录时返回 null，绝不影响公开信源展示。
      */
-    private static Map<String, byte[]> parseExclusiveFile(File f) throws Exception {
-        long len = f.length();
-        if (len < 16 || len > MAX_DOWNLOAD_BYTES) {
-            throw new IllegalArgumentException("bad_ex_size");
-        }
-        byte[] raw = new byte[(int) len];
-        FileInputStream fis = new FileInputStream(f);
+    public static String exclusiveJson(Context ctx, String pkg, boolean zh) {
+        JSONObject o = new JSONObject();
         try {
-            int off = 0;
-            while (off < raw.length) {
-                int r = fis.read(raw, off, raw.length - off);
-                if (r <= 0) break;
-                off += r;
+            if (ctx == null || pkg == null || pkg.isEmpty()) {
+                o.put("ok", true);
+                o.put("found", false);
+                return o.toString();
             }
-            if (off != raw.length) throw new IllegalArgumentException("truncated_ex");
-        } finally {
-            try { fis.close(); } catch (Throwable ignored) { }
-        }
-        if (raw[0] != 'M' || raw[1] != 'E' || raw[2] != 'X' || raw[3] != '1') {
-            throw new IllegalArgumentException("bad_ex_magic");
-        }
-        int ver = ((raw[4] & 0xff) << 8) | (raw[5] & 0xff);
-        if (ver != 1) throw new IllegalArgumentException("bad_ex_ver");
-        int count = ((raw[8] & 0xff) << 24) | ((raw[9] & 0xff) << 16)
-                | ((raw[10] & 0xff) << 8) | (raw[11] & 0xff);
-        if (count < 0 || count > 50000) throw new IllegalArgumentException("bad_ex_count");
-        Map<String, byte[]> out = new HashMap<String, byte[]>(Math.max(16, count * 2));
-        int pos = 16;
-        for (int i = 0; i < count; i++) {
-            if (pos + 14 > raw.length) throw new IllegalArgumentException("bad_ex_rec");
-            String tagHex = toHex(raw, pos, 12);
-            pos += 12;
-            int clen = ((raw[pos] & 0xff) << 8) | (raw[pos + 1] & 0xff);
-            pos += 2;
-            if (clen < 28 || clen > 4096 || pos + clen > raw.length) {
-                throw new IllegalArgumentException("bad_ex_blob");
+            JSONObject cached = readExCache(ctx, pkg, zh);
+            if (cached != null) {
+                o.put("ok", true);
+                o.put("found", true);
+                o.put("exclusive", cached);
+                o.put("cached", true);
+                return o.toString();
             }
-            byte[] blob = new byte[clen];
-            System.arraycopy(raw, pos, blob, 0, clen);
-            pos += clen;
-            out.put(tagHex, blob);
+
+            JSONObject req = new JSONObject();
+            req.put("pkg", pkg);
+            String resp = httpPostJson(EX_LOOKUP_URL, req.toString(), 16 * 1024, installId(ctx));
+            JSONObject r = new JSONObject(resp);
+            if (!r.optBoolean("ok")) {
+                o.put("ok", false);
+                o.put("msg", r.optString("msg", "lookup_failed"));
+                return o.toString();
+            }
+            if (!r.optBoolean("found")) {
+                o.put("ok", true);
+                o.put("found", false);
+                return o.toString();
+            }
+            String lv = r.optString("level", "").trim().toLowerCase(Locale.US);
+            if (!"u".equals(lv) && !"e".equals(lv) && !"a".equals(lv) && !"r".equals(lv)) lv = "";
+            String zhTxt = r.optString("zh", "").trim();
+            String enTxt = r.optString("en", "").trim();
+            String rom = r.optString("rom", "").trim();
+            String desc = zh ? (zhTxt.isEmpty() ? enTxt : zhTxt) : (enTxt.isEmpty() ? zhTxt : enTxt);
+            if (desc.isEmpty()) {
+                o.put("ok", true);
+                o.put("found", false);
+                return o.toString();
+            }
+            JSONObject ex = new JSONObject();
+            ex.put("level", lv);
+            ex.put("desc", desc);
+            ex.put("rom", rom);
+            writeExCache(ctx, pkg, lv, zhTxt, enTxt, rom);
+            o.put("ok", true);
+            o.put("found", true);
+            o.put("exclusive", ex);
+            return o.toString();
+        } catch (Throwable t) {
+            try {
+                o.put("ok", false);
+                o.put("msg", t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+            } catch (Throwable ignored) { }
+            return o.toString();
         }
-        if (pos != raw.length) throw new IllegalArgumentException("trailing_ex");
-        return out;
     }
 
-    /** 按包名即时查询并解密单条 MineApp 独家反馈（返回 [level, desc, rom]，未命中返回 null）。 */
-    private static String[] lookupExclusive(String pkg, boolean zh) {
-        if (pkg == null || pkg.isEmpty() || !ExKey.enabled()) return null;
-        Map<String, byte[]> m = exclusiveCipherMap;
-        if (m == null || m.isEmpty()) return null;
-        byte[] mk = ExKey.get();
-        if (mk == null || mk.length != 32) return null;
-        byte[] entryKey = null;
+    /** 规则页信息卡：在线获取独家反馈条数与更新时间（离线返回 ok:false）。 */
+    public static String exclusiveStatusJson() {
+        JSONObject o = new JSONObject();
+        HttpURLConnection c = null;
         try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(mk, "HmacSHA256"));
-            byte[] fullTag = mac.doFinal(("mineapp-ex-idx-v1|" + pkg).getBytes("UTF-8"));
-            byte[] tag = Arrays.copyOf(fullTag, 12);
-            byte[] blob = m.get(toHex(tag, 0, 12));
-            if (blob == null || blob.length < 29) return null;
+            c = (HttpURLConnection) new URL(EX_STATUS_URL).openConnection();
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(4000);
+            c.setRequestProperty("User-Agent", "MineApp");
+            c.setRequestProperty("Accept-Encoding", "identity");
+            int code = c.getResponseCode();
+            if (code != 200) {
+                o.put("ok", false);
+                o.put("msg", "HTTP " + code);
+                return o.toString();
+            }
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(2048);
+            byte[] buf = new byte[2048];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 8192) break;
+                bos.write(buf, 0, n);
+            }
+            in.close();
+            JSONObject r = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
+            o.put("ok", r.optBoolean("ok", false));
+            o.put("count", r.optInt("count", 0));
+            o.put("updated", r.optString("updated", ""));
+            return o.toString();
+        } catch (Throwable t) {
+            try {
+                o.put("ok", false);
+                o.put("msg", t.getClass().getSimpleName());
+            } catch (Throwable ignored) { }
+            return o.toString();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
 
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            md.update(mk);
-            md.update(("|mineapp-ex-enc-v1|" + pkg).getBytes("UTF-8"));
-            entryKey = md.digest();
-
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(
-                    Cipher.DECRYPT_MODE,
-                    new SecretKeySpec(entryKey, "AES"),
-                    new GCMParameterSpec(128, blob, 0, 12));
-            cipher.updateAAD(tag);
-            byte[] plain = cipher.doFinal(blob, 12, blob.length - 12);
-            JSONArray arr = new JSONArray(new String(plain, "UTF-8"));
-            if (arr.length() < 2) return null;
-            String lv = arr.optString(0, "").trim().toLowerCase(Locale.US);
-            if (!"u".equals(lv) && !"e".equals(lv) && !"a".equals(lv) && !"r".equals(lv)) lv = "";
-            String zhTxt = arr.optString(1, "").trim();
-            String enTxt = arr.length() > 2 ? arr.optString(2, "").trim() : "";
-            String rom = arr.length() > 3 ? arr.optString(3, "").trim() : "";
+    private static JSONObject readExCache(Context ctx, String pkg, boolean zh) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(EX_PREF, 0);
+            String raw = sp.getString(pkg, null);
+            if (raw == null) return null;
+            JSONObject c = new JSONObject(raw);
+            if (System.currentTimeMillis() - c.optLong("t", 0L) >= EX_CACHE_TTL_MS) return null;
+            String zhTxt = c.optString("z", "");
+            String enTxt = c.optString("n", "");
             String desc = zh ? (zhTxt.isEmpty() ? enTxt : zhTxt) : (enTxt.isEmpty() ? zhTxt : enTxt);
             if (desc.isEmpty()) return null;
-            return new String[] { lv, desc, rom };
+            JSONObject ex = new JSONObject();
+            ex.put("level", c.optString("l", ""));
+            ex.put("desc", desc);
+            ex.put("rom", c.optString("r", ""));
+            return ex;
         } catch (Throwable ignored) {
             return null;
-        } finally {
-            Arrays.fill(mk, (byte) 0);
-            if (entryKey != null) Arrays.fill(entryKey, (byte) 0);
         }
     }
 
-    private static String toHex(byte[] data, int off, int len) {
-        StringBuilder sb = new StringBuilder(len * 2);
-        for (int i = off; i < off + len; i++) {
-            int v = data[i] & 0xff;
-            if (v < 16) sb.append('0');
-            sb.append(Integer.toHexString(v));
+    private static void writeExCache(Context ctx, String pkg, String lv, String zh, String en, String rom) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(EX_PREF, 0);
+            if (sp.getAll().size() >= EX_CACHE_MAX) sp.edit().clear().apply();
+            JSONObject c = new JSONObject();
+            c.put("t", System.currentTimeMillis());
+            c.put("l", lv == null ? "" : lv);
+            c.put("z", zh == null ? "" : zh);
+            c.put("n", en == null ? "" : en);
+            c.put("r", rom == null ? "" : rom);
+            sp.edit().putString(pkg, c.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    private static String httpPostJson(String urlStr, String body, int maxBytes, String installId) throws Exception {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(5000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            c.setRequestProperty("User-Agent", "MineApp");
+            if (installId != null && !installId.isEmpty()) {
+                c.setRequestProperty("X-MineApp-Id", installId);
+            }
+            byte[] payload = body.getBytes("UTF-8");
+            c.getOutputStream().write(payload);
+            c.getOutputStream().flush();
+            int code = c.getResponseCode();
+            if (code != 200) throw new RuntimeException("HTTP " + code);
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(4096);
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > maxBytes) throw new RuntimeException("response_too_large");
+                bos.write(buf, 0, n);
+            }
+            in.close();
+            return new String(bos.toByteArray(), "UTF-8");
+        } finally {
+            if (c != null) c.disconnect();
         }
-        return sb.toString();
     }
 
     private static Map<String, String[]> parseGzipFile(File f) throws Exception {
@@ -468,14 +531,12 @@ public final class PkgSafety {
         }
     }
 
-    /** 快速返回包的安全等级码：u / e / a / r，无记录返回空串。 */
+    /** 快速返回包的安全等级码：u / e / a / r，无记录返回空串（纯本地，独家反馈不参与）。 */
     public static String levelOf(Context ctx, String pkg) {
         if (pkg == null || pkg.isEmpty()) return "";
         if (pkg.equals(activeHomePkg)) return "u";
         BuiltinRule b = getBuiltinMap().get(pkg);
         if (b != null && "u".equals(b.level)) return "u";
-        String[] ex = lookupExclusive(pkg, true);
-        if (ex != null && "u".equals(ex[0])) return "u";
         if (pkg.equals(activeImePkg)) return "e";
         if (b != null) return b.level;
         Map<String, String[]> d = downloadedMap;
@@ -483,7 +544,6 @@ public final class PkgSafety {
             String[] entry = d.get(pkg);
             if (entry != null && entry.length > 0) return entry[0];
         }
-        if (ex != null && !ex[0].isEmpty()) return ex[0];
         return "";
     }
 
@@ -493,9 +553,9 @@ public final class PkgSafety {
     }
 
     /**
-     * 单个包的完整安全说明 JSON。
-     * allowExclusive=false：规则浏览页专用，仅返回公开信源/内置红线；
-     * allowExclusive=true ：主列表点开对应包规则按钮时按包名即时解密并附带 MineApp 独家反馈。
+     * 单个包的完整安全说明 JSON（纯本地公开信源）。
+     * allowExclusive=true 时仅设置 ex_allow 标记，由前端另行异步查询在线独家反馈，
+     * 避免网络等待阻塞公开信息展示，也保证批量检查永不联网。
      */
     public static String infoJson(Context ctx, String pkg, boolean zh, boolean allowExclusive) {
         ensureLoaded(ctx);
@@ -507,6 +567,7 @@ public final class PkgSafety {
                 o.put("level", "");
                 return o.toString();
             }
+            if (allowExclusive) o.put("ex_allow", 1);
             BuiltinRule b = getBuiltinMap().get(pkg);
             if (pkg.equals(activeHomePkg)) {
                 o.put("level", "u");
@@ -546,16 +607,6 @@ public final class PkgSafety {
                     o.put("desc", "");
                 }
             }
-            if (allowExclusive) {
-                String[] ex = lookupExclusive(pkg, zh);
-                if (ex != null) {
-                    JSONObject exo = new JSONObject();
-                    exo.put("level", ex[0]);
-                    exo.put("desc", ex[1]);
-                    exo.put("rom", ex[2]);
-                    o.put("exclusive", exo);
-                }
-            }
         } catch (Throwable t) {
             return "{\"ok\":false}";
         }
@@ -573,18 +624,7 @@ public final class PkgSafety {
             for (String pkg : pkgs) {
                 String lvl = levelOf(ctx, pkg);
                 if ("u".equals(lvl) || "e".equals(lvl)) {
-                    JSONObject item = new JSONObject(infoJson(ctx, pkg, zh, true));
-                    JSONObject ex = item.optJSONObject("exclusive");
-                    if (ex != null) {
-                        String exDesc = ex.optString("desc", "");
-                        if (item.optString("level", "").isEmpty()
-                                || ("u".equals(lvl) && !"u".equals(item.optString("level", "")))) {
-                            item.put("level", lvl);
-                            if (!exDesc.isEmpty()) {
-                                item.put("desc", (zh ? "[MineApp独家] " : "[MineApp Exclusive] ") + exDesc);
-                            }
-                        }
-                    }
+                    JSONObject item = new JSONObject(infoJson(ctx, pkg, zh, false));
                     if ("u".equals(lvl)) crit.put(item);
                     else risky.put(item);
                 } else {
@@ -601,26 +641,21 @@ public final class PkgSafety {
         return o.toString();
     }
 
-    /** 返回当前识别库与内置红线状态，供规则浏览页信息卡展示。 */
+    /** 返回当前公开识别库与内置红线状态，供规则浏览页信息卡展示（纯本地）。 */
     public static String statusJson(Context ctx) {
         ensureLoaded(ctx);
         JSONObject o = new JSONObject();
         try {
             File f = ctx == null ? null : cacheFile(ctx);
-            File ef = ctx == null ? null : exCacheFile(ctx);
             SharedPreferences sp = ctx == null ? null : ctx.getSharedPreferences(PREF_NAME, 0);
             Map<String, String[]> d = downloadedMap;
-            Map<String, byte[]> ex = exclusiveCipherMap;
             boolean hasDict = f != null && f.isFile() && d != null && !d.isEmpty();
-            long totalBytes = (hasDict && f != null ? f.length() : 0L)
-                    + (ef != null && ef.isFile() ? ef.length() : 0L);
             o.put("ok", true);
             o.put("builtin_count", getBuiltinMap().size());
             o.put("downloaded", hasDict);
             o.put("count", hasDict ? d.size() : 0);
-            o.put("ex_count", (hasDict && ex != null) ? ex.size() : 0);
             o.put("updated", (hasDict && sp != null) ? sp.getString("updated", "") : "");
-            o.put("size_kb", hasDict ? Math.max(1L, (totalBytes + 512L) / 1024L) : 0L);
+            o.put("size_kb", (hasDict && f != null) ? Math.max(1L, (f.length() + 512L) / 1024L) : 0L);
             o.put("rom", detectRom());
             o.put("brand", detectBrand());
             o.put("home_pkg", activeHomePkg);
@@ -630,12 +665,12 @@ public final class PkgSafety {
         return o.toString();
     }
 
-    /** 用户手动触发：从 www.mineapp.download/rules/ 拉取公开识别库与加密独家库并校验 SHA-256 后落盘。 */
+    /** 用户手动触发：从 www.mineapp.download/rules/ 拉取公开识别库并校验 SHA-256 后落盘。 */
     public static String download(Context ctx) {
         return downloadFromBase(ctx, BASE_URL);
     }
 
-    /** 可测试入口：支持本地 HTTP 测试验证公开词典与加密独家库的元数据、解析与 SHA-256 校验链路。 */
+    /** 可测试入口：支持本地 HTTP 测试验证公开词典的元数据、解析与 SHA-256 校验链路。 */
     static String downloadFromBase(Context ctx, String baseUrl) {
         JSONObject o = new JSONObject();
         try {
@@ -692,51 +727,14 @@ public final class PkgSafety {
                 pubChanged = true;
             }
 
-            boolean exChanged = false;
-            String exFile = meta.optString("ex_file", "").trim();
-            String exExpectedSha = meta.optString("ex_sha256", "").trim().toLowerCase(Locale.US);
-            File exTarget = exCacheFile(ctx);
-            if (ExKey.enabled() && !exFile.isEmpty() && exExpectedSha.length() == 64
-                    && !exFile.contains("/") && !exFile.contains("\\") && !exFile.contains("..")) {
-                if (!exTarget.isFile() || !exExpectedSha.equals(sp.getString("ex_sha256", ""))
-                        || exclusiveCipherMap == null) {
-                    try {
-                        byte[] exBytes = httpGet(base + exFile, MAX_DOWNLOAD_BYTES);
-                        String exActualSha = sha256Hex(exBytes);
-                        if (exExpectedSha.equals(exActualSha)) {
-                            File exTmp = new File(ctx.getFilesDir(), EX_DATA_NAME + ".tmp");
-                            FileOutputStream fos = new FileOutputStream(exTmp);
-                            try { fos.write(exBytes); } finally { fos.close(); }
-                            Map<String, byte[]> exParsed = parseExclusiveFile(exTmp);
-                            if (exTarget.exists()) exTarget.delete();
-                            if (!exTmp.renameTo(exTarget)) {
-                                FileOutputStream out = new FileOutputStream(exTarget);
-                                try { out.write(exBytes); } finally { out.close(); }
-                                exTmp.delete();
-                            }
-                            synchronized (LOCK) {
-                                exclusiveCipherMap = exParsed;
-                            }
-                            ed.putString("ex_sha256", exActualSha)
-                              .putInt("ex_count", exParsed.size());
-                            exChanged = true;
-                        }
-                    } catch (Throwable exErr) {
-                        Log.w(TAG, "同步独家密文库失败（保留公开库）: " + exErr);
-                    }
-                }
-            }
-            if (pubChanged || exChanged) ed.apply();
+            if (pubChanged) ed.apply();
 
             int pubCount = downloadedMap == null ? 0 : downloadedMap.size();
-            int exCount = exclusiveCipherMap == null ? 0 : exclusiveCipherMap.size();
-            long totalBytes = (target.isFile() ? target.length() : 0L)
-                    + (exTarget.isFile() ? exTarget.length() : 0L);
+            long totalBytes = target.isFile() ? target.length() : 0L;
 
             o.put("ok", true);
-            o.put("up_to_date", !pubChanged && !exChanged);
+            o.put("up_to_date", !pubChanged);
             o.put("count", pubCount);
-            o.put("ex_count", exCount);
             o.put("updated", updated);
             o.put("size_kb", Math.max(1L, (totalBytes + 512L) / 1024L));
             return o.toString();
@@ -968,7 +966,7 @@ public final class PkgSafety {
         }
     }
 
-    /** 清除已下载的公开离线识别库与独家密文库（保留内置防变砖红线）。 */
+    /** 清除已下载的公开离线识别库与独家反馈本地缓存（保留内置防变砖红线）。 */
     public static String clear(Context ctx) {
         JSONObject o = new JSONObject();
         try {
@@ -977,15 +975,13 @@ public final class PkgSafety {
                 if (f.exists()) f.delete();
                 File tmp = new File(ctx.getFilesDir(), DATA_NAME + ".tmp");
                 if (tmp.exists()) tmp.delete();
-                File ef = exCacheFile(ctx);
-                if (ef.exists()) ef.delete();
-                File etmp = new File(ctx.getFilesDir(), EX_DATA_NAME + ".tmp");
-                if (etmp.exists()) etmp.delete();
-                ctx.getSharedPreferences(PREF_NAME, 0).edit().clear().apply();
+                ctx.getSharedPreferences(EX_PREF, 0).edit().clear().apply();
+                SharedPreferences sp = ctx.getSharedPreferences(PREF_NAME, 0);
+                SharedPreferences.Editor ed = sp.edit();
+                ed.remove("sha256").remove("updated").remove("count").apply();
             }
             synchronized (LOCK) {
                 downloadedMap = null;
-                exclusiveCipherMap = null;
                 downloadedChecked = true;
             }
             o.put("ok", true);
