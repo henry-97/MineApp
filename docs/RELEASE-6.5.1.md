@@ -68,8 +68,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
   -DryRun -SkipNpmInstall
 ```
 
-本轮已完成 Worker 部署与线上健康检查，待 APK commit、tag 和 Release
+本轮已完成 Worker 部署、线上健康检查、APK commit、tag 和 GitHub Release
 发布。
+
+- Release commit：`b288b6e`
+- Tag：`v6.5.1`
+- GitHub Release：<https://github.com/henry-97/MineApp/releases/tag/v6.5.1>
 
 ## 本轮验证结果
 
