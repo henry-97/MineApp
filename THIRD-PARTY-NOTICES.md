@@ -82,7 +82,7 @@ MineApp 客户端内置了极简设备感知防变砖红线，同时支持用户
 
 ### 公开日常应用包名种子 / Public daily-app package seed
 
-`appmanager/tools/dau_active20000.json` 仅保存公开榜单页面、公开应用目录和公开应用仓库索引中的**包名事实数据**，用于给尚未被其他信源收录的日常应用提供保守的 `可管` 兜底分级；不复制第三方代码、图标或说明文本。生成词典时，UAD-ng、TelemetryCleaner、unicanta 和 MineApp 维护规则优先，包名种子只填充空位，不会覆盖更可信的信源。2026-12-13 先后扩展到 5000、10000 和 20000 条；最后 10000 条由 F-Droid 5091 条、IzzyOnDroid 917 条、Google Play 分类页 553 条和公开旧包名目录 3439 条组成。
+`appmanager/tools/dau_active100000.json` 仅保存公开榜单页面、公开应用目录和公开应用仓库索引中的**包名事实数据**，用于给尚未被其他信源收录的日常应用提供保守的 `可管` 兜底分级；不复制第三方代码、图标或说明文本。生成词典时，UAD-ng、TelemetryCleaner、unicanta 和 MineApp 维护规则优先，包名种子只填充空位，不会覆盖更可信的信源。2026-12-14 从 20000 条扩展到 100000 条，新增 80000 条由 Aptoide 公开 API 74643 条和 APKCombo 公开 sitemap 5357 条组成。
 
 The seed file stores only **package-name facts** gathered from public ranking pages and public app catalogues. It is a fallback for daily apps not covered by another source and contains no third-party code, icons, or description text. UAD-ng, TelemetryCleaner, unicanta, and MineApp curated rules take priority; the seed only fills gaps.
 
@@ -92,3 +92,5 @@ The seed file stores only **package-name facts** gathered from public ranking pa
 - Google Play public app category listings: <https://play.google.com/store/apps>
 - F-Droid public repository index: <https://f-droid.org/repo/index-v2.json>
 - IzzyOnDroid public repository index: <https://apt.izzysoft.de/fdroid/repo/index-v2.json>
+- Aptoide public listApps API: <https://ws75.aptoide.com/api/7/listApps>
+- APKCombo public application sitemaps: <https://apkcombo.com/sitemap.xml>

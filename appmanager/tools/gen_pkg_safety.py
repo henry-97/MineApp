@@ -48,7 +48,7 @@ LEVEL_MAP = {
     "unsafe": "u",
 }
 
-DAU_SEED_PATH = Path(__file__).with_name("dau_active20000.json")
+DAU_SEED_PATH = Path(__file__).with_name("dau_active100000.json")
 DAU_ZH = "该应用属于日常 App，通常可按需管理；归档前请确认具体功能。"
 DAU_EN = "This is a daily-use app and is generally manageable; verify its actual behavior before archiving."
 
