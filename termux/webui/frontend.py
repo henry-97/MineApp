@@ -5660,7 +5660,7 @@ document.addEventListener('click', function(e){
    默认不联网：只有用户点「检查」或开了自动检查且距上次超过 24 小时，才会发一次 GET。
    请求只带 GitHub 公开 API 的常规头，不上传任何本机信息。 */
 var UPD_AUTO = 'updAuto', UPD_LAST = 'updLast';
-var updUrl = '', updApk = '', updSha = '';
+var updUrl = '', updApk = '', updSha = '', updSiteApk = '', updSiteSha = '', updFallbackPage = '';
 
 function cmpVer(a, b){
   a = String(a || '').replace(/^v/i, '').split('.');
@@ -5733,12 +5733,16 @@ function checkUpdate(silent){
         updUrl = d.url || '';
         updApk = d.apk || '';                 // 有资产地址就走应用内静默安装
         updSha = d.sha256 || '';
+        updSiteApk = d.site_apk || '';
+        updSiteSha = d.site_sha256 || '';
+        updFallbackPage = d.fallback_page || 'https://www.mineapp.download/';
         setUpdState('new', latest);
         toast(T2('updNew', {v: latest}));
         var label = updApk ? 'updInstall' : 'updOpen';
         if (btn){ btn.textContent = T(label); btn.setAttribute('data-t', label); }
       } else {
         updUrl = ''; updApk = ''; updSha = '';
+        updSiteApk = ''; updSiteSha = ''; updFallbackPage = '';
         setUpdState('latest', curVer());
         if (!silent) toast(T2('updLatest', {v: curVer()}));
         if (btn){ btn.textContent = T('updCheck'); btn.setAttribute('data-t', 'updCheck'); }
@@ -5807,7 +5811,12 @@ function installUpdate(){
   stopProg();
   progTimer = setInterval(pollProg, 300);
   fetch('/api/installupdate', {method:'POST', headers:{'Content-Type':'application/json'},
-                               body: JSON.stringify({url: updApk, sha256: updSha})})
+                               body: JSON.stringify({
+                                 url: updApk,
+                                 sha256: updSha,
+                                 site_url: updSiteApk,
+                                 site_sha256: updSiteSha
+                               })})
     .then(function(r){ return r.json(); })
     .then(function(d){
       pollProg();
@@ -5828,7 +5837,8 @@ function fallbackDownload(){
   var btn = document.getElementById('updBtn');
   if (btn){ btn.disabled = false; btn.textContent = T('updOpen'); }
   toast(T('updInstallFail'));
-  if (updUrl) openExtUrl(updUrl);
+  if (updFallbackPage) openExtUrl(updFallbackPage);
+  else if (updUrl) openExtUrl(updUrl);
 }
 
 /* 「授权 / 配对」是同一个按钮，按当前通道决定文案与动作（见 paintChanRow），

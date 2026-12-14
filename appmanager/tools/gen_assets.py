@@ -100,7 +100,7 @@ SHIM = r"""
     else if (path === '/api/opensetting') p = call('opensetting', String(body.k || ''));
     else if (path === '/api/battsettings') p = call('battSettings', '');
     else if (path === '/api/keepalive') p = call('keepalive', '');
-    else if (path === '/api/installupdate') p = call('installupdate', String(body.url || '') + (body.sha256 ? '|' + String(body.sha256) : ''));
+    else if (path === '/api/installupdate') p = call('installupdate', String(body.url || '') + '|' + String(body.sha256 || '') + '|' + String(body.site_url || '') + '|' + String(body.site_sha256 || ''));
     else if (path === '/api/installprogress') p = call('installprogress', '');
     else if (path === '/api/hiderecents') p = call('hiderecents', body.on ? '1' : '0');
     else if (path === '/api/safetystatus') p = call('safetystatus', '');

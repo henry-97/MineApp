@@ -5,9 +5,15 @@ import android.os.Looper;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Set;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -486,6 +492,75 @@ public class Bridge {
     }
 
     /**
+     * 下载一个更新 APK。首个字节超过 10 秒未到达、HTTP/连接失败或 SHA-256
+     * 不匹配都会抛出异常，让调用方切换官网备用地址。
+     */
+    private static void downloadUpdateApk(String urlStr, String expectSha, java.io.File apk)
+            throws Exception {
+        if (urlStr == null || urlStr.trim().isEmpty()) {
+            throw new RuntimeException("empty_download_url");
+        }
+        if (apk.exists()) apk.delete();
+        java.net.HttpURLConnection c = null;
+        java.io.InputStream in = null;
+        java.io.FileOutputStream fos = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(urlStr.trim()).openConnection();
+            c.setInstanceFollowRedirects(true);
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(10000);
+            c.setUseCaches(false);
+            c.setRequestProperty("User-Agent", "MineApp");
+            c.setRequestProperty("Accept", "application/vnd.android.package-archive,*/*");
+            int code = c.getResponseCode();
+            if (code != 200) throw new RuntimeException("HTTP " + code);
+
+            instTotal = c.getContentLength();
+            in = c.getInputStream();
+            fos = new java.io.FileOutputStream(apk);
+            java.security.MessageDigest md = expectSha != null && expectSha.length() == 64
+                    ? java.security.MessageDigest.getInstance("SHA-256") : null;
+            byte[] buf = new byte[16384];
+            int n;
+            long total = 0;
+            boolean started = false;
+            while ((n = in.read(buf)) > 0) {
+                if (!started) {
+                    started = true;
+                    instPhase = "download";
+                }
+                fos.write(buf, 0, n);
+                if (md != null) md.update(buf, 0, n);
+                total += n;
+                instBytes = total;
+                if (instTotal > 0) instPct = (int) (total * 100 / instTotal);
+            }
+            if (!started) throw new RuntimeException("download_not_started");
+            if (md != null) {
+                byte[] dig = md.digest();
+                StringBuilder sb = new StringBuilder(64);
+                for (byte b : dig) {
+                    int v = b & 0xff;
+                    if (v < 16) sb.append('0');
+                    sb.append(Integer.toHexString(v));
+                }
+                if (!expectSha.equals(sb.toString())) {
+                    throw new RuntimeException("sha256_mismatch");
+                }
+            }
+        } catch (Throwable t) {
+            if (apk.exists()) apk.delete();
+            if (t instanceof Exception) throw (Exception) t;
+            if (t instanceof Error) throw (Error) t;
+            throw new Exception(t);
+        } finally {
+            if (fos != null) try { fos.close(); } catch (Throwable ignored) { }
+            if (in != null) try { in.close(); } catch (Throwable ignored) { }
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /**
      * 应用内静默安装更新。两条路径，按下载下来的 APK **包名**自动选：
      *
      *   ① 包名相同（日常的小版本更新）
@@ -514,55 +589,23 @@ public class Bridge {
                 instTotal = 0;
                 try {
                     String rawArg = arg == null ? "" : arg.trim();
-                    String urlStr = rawArg;
-                    String expectSha = "";
-                    int pipe = rawArg.indexOf('|');
-                    if (pipe > 0) {
-                        urlStr = rawArg.substring(0, pipe).trim();
-                        expectSha = rawArg.substring(pipe + 1).trim().toLowerCase();
-                    }
+                    String[] parts = rawArg.split("\\|", -1);
+                    String urlStr = parts.length > 0 ? parts[0].trim() : "";
+                    String expectSha = parts.length > 1 ? parts[1].trim().toLowerCase(Locale.US) : "";
+                    String fallbackUrl = parts.length > 2 ? parts[2].trim() : "";
+                    String fallbackSha = parts.length > 3 ? parts[3].trim().toLowerCase(Locale.US) : "";
                     apk = new java.io.File(web.getContext().getExternalFilesDir(null), "update.apk");
-                    java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                            new java.net.URL(urlStr).openConnection();
-                    c.setConnectTimeout(10000);
-                    c.setReadTimeout(30000);
-                    c.setRequestProperty("User-Agent", "MineApp");
-                    int code = c.getResponseCode();
-                    if (code != 200) return err("HTTP " + code);
-                    instTotal = c.getContentLength();
-                    java.io.InputStream in = c.getInputStream();
-                    java.io.FileOutputStream fos = new java.io.FileOutputStream(apk);
-                    java.security.MessageDigest md = expectSha.length() == 64
-                            ? java.security.MessageDigest.getInstance("SHA-256") : null;
-                    byte[] buf = new byte[16384];
-                    int n;
-                    long total = 0;
-                    int mark = 0;
-                    while ((n = in.read(buf)) > 0) {
-                        fos.write(buf, 0, n);
-                        if (md != null) md.update(buf, 0, n);
-                        total += n;
-                        instBytes = total;
-                        if (instTotal > 0) instPct = (int) (total * 100 / instTotal);
-                        // 每 ~3% 刷一次，避免过于频繁
-                        if (instPct >= mark + 3) mark = instPct;
-                    }
-                    fos.close();
-                    in.close();
-                    c.disconnect();
-                    if (md != null) {
-                        byte[] dig = md.digest();
-                        StringBuilder sb = new StringBuilder(64);
-                        for (int i = 0; i < dig.length; i++) {
-                            int v = dig[i] & 0xff;
-                            if (v < 16) sb.append('0');
-                            sb.append(Integer.toHexString(v));
-                        }
-                        if (!expectSha.equals(sb.toString())) {
-                            if (apk.exists()) apk.delete();
-                            instPhase = "fail";
-                            return err("sha256_mismatch");
-                        }
+                    boolean fallbackUsed = false;
+                    try {
+                        downloadUpdateApk(urlStr, expectSha, apk);
+                    } catch (Throwable firstFailure) {
+                        if (fallbackUrl.isEmpty()) throw firstFailure;
+                        instPhase = "download";
+                        instPct = 0;
+                        instBytes = 0;
+                        instTotal = 0;
+                        downloadUpdateApk(fallbackUrl, fallbackSha, apk);
+                        fallbackUsed = true;
                     }
 
                     instPct = 100;
@@ -620,7 +663,8 @@ public class Bridge {
                     instPhase = ok ? "done" : "fail";
                     JSONObject o = new JSONObject();
                     o.put("ok", ok);
-                    o.put("bytes", total);
+                    o.put("bytes", instBytes);
+                    o.put("fallback", fallbackUsed);
                     if (!ok) o.put("msg", res == null ? "" : res.trim());
                     return o.toString();
                 } catch (Throwable e) {
@@ -4003,40 +4047,116 @@ public class Bridge {
 
     private static final String SITE_BASE = "https://www.mineapp.download/";
     private static final String SITE_LATEST_URL = "https://www.mineapp.download/latest.json";
+    private static final String GITHUB_RELEASES_URL =
+            "https://api.github.com/repos/henry-97/MineApp/releases?per_page=30";
+
+    /**
+     * GitHub 优先检查更新；GitHub API/资产不可用时才回退官网 latest.json。
+     * 返回的 site_apk 只用于下载失败后的第二通道，不会改变 GitHub 首选顺序。
+     */
+    private static JSONObject queryGithubUpdate(boolean multi) throws Exception {
+        String text = readHttpText(GITHUB_RELEASES_URL, "application/vnd.github+json", 2 * 1024 * 1024);
+        JSONArray arr = new JSONArray(text);
+        JSONObject latest = null;
+        String latestVer = "";
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject row = arr.optJSONObject(i);
+            if (row == null || row.optBoolean("draft")) continue;
+            if (!multi && row.optBoolean("prerelease")) continue;
+            String ver = verOfTag(row.optString("tag_name", ""));
+            if (ver.isEmpty()) continue;
+            if (latest == null || cmpVer(ver, latestVer) > 0) {
+                latest = row;
+                latestVer = ver;
+            }
+        }
+        if (latest == null || !hasAssetFor(latest, multi)) return null;
+
+        String apk = "";
+        long size = 0;
+        JSONArray assets = latest.optJSONArray("assets");
+        if (assets != null) {
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.optJSONObject(i);
+                if (asset == null) continue;
+                String name = asset.optString("name", "").toLowerCase(Locale.US);
+                if (!name.endsWith(".apk") || (name.contains("multi") != multi)) continue;
+                apk = asset.optString("browser_download_url", "");
+                size = asset.optLong("size", 0L);
+                break;
+            }
+        }
+        if (apk.isEmpty()) return null;
+        JSONObject out = new JSONObject();
+        out.put("found", true);
+        out.put("ver", latestVer);
+        out.put("tag", latest.optString("tag_name", ""));
+        out.put("apk", apk);
+        out.put("size", size);
+        out.put("url", latest.optString("html_url", SITE_BASE));
+        out.put("name", latest.optString("name", "MineApp " + latestVer));
+        return out;
+    }
+
+    private static JSONObject querySiteUpdate(boolean multi) throws Exception {
+        String text = readHttpText(SITE_LATEST_URL, "application/json", 128 * 1024);
+        JSONObject root = new JSONObject(text);
+        JSONObject ed = root.optJSONObject(multi ? "multi" : "main");
+        String ver = ed != null
+                ? ed.optString("version", root.optString("version", "")).trim()
+                : root.optString("version", "").trim();
+        String apk = ed != null ? ed.optString("apk", "").trim() : "";
+        if (ver.isEmpty() || !apk.startsWith(SITE_BASE) || !apk.toLowerCase(Locale.US).endsWith(".apk")) {
+            return null;
+        }
+        JSONObject out = new JSONObject();
+        out.put("found", true);
+        out.put("ver", ver);
+        out.put("tag", "v" + ver);
+        out.put("apk", apk);
+        out.put("size", ed != null ? ed.optLong("size", 0L) : 0L);
+        out.put("sha256", ed != null ? ed.optString("sha256", "").trim().toLowerCase(Locale.US) : "");
+        out.put("url", root.optString("page", SITE_BASE));
+        out.put("name", "MineApp " + ver);
+        return out;
+    }
+
+    private static String readHttpText(String urlStr, String accept, int maxBytes) throws Exception {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(10000);
+            c.setUseCaches(false);
+            c.setRequestProperty("Accept", accept);
+            c.setRequestProperty("Cache-Control", "no-cache");
+            c.setRequestProperty("User-Agent", "MineApp");
+            int code = c.getResponseCode();
+            if (code != 200) throw new RuntimeException("HTTP " + code);
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(16384);
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > maxBytes) throw new RuntimeException("response_too_large");
+                bos.write(buf, 0, n);
+            }
+            in.close();
+            return new String(bos.toByteArray(), "UTF-8");
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
 
     @JavascriptInterface
     public void update(int id, String arg) {
-        // 标准版与多通道版统一从官网 https://www.mineapp.download/latest.json 检查更新（不再走 GitHub API）
+        // GitHub Release 优先；GitHub 检查失败时才回退官网 latest.json。
         dispatchNet(id, new Task() {
             @Override
             public String run() {
-                java.net.HttpURLConnection c = null;
                 try {
-                    java.net.URL u = new java.net.URL(SITE_LATEST_URL);
-                    c = (java.net.HttpURLConnection) u.openConnection();
-                    c.setConnectTimeout(15000);
-                    c.setReadTimeout(15000);
-                    c.setUseCaches(false);
-                    c.setRequestProperty("Accept", "application/json");
-                    c.setRequestProperty("Cache-Control", "no-cache");
-                    c.setRequestProperty("User-Agent", "MineApp");
-                    int code = c.getResponseCode();
-
-                    JSONObject o = new JSONObject();
-                    if (code != 200) {
-                        o.put("ok", false);
-                        o.put("code", code);
-                        return o.toString();
-                    }
-
-                    java.io.InputStream in = c.getInputStream();
-                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-                    in.close();
-
-                    JSONObject root = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
                     boolean multi = isMulti();
                     String curVer = "";
                     try {
@@ -4044,37 +4164,54 @@ public class Bridge {
                                 .getPackageInfo(web.getContext().getPackageName(), 0).versionName;
                     } catch (Throwable ignored) { }
 
-                    JSONObject ed = root.optJSONObject(multi ? "multi" : "main");
-                    String latestVer = ed != null
-                            ? ed.optString("version", root.optString("version", "")).trim()
-                            : root.optString("version", "").trim();
-                    String apk = ed != null ? ed.optString("apk", "").trim() : "";
-                    long size = ed != null ? ed.optLong("size", 0L) : 0L;
-                    String sha256 = ed != null ? ed.optString("sha256", "").trim().toLowerCase() : "";
-                    String page = root.optString("page", SITE_BASE).trim();
-                    if (page.isEmpty()) page = SITE_BASE;
+                    JSONObject github = null;
+                    JSONObject site = null;
+                    try { github = queryGithubUpdate(multi); } catch (Throwable ignored) { }
+                    try { site = querySiteUpdate(multi); } catch (Throwable ignored) { }
 
-                    // 安全校验：只信任官网直链且版本类型严格匹配（标准版不能拿到 multi，反之亦然）
-                    boolean apkValid = apk.startsWith(SITE_BASE)
-                            && apk.toLowerCase().endsWith(".apk")
-                            && (apk.toLowerCase().contains("multi") == multi);
+                    String githubVer = github == null ? "" : github.optString("ver", "");
+                    String siteVer = site == null ? "" : site.optString("ver", "");
+                    boolean githubNewer = github != null && cmpVer(githubVer, curVer) > 0;
+                    boolean siteNewer = site != null && cmpVer(siteVer, curVer) > 0;
+                    JSONObject chosen = null;
+                    boolean githubChosen = false;
+                    if (githubNewer && (!siteNewer || cmpVer(githubVer, siteVer) >= 0)) {
+                        chosen = github;
+                        githubChosen = true;
+                    } else if (siteNewer) {
+                        chosen = site;
+                    }
 
+                    JSONObject o = new JSONObject();
                     o.put("ok", true);
-                    if (latestVer.isEmpty() || cmpVer(latestVer, curVer) <= 0 || !apkValid) {
+                    if (chosen == null) {
                         o.put("tag", "");
                         o.put("ver", "");
                         o.put("url", "");
+                        o.put("fallback_page", SITE_BASE);
+                        o.put("site_apk", "");
+                        o.put("site_sha256", "");
                         o.put("name", "");
                         return o.toString();
                     }
 
-                    o.put("tag", "v" + latestVer);
-                    o.put("ver", latestVer);
-                    o.put("url", page);
-                    o.put("name", "MineApp " + latestVer);
-                    o.put("apk", apk);
-                    o.put("size", size);
-                    if (sha256.length() == 64) o.put("sha256", sha256);
+                    String chosenVer = chosen.optString("ver", "");
+                    String siteApk = site != null && siteVer.equals(chosenVer)
+                            ? site.optString("apk", "")
+                            : SITE_BASE + "downloads/MineApp-" + chosenVer + (multi ? "-multi" : "") + ".apk";
+                    String siteSha = site != null && siteVer.equals(chosenVer)
+                            ? site.optString("sha256", "")
+                            : "";
+                    o.put("tag", "v" + chosenVer);
+                    o.put("ver", chosenVer);
+                    o.put("url", githubChosen ? chosen.optString("url", SITE_BASE) : chosen.optString("url", SITE_BASE));
+                    o.put("fallback_page", SITE_BASE);
+                    o.put("name", chosen.optString("name", "MineApp " + chosenVer));
+                    o.put("apk", chosen.optString("apk", ""));
+                    o.put("site_apk", siteApk);
+                    o.put("size", chosen.optLong("size", 0L));
+                    if (!githubChosen && siteSha.length() == 64) o.put("sha256", siteSha);
+                    o.put("site_sha256", siteSha);
                     return o.toString();
                 } catch (Throwable e) {
                     try {
@@ -4085,8 +4222,6 @@ public class Bridge {
                     } catch (Exception ignored) {
                         return "{\"ok\":false}";
                     }
-                } finally {
-                    if (c != null) c.disconnect();
                 }
             }
         });
