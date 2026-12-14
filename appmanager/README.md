@@ -1,7 +1,7 @@
 # Mine App · 应用管理器（工程笔记）
 
 > 这是工程内部的实现笔记：ADB 协议细节、踩过的坑、构建链路。
-> 项目总览、安装说明、赞助与协议请看[根目录 README](../README.md)。
+> 项目总览、安装说明、赞助与协议请看[中文 README](../README.zh-CN.md) 或 [English README](../README.md)。
 
 一个**不需要 root、不需要 Shizuku**的安卓应用管理工具。用 USB 调试授权换来 shell 权限，
 在一台普通手机上完成「归档 / 还原 / 限制 / 解限 / AOT 预编译 / 白名单 / 性能模式」这些

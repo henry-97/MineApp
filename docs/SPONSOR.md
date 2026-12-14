@@ -1,7 +1,7 @@
 # 打赏与资助 · Sponsor
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
+<a href="../README.md">English</a> · <a href="../README.zh-CN.md">简体中文</a>
 </p>
 
 如果这个项目帮到了你，可以请我喝杯咖啡。**完全自愿，不影响任何功能。**

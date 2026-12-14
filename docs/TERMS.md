@@ -1,7 +1,7 @@
 # 使用须知 · Usage notes
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
+<a href="../README.md">English</a> · <a href="../README.zh-CN.md">简体中文</a>
 </p>
 
 本软件通过 ADB 直接调用系统 `pm` / `am` / `cmd` 命令，**能力很强**。
