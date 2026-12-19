@@ -31,6 +31,7 @@ public class AdbService {
     /** 包名快照必须看到设备端结束标记才算完整，不能用“取 3 次里最长”赌运气。 */
     private static final String PKG_SNAPSHOT_SENTINEL = "__MINEAPP_PKGS_END__=";
     private static final int PKG_SNAPSHOT_TRIES = 3;
+    private static final int PKG_SNAPSHOT_MIN_ROWS = 8;
     private static final String HOST = "127.0.0.1";
     /**
      * adbd 的 TCP 端口。默认 5555 —— 绝大多数用户不用改，保持旧版体验。
@@ -1144,6 +1145,14 @@ public class AdbService {
      *              写命令绝不能重试，否则可能重复执行。
      */
     private String sh(String cmd, int timeoutMs, boolean retry) throws Exception {
+        return sh(cmd, timeoutMs, retry, false);
+    }
+
+    /**
+     * @param raw true 时强制走 `shell,raw:`（管道），绕过 PTY 输出路径。
+     *            Android 17 / HyperOS 4 上实测 PTY 可能在保留尾部哨兵的同时丢掉正文。
+     */
+    private String sh(String cmd, int timeoutMs, boolean retry, boolean raw) throws Exception {
         // 多通道版选了 Shizuku 通道且已授权 → 优先走 Shizuku；
         // 若 Shizuku 恰好在中途退出（binder 断开），无缝回退到已预热的本地 tcpip:5555 保活通道。
         if (ShizukuShell.active()) {
@@ -1162,13 +1171,13 @@ public class AdbService {
         // 无线模式：小命令走常驻 PTY（单条约 2ms，省掉每条一次完整 TLS 往返）。
         // 大输出命令（dumpsys / ps / pm list…）留在下面的普通连接，
         // 否则本端提前放弃读取会把设备子进程卡在 n_tty_write。
-        if (tlsMode && ptySuitable(cmd)) {
+        if (!raw && tlsMode && ptySuitable(cmd)) {
             try {
                 return execPty(cmd, timeoutMs);
             } catch (PtyUnavailableException e) {
                 Log.w(TAG, "PTY 不可用，回退普通连接: " + e.getCause());
             }
-        } else if (!ptySkipLogged) {
+        } else if (!raw && !ptySkipLogged) {
             ptySkipLogged = true;
             Log.i(TAG, "PTY 跳过: tlsMode=" + tlsMode
                     + " suitable=" + ptySuitable(cmd)
@@ -1177,7 +1186,7 @@ public class AdbService {
         }
         synchronized (lock) {
             try {
-                return exec(cmd, timeoutMs, false);
+                return exec(cmd, timeoutMs, raw);
             } catch (AdbClient.AuthPendingException e) {
                 // 手机上还挂着授权框，重试只会再弹一个，直接抛给上层提示用户
                 drop();
@@ -1186,11 +1195,11 @@ public class AdbService {
                 // 流没开起来就断了 = 命令从未执行，任何命令重试都安全
                 drop();
                 Log.w(TAG, "连接失效，重连后重试: " + cmd);
-                return exec(cmd, timeoutMs, false);
+                return exec(cmd, timeoutMs, raw);
             } catch (Exception e) {
                 drop();
                 if (!retry) throw e;
-                return exec(cmd, timeoutMs, false);
+                return exec(cmd, timeoutMs, raw);
             }
         }
     }
@@ -1382,43 +1391,72 @@ public class AdbService {
     static final class PkgSnapshotParse {
         final boolean ended;
         final int exitCode;
+        final int expectedRows;
+        final int expectedBytes;
         final Set<String> packages;
+        final int bodyBytes;
 
-        PkgSnapshotParse(boolean ended, int exitCode, Set<String> packages) {
+        PkgSnapshotParse(boolean ended, int exitCode, int expectedRows, int expectedBytes,
+                         Set<String> packages, int bodyBytes) {
             this.ended = ended;
             this.exitCode = exitCode;
+            this.expectedRows = expectedRows;
+            this.expectedBytes = expectedBytes;
             this.packages = packages;
+            this.bodyBytes = bodyBytes;
         }
     }
 
     /**
      * 解析带结束标记的包名快照。标记行格式：
-     * __MINEAPP_PKGS_END__=<pm exit code>
+     * __MINEAPP_PKGS_END__=<pm exit code>,<device package line count>,<device bytes>
      */
     static PkgSnapshotParse parsePkgSnapshot(String out) {
         Set<String> cur = new HashSet<String>();
         boolean ended = false;
         int exitCode = -1;
+        int expectedRows = -1;
+        int expectedBytes = -1;
+        int bodyBytes = 0;
         if (out != null) {
             for (String raw : out.split("\n")) {
                 String line = raw.trim();
                 if (line.startsWith(PKG_SNAPSHOT_SENTINEL)) {
                     ended = true;
-                    String code = line.substring(PKG_SNAPSHOT_SENTINEL.length()).trim();
-                    try {
-                        exitCode = Integer.parseInt(code);
-                    } catch (Throwable ignored) {
+                    String meta = line.substring(PKG_SNAPSHOT_SENTINEL.length()).trim();
+                    String[] parts = meta.split(",", -1);
+                    if (parts.length == 3) {
+                        try {
+                            exitCode = Integer.parseInt(parts[0].trim());
+                            expectedRows = Integer.parseInt(parts[1].trim());
+                            expectedBytes = Integer.parseInt(parts[2].trim());
+                            if (expectedRows < 0 || expectedBytes < 0) {
+                                exitCode = -2;
+                                expectedRows = -2;
+                                expectedBytes = -2;
+                            }
+                        } catch (Throwable ignored) {
+                            exitCode = -2;
+                            expectedRows = -2;
+                            expectedBytes = -2;
+                        }
+                    } else {
                         exitCode = -2;
+                        expectedRows = -2;
+                        expectedBytes = -2;
                     }
                     break;
                 }
                 if (line.startsWith("package:")) {
                     String name = line.substring(8).trim();
-                    if (!name.isEmpty()) cur.add(name);
+                    if (!name.isEmpty()) {
+                        cur.add(name);
+                        bodyBytes += line.length() + 1;  // 原行末尾换行
+                    }
                 }
             }
         }
-        return new PkgSnapshotParse(ended, exitCode, cur);
+        return new PkgSnapshotParse(ended, exitCode, expectedRows, expectedBytes, cur, bodyBytes);
     }
 
     /**
@@ -1429,27 +1467,57 @@ public class AdbService {
      * 否则最多重试 3 次，全部不完整就抛错，绝不把残缺集合当全量。
      */
     private Set<String> pkgs(String... extra) throws Exception {
+        return pkgsInternal(0, extra);
+    }
+
+    /** 对“至少应有多个包”的全量快照额外加最小行数保护。 */
+    private Set<String> pkgsMin(int minRows, String... extra) throws Exception {
+        return pkgsInternal(minRows, extra);
+    }
+
+    private Set<String> pkgsInternal(int minRows, String... extra) throws Exception {
         StringBuilder base = new StringBuilder("pm list packages");
         for (String e : extra) base.append(' ').append(e);
-        final String cmd = base + "; printf '\\n" + PKG_SNAPSHOT_SENTINEL
-                + "%s\\n' \"$?\"";
+        // 先把结果写设备端文件，再由设备端计算真实 package 行数并放进哨兵。
+        // 即使 PTY 丢掉正文只剩尾部哨兵，行数也会对不上而触发重试；
+        // 第二次尝试强制走 shell,raw:，绕开 Android 17 的 PTY 截断路径。
+        final String cmd = "__mp=/data/local/tmp/mineapp_pkgs.$$"
+                + "; " + base + " > \"$__mp\" 2>/dev/null"
+                + "; __rc=$?; __rows=$(grep -c '^package:' \"$__mp\" 2>/dev/null)"
+                + "; __bytes=$(wc -c < \"$__mp\" 2>/dev/null)"
+                + "; cat \"$__mp\""
+                + "; printf '\\n" + PKG_SNAPSHOT_SENTINEL
+                + "%s,%s,%s\\n' \"$__rc\" \"$__rows\" \"$__bytes\""
+                + "; rm -f \"$__mp\" >/dev/null 2>&1";
         String lastErr = "";
         for (int attempt = 1; attempt <= PKG_SNAPSHOT_TRIES; attempt++) {
+            boolean useRaw = (attempt == 2);
+            String mode = useRaw ? "raw" : "pty";
             try {
-                String out = shR(cmd);
+                String out = sh(cmd, useRaw ? 6000 : 30000, true, useRaw);
                 if (out == null) out = "";
                 PkgSnapshotParse parsed = parsePkgSnapshot(out);
-                if (parsed.ended && parsed.exitCode == 0) {
-                    Log.i(TAG, "包快照完成 " + base + " rows=" + parsed.packages.size()
-                            + " bytes=" + out.length() + " attempt=" + attempt);
+                boolean rowsMatch = parsed.expectedRows >= 0
+                        && parsed.packages.size() == parsed.expectedRows;
+                boolean bytesMatch = parsed.expectedBytes >= 0
+                        && parsed.bodyBytes == parsed.expectedBytes;
+                boolean minMatch = minRows <= 0 || parsed.packages.size() >= minRows;
+                if (parsed.ended && parsed.exitCode == 0 && rowsMatch && bytesMatch && minMatch) {
+                    Log.i(TAG, "包快照完成 " + base + " mode=" + mode
+                            + " rows=" + parsed.packages.size() + "/" + parsed.expectedRows
+                            + " bytes=" + parsed.bodyBytes + "/" + parsed.expectedBytes
+                            + " attempt=" + attempt);
                     return parsed.packages;
                 }
-                Log.w(TAG, "包快照不完整 " + base + " attempt=" + attempt
+                Log.w(TAG, "包快照不完整 " + base + " mode=" + mode + " attempt=" + attempt
                         + " ended=" + parsed.ended + " rc=" + parsed.exitCode
-                        + " rows=" + parsed.packages.size() + " bytes=" + out.length());
+                        + " rows=" + parsed.packages.size() + "/" + parsed.expectedRows
+                        + " bytes=" + parsed.bodyBytes + "/" + parsed.expectedBytes
+                        + " min=" + minRows);
             } catch (Exception e) {
                 lastErr = String.valueOf(e);
-                Log.w(TAG, "包快照读取失败 " + base + " attempt=" + attempt + ": " + e);
+                Log.w(TAG, "包快照读取失败 " + base + " mode=" + mode
+                        + " attempt=" + attempt + ": " + e);
             }
         }
         throw new IOException("package snapshot incomplete: " + base
@@ -1458,7 +1526,7 @@ public class AdbService {
 
     /** Snapshot of installed package names for local dictionary pruning. */
     public Set<String> packageNamesSnapshot() throws Exception {
-        return pkgs();
+        return pkgsMin(PKG_SNAPSHOT_MIN_ROWS);
     }
 
     /** 解析 dumpsys meminfo 的 Total PSS by process；同一应用的子进程累加。 */
@@ -1915,8 +1983,8 @@ public class AdbService {
             // 归档包含两种：被 disable-user 的，以及被 uninstall --user 0 的；
             // 通过桌面快捷方式临时唤醒的应用仍保持归档计数与标志。
             Set<String> archived = new HashSet<String>(getDisabled());
-            Set<String> active = pkgs("--user", "0");
-            Set<String> all = pkgs("-u", "--user", "0");
+            Set<String> active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
+            Set<String> all = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-u", "--user", "0");
             if (all.isEmpty()) all = active;
             for (String p : all) {
                 if (!active.contains(p)) archived.add(p);
@@ -2831,10 +2899,10 @@ public class AdbService {
             locIndexKeys = keys;
         } catch (Throwable ignored) { }
 
-        Set<String> active = pkgs("--user", "0");
-        Set<String> all = pkgs("-u", "--user", "0");
+        Set<String> active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
+        Set<String> all = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-u", "--user", "0");
         if (all.isEmpty()) all = active;
-        Set<String> system = pkgs("-s");
+        Set<String> system = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-s");
         Set<String> disabled = getDisabled();
         if (DEBUG) Log.i(TAG, "active=" + active.size() + " all=" + all.size()
                 + " system=" + system.size() + " restricted=" + getRestricted().size());
@@ -3071,7 +3139,7 @@ public class AdbService {
         Set<String> active = null, disabled = null;
         if ("unfreeze".equals(action)) {
             try {
-                active = pkgs("--user", "0");
+                active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
                 disabled = getDisabled();
             } catch (Exception e) {
                 Log.w(TAG, "读取状态失败: " + e);

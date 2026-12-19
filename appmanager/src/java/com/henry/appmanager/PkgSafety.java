@@ -312,8 +312,14 @@ public final class PkgSafety {
             if (f.isFile() && f.length() > 0) {
                 try {
                     Map<String, String[]> parsed = parseGzipFile(f);
-                    downloadedMap = parsed;
-                    Log.i(TAG, "已加载离线安全词典: " + parsed.size() + " 条");
+                    if (parsed.size() < MIN_INSTALLED_SNAPSHOT) {
+                        Log.w(TAG, "忽略异常小的离线安全词典缓存: " + parsed.size()
+                                + " 条（低于 " + MIN_INSTALLED_SNAPSHOT + "）");
+                        downloadedMap = null;
+                    } else {
+                        downloadedMap = parsed;
+                        Log.i(TAG, "已加载离线安全词典: " + parsed.size() + " 条");
+                    }
                 } catch (Throwable t) {
                     Log.w(TAG, "加载离线安全词典失败: " + t);
                     downloadedMap = null;
