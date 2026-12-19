@@ -28,6 +28,9 @@ public class AdbService {
     private static final String TAG = "AdbService";
     /** 正式版关掉逐条命令日志；Log.w 的异常告警保留，方便用户报 bug 时抓 */
     private static final boolean DEBUG = false;
+    /** 包名快照必须看到设备端结束标记才算完整，不能用“取 3 次里最长”赌运气。 */
+    private static final String PKG_SNAPSHOT_SENTINEL = "__MINEAPP_PKGS_END__=";
+    private static final int PKG_SNAPSHOT_TRIES = 3;
     private static final String HOST = "127.0.0.1";
     /**
      * adbd 的 TCP 端口。默认 5555 —— 绝大多数用户不用改，保持旧版体验。
@@ -1376,35 +1379,81 @@ public class AdbService {
 
     // ---------- 取数 ----------
 
+    static final class PkgSnapshotParse {
+        final boolean ended;
+        final int exitCode;
+        final Set<String> packages;
+
+        PkgSnapshotParse(boolean ended, int exitCode, Set<String> packages) {
+            this.ended = ended;
+            this.exitCode = exitCode;
+            this.packages = packages;
+        }
+    }
+
     /**
-     * 执行可能产生大输出的命令，并做完整性校验。
-     *
-     * 实测：单条命令偶发被截断（如 pm list packages 返回 13824 而非 19703 字节），
-     * 会导致统计严重偏差。截断时输出通常不以换行结尾，据此重试并取最长结果。
+     * 解析带结束标记的包名快照。标记行格式：
+     * __MINEAPP_PKGS_END__=<pm exit code>
      */
+    static PkgSnapshotParse parsePkgSnapshot(String out) {
+        Set<String> cur = new HashSet<String>();
+        boolean ended = false;
+        int exitCode = -1;
+        if (out != null) {
+            for (String raw : out.split("\n")) {
+                String line = raw.trim();
+                if (line.startsWith(PKG_SNAPSHOT_SENTINEL)) {
+                    ended = true;
+                    String code = line.substring(PKG_SNAPSHOT_SENTINEL.length()).trim();
+                    try {
+                        exitCode = Integer.parseInt(code);
+                    } catch (Throwable ignored) {
+                        exitCode = -2;
+                    }
+                    break;
+                }
+                if (line.startsWith("package:")) {
+                    String name = line.substring(8).trim();
+                    if (!name.isEmpty()) cur.add(name);
+                }
+            }
+        }
+        return new PkgSnapshotParse(ended, exitCode, cur);
+    }
+
     /**
      * 取包名列表。
      *
-     * 实测：`pm list packages` 的输出会被偶发截断（19703 → 13824 字节），
-     * 而截断后仍以换行结尾，无法用「是否以换行结尾」判断。截断只会让集合变短，
-     * 因此这里跑最多 3 次、取元素最多的那次；连续两次一致即认为完整。
+     * 实测 `pm list packages` 的输出会偶发截断（19703 → 13824 字节），且截断后
+     * 仍可能以换行结尾。只在设备端输出显式结束标记且 pm 退出码为 0 时接受结果；
+     * 否则最多重试 3 次，全部不完整就抛错，绝不把残缺集合当全量。
      */
     private Set<String> pkgs(String... extra) throws Exception {
-        StringBuilder cmd = new StringBuilder("pm list packages");
-        for (String e : extra) cmd.append(' ').append(e);
-        Set<String> best = new HashSet<String>();
-        int lastSize = -1;
-        for (int i = 0; i < 3; i++) {
-            Set<String> cur = new HashSet<String>();
-            for (String line : shR(cmd.toString()).split("\n")) {
-                line = line.trim();
-                if (line.startsWith("package:")) cur.add(line.substring(8).trim());
+        StringBuilder base = new StringBuilder("pm list packages");
+        for (String e : extra) base.append(' ').append(e);
+        final String cmd = base + "; printf '\\n" + PKG_SNAPSHOT_SENTINEL
+                + "%s\\n' \"$?\"";
+        String lastErr = "";
+        for (int attempt = 1; attempt <= PKG_SNAPSHOT_TRIES; attempt++) {
+            try {
+                String out = shR(cmd);
+                if (out == null) out = "";
+                PkgSnapshotParse parsed = parsePkgSnapshot(out);
+                if (parsed.ended && parsed.exitCode == 0) {
+                    Log.i(TAG, "包快照完成 " + base + " rows=" + parsed.packages.size()
+                            + " bytes=" + out.length() + " attempt=" + attempt);
+                    return parsed.packages;
+                }
+                Log.w(TAG, "包快照不完整 " + base + " attempt=" + attempt
+                        + " ended=" + parsed.ended + " rc=" + parsed.exitCode
+                        + " rows=" + parsed.packages.size() + " bytes=" + out.length());
+            } catch (Exception e) {
+                lastErr = String.valueOf(e);
+                Log.w(TAG, "包快照读取失败 " + base + " attempt=" + attempt + ": " + e);
             }
-            if (cur.size() > best.size()) best = cur;
-            if (cur.size() == lastSize) break;   // 连续两次一致
-            lastSize = cur.size();
         }
-        return best;
+        throw new IOException("package snapshot incomplete: " + base
+                + (lastErr.isEmpty() ? "" : " (" + lastErr + ")"));
     }
 
     /** Snapshot of installed package names for local dictionary pruning. */
@@ -1613,12 +1662,8 @@ public class AdbService {
      * 故放弃该方案，接受这一处误报 —— 代价仅为列表里多显示一个系统组件。
      */
     private Set<String> getDisabled() throws Exception {
-        Set<String> s = new HashSet<String>();
-        for (String line : shR("pm list packages -d --user 0").split("\n")) {
-            line = line.trim();
-            if (line.startsWith("package:")) s.add(line.substring(8).trim());
-        }
-        return s;
+        // 必须复用带结束标记校验的 pkgs()，不能再直接 shR 裸命令。
+        return pkgs("-d", "--user", "0");
     }
 
     private Set<String> getRestricted() throws Exception {
@@ -2456,6 +2501,20 @@ public class AdbService {
      * 实测 `settings put system POWER_PERFORMANCE_MODE_OPEN 1` 可写、且能保持。
      */
     private boolean getPerfMode() {
+        // 优先读本地 Settings，避开 KeepAlive 每轮和列表刷新争用 AdbService 锁。
+        try {
+            if (appCtx != null) {
+                String raw = android.provider.Settings.System.getString(
+                        appCtx.getContentResolver(), "POWER_PERFORMANCE_MODE_OPEN");
+                raw = raw == null ? "" : raw.trim();
+                if ("1".equals(raw)) return true;
+                if ("0".equals(raw)) return false;
+            }
+        } catch (Throwable ignored) { }
+        return getPerfModeShell();
+    }
+
+    private boolean getPerfModeShell() {
         try {
             String v = shR("settings get system POWER_PERFORMANCE_MODE_OPEN").trim();
             return "1".equals(v);
@@ -2491,7 +2550,8 @@ public class AdbService {
                 sh("settings put system POWER_PERFORMANCE_MODE_OPEN 0");
                 sh("settings put system POWER_BALANCED_MODE_OPEN 1");
             }
-            o.put("on", getPerfMode());
+            // 写入后直接回读 shell，避免 ContentResolver 缓存短暂返回旧值。
+            o.put("on", getPerfModeShell());
             o.put("adb_ok", true);
         } catch (Exception e) {
             try {

@@ -4563,7 +4563,15 @@ public class Bridge {
                     if (service != null && "ok".equals(service.state())) {
                         installed = service.packageNamesSnapshot();
                     }
-                } catch (Throwable ignored) { }
+                } catch (Throwable e) {
+                    android.util.Log.w("Bridge", "安全词典包快照读取失败: " + e);
+                    JSONObject err = new JSONObject();
+                    try {
+                        err.put("ok", false);
+                        err.put("msg", "installed_snapshot_incomplete");
+                    } catch (Throwable ignored) { }
+                    return err.toString();
+                }
                 return PkgSafety.download(ctx, installed);
             }
         });

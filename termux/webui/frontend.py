@@ -1238,7 +1238,8 @@ var I18N = {
     safeSyncSame: '识别库已是最新：本机保留 {n} 条公开信源 · {ex} 条独家反馈',
     safeSyncVersionOld: '版本过低，请先更新到最新版',
     safeSyncFail: '识别库下载失败：{m}',
-    safeSyncNone: '识别库已下载；本机没有匹配到公开信源条目，已不保留离线词典',
+    safeSyncNone: '识别库已下载；本机未匹配到公开信源条目，未覆盖现有离线词典',
+    safeSyncIncomplete: '本机应用列表读取不完整，已保留现有词典；请确认 ADB 已连接后重试',
     safeCleared: '已清除离线识别库，保留内置防变砖红线',
     sfWarnArchTitle: '防变砖安全警告',
     sfWarnRestTitle: '系统红线提醒',
@@ -1593,7 +1594,8 @@ var I18N = {
     safeSyncSame: 'Safety DB up to date: {n} local public rules · {ex} Exclusive',
     safeSyncVersionOld: 'Your app version is too old. Update to the latest version first.',
     safeSyncFail: 'Safety DB download failed: {m}',
-    safeSyncNone: 'The DB downloaded, but no installed package matched; no offline DB was retained',
+    safeSyncNone: 'The DB downloaded, but no installed package matched; the existing offline DB was left unchanged',
+    safeSyncIncomplete: 'The installed-app list is incomplete; the existing DB was kept. Connect ADB and retry.',
     safeCleared: 'Offline Safety DB cleared; built-in redlines remain active',
     sfWarnArchTitle: 'Anti-Brick Safety Warning',
     sfWarnRestTitle: 'Critical Component Notice',
@@ -3200,9 +3202,11 @@ function openSafetyInfo(pkg, allowEx){
         } else {
           var em = (d && d.msg === 'version_too_old')
             ? T('safeSyncVersionOld')
-            : ((d && d.msg === 'no_local_matches')
-              ? T('safeSyncNone')
-              : T2('safeSyncFail', {m: (d && d.msg) || T('tUnknown')}));
+            : ((d && d.msg === 'installed_snapshot_incomplete')
+              ? T('safeSyncIncomplete')
+              : ((d && d.msg === 'no_local_matches')
+                ? T('safeSyncNone')
+                : T2('safeSyncFail', {m: (d && d.msg) || T('tUnknown')})));
           toast(em, 4500);
           loadSafetyStatus();
         }
@@ -3386,14 +3390,17 @@ document.getElementById('list').addEventListener('scroll', function(){
 
 /* 上次打开时间：首次用到时拉一次，可强制刷新 */
 var idleBusy = false, idleCbs = [];
+var idleMapAt = 0, IDLE_REFRESH_MS = 60 * 1000;
 function ensureIdle(cb, force){
-  if (idleMap && !force){ if (cb) cb(); return; }
+  var fresh = idleMap && (Date.now() - idleMapAt < IDLE_REFRESH_MS);
+  if (idleMap && (!force || fresh)){ if (cb) cb(); return; }
   if (cb) idleCbs.push(cb);
   if (idleBusy) return;
   idleBusy = true;
   fetch('/api/usage', {method:'POST'}).then(function(r){ return r.json(); })
     .then(function(d){
       idleMap = d || {};
+      idleMapAt = Date.now();
     }).catch(function(){
       idleMap = idleMap || {};
     }).then(function(){
@@ -3923,6 +3930,15 @@ function showAlert(title, body){
 
 function applyData(d){
   updateBanner(d);
+  var failed = !d || d.adb_ok === false;
+  if (failed){
+    // 断线/错误载荷不代表“没有应用”：保留上次有效列表与归档/限制计数，
+    // 只显示连接提示，避免一次瞬时失败把已经加载好的列表清空。
+    if (!apps.length && d && d.apps) apps = d.apps;
+    updateStat();
+    render();
+    return;
+  }
   // 用户希望保持性能模式：一旦发现被系统回退，立即重新施加
   if (perfWanted && d.perf === false){
     fetch('/api/perf', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -3984,8 +4000,9 @@ function applyData(d){
   lastRestricted = d.restricted_count || 0;
   updateStat();
   render();
-  // 每次刷新重算「上次打开时间」，拿到后再重绘一次
-  ensureIdle(render, true);
+  // /api/usage 会执行数秒的 dumpsys；只有「闲置」排序需要它，普通刷新不再强制重查。
+  // 切到闲置排序时由排序按钮按需触发，60 秒内的新数据直接复用。
+  if (sortMode === 'idle') ensureIdle(render, true);
 }
 
 function saveCache(d){
@@ -4068,13 +4085,43 @@ document.addEventListener('visibilitychange', function(){
 });
 
 var loadRetry = 0;
+var loadBusy = false, loadQueued = false, loadStartedAt = 0;
+var loadRetryTimer = null;
+
+function finishLoad(){
+  flushPendingLoc();
+  loadBusy = false;
+  if (loadQueued){
+    loadQueued = false;
+    load(true);
+    return;   // 保持转圈不中断，下一轮 load() 会接续同一动画
+  }
+  var btn = document.getElementById('btnRefresh');
+  if (btn) btn.disabled = false;
+  spinFinish();
+  refreshing = false;
+}
 
 function load(force){
-  lastLoadAt = Date.now();
+  if (loadBusy){
+    // 同时到达的 onResume / visibilitychange 属于同一轮自动刷新：
+    // 直接合并，不把已经快返回的请求作废重跑。
+    if (force && Date.now() - loadStartedAt >= 800){
+      loadQueued = true;
+    }
+    return;
+  }
+  if (loadRetryTimer){
+    clearTimeout(loadRetryTimer);
+    loadRetryTimer = null;
+  }
+  loadBusy = true;
+  loadStartedAt = Date.now();
+  lastLoadAt = loadStartedAt;
   // force=true 表示手动刷新或刚做过操作，必须拿新数据
   var state = force ? 0 : restoreCache(true);
   // 1 分钟内的缓存直接用它，不必再拉；过期的缓存也已经画出来了，继续后台刷新
-  if (state === 1) return;
+  if (state === 1){ loadBusy = false; return; }
 
   refreshing = true;
   var btn = document.getElementById('btnRefresh');
@@ -4107,22 +4154,19 @@ function load(force){
     // 这里自动重试两次，避免用户看到一片空白还要手动刷新。
     if (d && d.adb_ok === false && loadRetry < 2){
       loadRetry++;
-      setTimeout(function(){ load(true); }, 1800);
+      loadRetryTimer = setTimeout(function(){
+        loadRetryTimer = null;
+        load(true);
+      }, 1800);
     } else if (d && d.adb_ok !== false){
       loadRetry = 0;
     }
-    if (btn) btn.disabled = false;
-    spinFinish();
-    refreshing = false;
-    flushPendingLoc();
+    finishLoad();
   }).catch(function(e){
     clearTimeout(authTimer);
     if (state === 0 && el) el.textContent = T('connFail');
-    if (btn) btn.disabled = false;
-    spinFinish();
-    refreshing = false;
-    flushPendingLoc();
     toast(T2('tConnFail', {m: e}));
+    finishLoad();
   });
 }
 

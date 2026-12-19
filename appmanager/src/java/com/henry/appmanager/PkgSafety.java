@@ -70,6 +70,8 @@ public final class PkgSafety {
     private static final long EX_MISS_CACHE_TTL_MS = 6L * 60 * 60 * 1000;
     private static final int EX_CACHE_MAX = 200;
     private static final int MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024;
+    /** 正常手机/模拟器的已安装包远多于 8；低于此值视为快照不可信，禁止覆盖本地词典。 */
+    private static final int MIN_INSTALLED_SNAPSHOT = 8;
 
     private static final class BuiltinRule {
         final String pkg;
@@ -945,6 +947,14 @@ public final class PkgSafety {
             ensureLoaded(ctx);
             Set<String> installed = installedOverride == null
                     ? installedPackageNames(ctx) : new HashSet<String>(installedOverride);
+            if (installed.size() < MIN_INSTALLED_SNAPSHOT) {
+                Log.w(TAG, "已安装包快照过小，拒绝覆盖本地词典: installed=" + installed.size()
+                        + " threshold=" + MIN_INSTALLED_SNAPSHOT);
+                o.put("ok", false);
+                o.put("msg", "installed_snapshot_incomplete");
+                o.put("installed", installed.size());
+                return o.toString();
+            }
             String installedHash = installedPackagesHash(installed);
 
             if (!target.isFile() || !expectedSha.equals(sp.getString("sha256", ""))
@@ -962,20 +972,13 @@ public final class PkgSafety {
                 Log.i(TAG, "公开词典本地修剪: source=" + all.size()
                         + " installed=" + installed.size() + " matched=" + parsed.size());
                 if (parsed.isEmpty()) {
-                    if (target.exists()) target.delete();
-                    synchronized (LOCK) {
-                        downloadedMap = parsed;
-                        downloadedChecked = true;
-                    }
-                    ed.putString("sha256", actualSha)
-                      .putString("installed_hash", installedHash)
-                      .putString("updated", updated)
-                      .putInt("count", 0)
-                      .putInt("source_count", all.size())
-                      .putLong("local_bytes", 0L)
-                      .apply();
+                    // 没匹配到不代表本机没有规则需求，可能是包快照或源数据异常。
+                    // 保留已有健康词典，绝不删除或用 0 条覆盖。
+                    Log.w(TAG, "公开词典本地修剪为 0 条，保留现有离线词典");
                     o.put("ok", false);
                     o.put("msg", "no_local_matches");
+                    o.put("kept_existing", target.isFile() && downloadedMap != null
+                            && !downloadedMap.isEmpty());
                     return o.toString();
                 }
                 byte[] prunedGz = gzipPruned(parsed, updated);
