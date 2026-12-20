@@ -1047,6 +1047,48 @@ public class AdbService {
         return one.length() > 70 ? one.substring(0, 70) + "…(" + cmd.length() + ")" : one;
     }
 
+    /** 归档写命令诊断：保留 shell v2 的 stdout / stderr / exitCode 分离结果。 */
+    private static final class ShellDiag {
+        final String stdout;
+        final String stderr;
+        final String combined;
+        final int exitCode;
+        final boolean v2;
+
+        ShellDiag(String stdout, String stderr, String combined, int exitCode, boolean v2) {
+            this.stdout = stdout == null ? "" : stdout;
+            this.stderr = stderr == null ? "" : stderr;
+            this.combined = combined == null ? "" : combined;
+            this.exitCode = exitCode;
+            this.v2 = v2;
+        }
+    }
+
+    private static int logLen(String s) {
+        return s == null ? 0 : s.length();
+    }
+
+    /** 日志安全截断：压成单行、去掉控制字符，避免 PM 输出把导出日志撑爆。 */
+    private static String logClip(String s, int max) {
+        if (s == null || s.isEmpty() || max <= 0) return "";
+        StringBuilder b = new StringBuilder(Math.min(s.length(), max + 4));
+        boolean lastSpace = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            char out = (c == '\r' || c == '\n' || c == '\t' || c < 0x20 || c == 0x7f)
+                    ? ' ' : c;
+            if (out == ' ') {
+                if (!lastSpace && b.length() > 0) b.append(' ');
+                lastSpace = true;
+            } else {
+                b.append(out);
+                lastSpace = false;
+            }
+            if (b.length() >= max) return b.toString().trim() + "…";
+        }
+        return b.toString().trim();
+    }
+
     /** 当前使用的 adbd 端口（默认 5555）。 */
     public int getPort() {
         return port;
@@ -1258,6 +1300,31 @@ public class AdbService {
             }
         }
         throw new IOException("shell v2 重试耗尽");
+    }
+
+    /**
+     * 归档/还原写命令专用：与 sh() 的通道选择一致，但在 shell v2 可用时保留
+     * stdout / stderr / 退出码分开供诊断日志使用。写命令默认 retry=false，绝不双执行。
+     */
+    private ShellDiag shDiag(String cmd, int timeoutMs, boolean retry) throws Exception {
+        if (ShizukuShell.active() || RootShell.active()
+                || (tlsMode && ptySuitable(cmd)) || !useShellV2()) {
+            String out = sh(cmd, timeoutMs, retry);
+            return new ShellDiag(out, "", out, -1, false);
+        }
+        try {
+            AdbClient.ShellV2Result r = shV2(cmd, timeoutMs, retry);
+            return new ShellDiag(r.stdout, r.stderr, r.combined, r.exitCode, true);
+        } catch (AdbClient.AuthPendingException e) {
+            throw e;
+        } catch (AdbClient.StreamNotOpenedException e) {
+            Log.w(TAG, "shell v2 未打开，回退 legacy: " + e);
+        } catch (Exception e) {
+            Log.w(TAG, "shell v2 执行失败: " + e);
+            if (!retry) throw e;
+        }
+        String out = shLegacy(cmd, timeoutMs, retry, false);
+        return new ShellDiag(out, "", out, -1, false);
     }
 
     /**
@@ -3263,6 +3330,48 @@ public class AdbService {
         return out.toString();
     }
 
+    private static void logArchiveCmd(String action, String pkg, String step, String cmd,
+                                      ShellDiag d, boolean ok) {
+        String line = "归档操作 action=" + action + " pkg=" + pkg + " step=" + step
+                + " ok=" + ok + " v2=" + d.v2 + " rc=" + d.exitCode
+                + " outLen=" + logLen(d.stdout) + " errLen=" + logLen(d.stderr)
+                + " cmd=\"" + logClip(cmd, 120) + "\""
+                + " out=\"" + logClip(d.stdout, 180) + "\""
+                + " err=\"" + logClip(d.stderr, 180) + "\"";
+        if (ok) Log.i(TAG, line); else Log.w(TAG, line);
+    }
+
+    private static void logArchiveResult(String action, String pkg, boolean ok, String path) {
+        String line = "归档结果 action=" + action + " pkg=" + pkg
+                + " ok=" + ok + " path=" + path;
+        if (ok) Log.i(TAG, line); else Log.w(TAG, line);
+    }
+
+    private void logArchivePostState(String action, List<String> items,
+                                     Map<String, Boolean> verdicts) {
+        try {
+            Set<String> disabledNow = getDisabled();
+            Set<String> activeNow = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
+            for (String p : items) {
+                boolean isDisabled = disabledNow != null && disabledNow.contains(p);
+                boolean isActive = activeNow != null && activeNow.contains(p);
+                boolean archived = isDisabled || !isActive;
+                boolean restored = isActive && !isDisabled;
+                boolean expected = "freeze".equals(action) ? archived : restored;
+                Boolean verdict = verdicts.get(p);
+                String verdictText = verdict == null ? "null" : String.valueOf(verdict.booleanValue());
+                boolean match = verdict != null && verdict.booleanValue() == expected;
+                String line = "归档复核 action=" + action + " pkg=" + p
+                        + " verdict=" + verdictText + " disabled=" + isDisabled
+                        + " active=" + isActive + " archived=" + archived
+                        + " restored=" + restored + " match=" + match;
+                if (match) Log.i(TAG, line); else Log.w(TAG, line);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "归档复核读取失败 action=" + action + ": " + t);
+        }
+    }
+
     /** action: freeze / unfreeze / restrict / unrestrict */
     public String batch(String pkgsJson, String action) {
         String st = state();
@@ -3301,12 +3410,21 @@ public class AdbService {
             }
         }
 
+        Map<String, Boolean> verdicts = new java.util.LinkedHashMap<String, Boolean>();
+        if (("freeze".equals(action) || "unfreeze".equals(action)) && !items.isEmpty()) {
+            Log.i(TAG, "归档批量 action=" + action + " n=" + items.size());
+        }
         for (String p : items) {
-            if (doOne(p, action, active, disabled)) {
+            boolean done = doOne(p, action, active, disabled);
+            verdicts.put(p, Boolean.valueOf(done));
+            if (done) {
                 ok++;
                 // 成功后记一条历史；上限为 0 时 OpHistory 内部会直接跳过
                 OpHistory.record(appCtx, p, action);
             } else fail.put(p);
+        }
+        if ("freeze".equals(action) || "unfreeze".equals(action)) {
+            logArchivePostState(action, items, verdicts);
         }
         try {
             out.put("ok", ok);
@@ -3326,13 +3444,25 @@ public class AdbService {
                 // 优先 disable-user：只改启用状态，APK 与用户数据完整保留。
                 // 不能直接用 uninstall --user 0 —— 对用户安装的应用等于彻底卸载，
                 // 数据会丢且 install-existing 无法恢复（已实测）。
-                String r = sh("pm disable-user --user 0 " + p).toLowerCase();
-                if (r.contains("disabled") || r.contains("success")) return true;
+                String c1 = "pm disable-user --user 0 " + p;
+                ShellDiag d1 = shDiag(c1, 30000, false);
+                String r = d1.combined.toLowerCase(java.util.Locale.ROOT);
+                boolean ok1 = r.contains("disabled") || r.contains("success");
+                logArchiveCmd("freeze", p, "disable-user", c1, d1, ok1);
+                if (ok1) {
+                    logArchiveResult("freeze", p, true, "disable-user");
+                    return true;
+                }
                 // MIUI/HyperOS 拒绝禁用系统应用（Cannot disable system packages），
                 // 退回卸载当前用户：APK 在系统分区不受影响、可由「释放」恢复，
                 // 但用户数据可能丢失 —— UI 已就此提示。
-                r = sh("pm uninstall --user 0 " + p).toLowerCase();
-                return r.contains("success");
+                String c2 = "pm uninstall --user 0 " + p;
+                ShellDiag d2 = shDiag(c2, 30000, false);
+                r = d2.combined.toLowerCase(java.util.Locale.ROOT);
+                boolean ok2 = r.contains("success");
+                logArchiveCmd("freeze", p, "uninstall-user0", c2, d2, ok2);
+                logArchiveResult("freeze", p, ok2, ok2 ? "uninstall-user0" : "failed");
+                return ok2;
             }
             if ("unfreeze".equals(action)) {
                 // 用户显式点「还原」：无论是否处于临时唤醒窗口，都清掉临时唤醒记录与 10s 倒计时
@@ -3340,14 +3470,26 @@ public class AdbService {
                 // 注意：对「已卸载当前用户」的应用，pm enable 会返回
                 // "new state: enabled" 却并不真正恢复 —— 必须按状态选命令。
                 if (disabled != null && disabled.contains(p)) {
-                    String r = sh("pm enable " + p).toLowerCase();
-                    return r.contains("enabled") || r.contains("success");
+                    String cmd = "pm enable " + p;
+                    ShellDiag d = shDiag(cmd, 30000, false);
+                    String r = d.combined.toLowerCase(java.util.Locale.ROOT);
+                    boolean ok = r.contains("enabled") || r.contains("success");
+                    logArchiveCmd("unfreeze", p, "enable", cmd, d, ok);
+                    logArchiveResult("unfreeze", p, ok, ok ? "pm-enable" : "pm-enable-failed");
+                    return ok;
                 }
                 if (active != null && !active.contains(p)) {
                     // 系统应用走 uninstall --user 0 归档的，只能用 install-existing 恢复
-                    String r = sh("cmd package install-existing " + p).toLowerCase();
-                    return r.contains("installed for user") || r.contains("success");
+                    String cmd = "cmd package install-existing " + p;
+                    ShellDiag d = shDiag(cmd, 30000, false);
+                    String r = d.combined.toLowerCase(java.util.Locale.ROOT);
+                    boolean ok = r.contains("installed for user") || r.contains("success");
+                    logArchiveCmd("unfreeze", p, "install-existing", cmd, d, ok);
+                    logArchiveResult("unfreeze", p, ok,
+                            ok ? "install-existing" : "install-existing-failed");
+                    return ok;
                 }
+                logArchiveResult("unfreeze", p, true, "already-active");
                 return true;   // 本来就在启用状态
             }
             if ("restrict".equals(action)) {
