@@ -49,6 +49,24 @@ public class AdbClient {
         public StreamNotOpenedException(String m) { super(m); }
     }
 
+    /** shell,v2 的结构化结果：退出码和 stdout/stderr 由帧头明确带出。 */
+    public static final class ShellV2Result {
+        public final String stdout;
+        public final String stderr;
+        /** 按帧到达顺序合并 stdout + stderr；供沿用旧“单输出字符串”语义的调用方使用。 */
+        public final String combined;
+        public final int exitCode;
+        public final int rawBytes;
+
+        ShellV2Result(String stdout, String stderr, String combined, int exitCode, int rawBytes) {
+            this.stdout = stdout;
+            this.stderr = stderr;
+            this.combined = combined;
+            this.exitCode = exitCode;
+            this.rawBytes = rawBytes;
+        }
+    }
+
     private boolean connected;
 
     // 命令字：ASCII 小端读作 int
@@ -68,6 +86,7 @@ public class AdbClient {
     /** 无线调试要求的最低版本位：带 0x01 才会收到设备回 STLS */
     static final int VERSION_TLS = 0x01000001;
     static final int MAXDATA = 1024 * 1024;   // 与真实 adb 一致
+    private static final int MAX_SHELL_V2_BYTES = 4 * 1024 * 1024;
     static final byte[] EMPTY = new byte[0];
 
     private final Log log;
@@ -425,6 +444,101 @@ public class AdbClient {
             }
         }
         return buf.toString("UTF-8");
+    }
+
+    /**
+     * 一次性命令走 ADB shell protocol v2（{@code shell,v2,raw:}）。
+     *
+     * 现代 adb（platform-tools 37）默认走 v2；HyperOS 4 / Android 17 的 legacy
+     * {@code shell:} / {@code shell,raw:} 实测会在多行输出时只留下最后一行。
+     * v2 把 stdout / stderr / exit code 分帧送回，既避开 legacy 输出路径，
+     * 又能明确区分“命令成功但输出被截断”和“命令真的执行失败”。
+     */
+    public ShellV2Result shellV2Raw(String command, int timeoutMs) throws Exception {
+        int localId = nextLocalId++;
+        if (nextLocalId > 0x7FFFFFF0) nextLocalId = 1;
+        send(A_OPEN, localId, 0,
+                ("shell,v2,raw:" + command + "\0").getBytes("UTF-8"));
+        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+        int remoteId = 0;
+        int pkts = 0;
+        socket.setSoTimeout(timeoutMs > 0 ? Math.min(8000, timeoutMs) : 8000);
+        while (true) {
+            Msg m;
+            try {
+                m = read();
+            } catch (IOException e) {
+                abort(localId, remoteId);
+                if (remoteId == 0) throw new StreamNotOpenedException(e.getMessage());
+                throw e;
+            }
+            if (m.cmd == A_OKAY) {
+                if (m.arg1 == localId) {
+                    remoteId = m.arg0;
+                    socket.setSoTimeout(timeoutMs);
+                }
+            } else if (m.cmd == A_WRTE) {
+                if (m.arg1 != localId) continue;
+                pkts++;
+                if (raw.size() + m.data.length > MAX_SHELL_V2_BYTES) {
+                    abort(localId, remoteId);
+                    throw new IOException("shell v2 输出超过上限: " + raw.size());
+                }
+                raw.write(m.data, 0, m.data.length);
+                send(A_OKAY, localId, remoteId, EMPTY);
+            } else if (m.cmd == A_CLSE) {
+                if (m.arg1 != localId) continue;
+                if (remoteId == 0) {
+                    throw new StreamNotOpenedException("shell v2 未打开就被关闭");
+                }
+                try { send(A_CLSE, localId, remoteId, EMPTY); } catch (IOException ignored) { }
+                log.line("shell v2 CLSE 包数=" + pkts + " 字节=" + raw.size());
+                break;
+            }
+        }
+        return parseShellV2(raw.toByteArray());
+    }
+
+    /** 解析 shell protocol v2 帧：[streamId 1B][length 4B LE][payload]。 */
+    static ShellV2Result parseShellV2(byte[] raw) throws IOException {
+        if (raw == null) raw = EMPTY;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        int pos = 0;
+        int exitCode = -1;
+        boolean hasExit = false;
+        while (pos < raw.length) {
+            if (raw.length - pos < 5) {
+                throw new IOException("shell v2 帧头截断 pos=" + pos + " len=" + raw.length);
+            }
+            int id = raw[pos] & 0xff;
+            int n = (raw[pos + 1] & 0xff)
+                    | ((raw[pos + 2] & 0xff) << 8)
+                    | ((raw[pos + 3] & 0xff) << 16)
+                    | ((raw[pos + 4] & 0xff) << 24);
+            if (n < 0 || n > MAX_SHELL_V2_BYTES || n > raw.length - pos - 5) {
+                throw new IOException("shell v2 帧损坏 id=" + id + " len=" + n
+                        + " pos=" + pos + " total=" + raw.length);
+            }
+            int off = pos + 5;
+            if (id == 1) {
+                out.write(raw, off, n);
+                all.write(raw, off, n);
+            } else if (id == 2) {
+                err.write(raw, off, n);
+                all.write(raw, off, n);
+            } else if (id == 3) {
+                if (n != 1) throw new IOException("shell v2 退出码帧长度非法: " + n);
+                exitCode = raw[off] & 0xff;
+                hasExit = true;
+            }
+            pos = off + n;
+        }
+        if (!hasExit) throw new IOException("shell v2 缺少退出码帧 bytes=" + raw.length);
+        return new ShellV2Result(
+                out.toString("UTF-8"), err.toString("UTF-8"),
+                all.toString("UTF-8"), exitCode, raw.length);
     }
 
     /** 放弃一条流：给设备回 CLSE，让它把子进程收掉。失败无所谓，连接随后就会关。 */

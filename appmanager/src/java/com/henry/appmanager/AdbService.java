@@ -33,6 +33,11 @@ public class AdbService {
     private static final int PKG_SNAPSHOT_TRIES = 3;
     private static final int PKG_SNAPSHOT_MIN_ROWS = 8;
     private static final String HOST = "127.0.0.1";
+
+    /** Android 11+ 的 adbd 均支持 shell protocol v2；legacy shell 在部分 ROM 会丢多行输出。 */
+    private static boolean useShellV2() {
+        return android.os.Build.VERSION.SDK_INT >= 30;
+    }
     /**
      * adbd 的 TCP 端口。默认 5555 —— 绝大多数用户不用改，保持旧版体验。
      *
@@ -1145,7 +1150,7 @@ public class AdbService {
      *              写命令绝不能重试，否则可能重复执行。
      */
     private String sh(String cmd, int timeoutMs, boolean retry) throws Exception {
-        return sh(cmd, timeoutMs, retry, false);
+        return sh4(cmd, timeoutMs, retry, false, true);
     }
 
     /**
@@ -1153,6 +1158,16 @@ public class AdbService {
      *            Android 17 / HyperOS 4 上实测 PTY 可能在保留尾部哨兵的同时丢掉正文。
      */
     private String sh(String cmd, int timeoutMs, boolean retry, boolean raw) throws Exception {
+        return sh4(cmd, timeoutMs, retry, raw, true);
+    }
+
+    /** 强制走 legacy 路径，供包快照做 v2/raw/PTY 三路交叉验证。 */
+    private String shLegacy(String cmd, int timeoutMs, boolean retry, boolean raw) throws Exception {
+        return sh4(cmd, timeoutMs, retry, raw, false);
+    }
+
+    private String sh4(String cmd, int timeoutMs, boolean retry, boolean raw, boolean allowV2)
+            throws Exception {
         // 多通道版选了 Shizuku 通道且已授权 → 优先走 Shizuku；
         // 若 Shizuku 恰好在中途退出（binder 断开），无缝回退到已预热的本地 tcpip:5555 保活通道。
         if (ShizukuShell.active()) {
@@ -1177,7 +1192,24 @@ public class AdbService {
             } catch (PtyUnavailableException e) {
                 Log.w(TAG, "PTY 不可用，回退普通连接: " + e.getCause());
             }
-        } else if (!raw && !ptySkipLogged) {
+        }
+
+        if (allowV2 && useShellV2()) {
+            try {
+                return shV2(cmd, timeoutMs, retry).combined;
+            } catch (AdbClient.AuthPendingException e) {
+                throw e;
+            } catch (AdbClient.StreamNotOpenedException e) {
+                // 流没打开 = 命令没执行，回退 legacy 是安全的
+                Log.w(TAG, "shell v2 未打开，回退 legacy: " + e);
+            } catch (Exception e) {
+                Log.w(TAG, "shell v2 执行失败: " + e);
+                if (!retry) throw e;
+                // 读命令幂等，允许再用 legacy 试一次
+            }
+        }
+
+        if (!raw && !ptySkipLogged) {
             ptySkipLogged = true;
             Log.i(TAG, "PTY 跳过: tlsMode=" + tlsMode
                     + " suitable=" + ptySuitable(cmd)
@@ -1202,6 +1234,30 @@ public class AdbService {
                 return exec(cmd, timeoutMs, raw);
             }
         }
+    }
+
+    /**
+     * ADB shell v2 一次性命令。HyperOS 4 / Android 17 的 legacy shell 会丢多行正文，
+     * v2 由 adbd 显式分帧 stdout/stderr/exit code，不再依赖 legacy 输出路径。
+     */
+    private AdbClient.ShellV2Result shV2(String cmd, int timeoutMs, boolean retry) throws Exception {
+        synchronized (lock) {
+            for (int pass = 0; pass < 2; pass++) {
+                try {
+                    return conn().shellV2Raw(cmd, timeoutMs);
+                } catch (AdbClient.AuthPendingException e) {
+                    drop();
+                    throw e;
+                } catch (AdbClient.StreamNotOpenedException e) {
+                    drop();
+                    if (pass >= 1) throw e;
+                } catch (Exception e) {
+                    drop();
+                    if (!retry || pass >= 1) throw e;
+                }
+            }
+        }
+        throw new IOException("shell v2 重试耗尽");
     }
 
     /**
@@ -1284,6 +1340,17 @@ public class AdbService {
                 slowConn = c;
                 Log.i(TAG, "重查询连接建立 port=" + port + " tls=" + tlsMode);
             }
+            if (useShellV2()) {
+                try {
+                    return slowConn.shellV2Raw(cmd, timeoutMs).combined;
+                } catch (AdbClient.StreamNotOpenedException e) {
+                    Log.w(TAG, "重查询 shell v2 未打开，回退 legacy: " + e);
+                } catch (Exception e) {
+                    try { slowConn.close(); } catch (Throwable ignored) { }
+                    slowConn = null;
+                    throw e;
+                }
+            }
             try {
                 return slowConn.shell(cmd, timeoutMs, false);
             } catch (Exception e) {
@@ -1340,6 +1407,17 @@ public class AdbService {
                     c.connect(HOST, port);
                 }
                 longConn = c;
+            }
+            if (useShellV2()) {
+                try {
+                    return longConn.shellV2Raw(cmd, 0).combined;
+                } catch (AdbClient.StreamNotOpenedException e) {
+                    Log.w(TAG, "长任务 shell v2 未打开，回退 legacy: " + e);
+                } catch (Exception e) {
+                    try { longConn.close(); } catch (Throwable ignored) { }
+                    longConn = null;
+                    throw e;
+                }
             }
             try {
                 return longConn.shell(cmd, 0, false);
@@ -1490,26 +1568,50 @@ public class AdbService {
                 + "%s,%s,%s\\n' \"$__rc\" \"$__rows\" \"$__bytes\""
                 + "; rm -f \"$__mp\" >/dev/null 2>&1";
         String lastErr = "";
+        boolean v2Possible = !ShizukuShell.active() && !RootShell.active()
+                && android.os.Build.VERSION.SDK_INT >= 30;
         for (int attempt = 1; attempt <= PKG_SNAPSHOT_TRIES; attempt++) {
-            boolean useRaw = (attempt == 2);
-            String mode = useRaw ? "raw" : "pty";
+            String mode;
+            if (v2Possible) {
+                mode = attempt == 1 ? "v2" : (attempt == 2 ? "raw" : "pty");
+            } else {
+                mode = attempt == 2 ? "raw" : "pty";
+            }
+            int v2Exit = -1;
+            int v2ErrChars = -1;
             try {
-                String out = sh(cmd, useRaw ? 6000 : 30000, true, useRaw);
-                if (out == null) out = "";
+                String out;
+                if ("v2".equals(mode)) {
+                    AdbClient.ShellV2Result r = shV2(cmd, 30000, true);
+                    out = r.stdout == null ? "" : r.stdout;
+                    v2Exit = r.exitCode;
+                    v2ErrChars = r.stderr == null ? 0 : r.stderr.length();
+                } else {
+                    boolean useRaw = "raw".equals(mode);
+                    // 包快照的后续两路必须强制 legacy，不能又被 sh() 自动切回 v2
+                    out = shLegacy(cmd, useRaw ? 15000 : 30000, true, useRaw);
+                    if (out == null) out = "";
+                }
                 PkgSnapshotParse parsed = parsePkgSnapshot(out);
                 boolean rowsMatch = parsed.expectedRows >= 0
                         && parsed.packages.size() == parsed.expectedRows;
                 boolean bytesMatch = parsed.expectedBytes >= 0
                         && parsed.bodyBytes == parsed.expectedBytes;
                 boolean minMatch = minRows <= 0 || parsed.packages.size() >= minRows;
-                if (parsed.ended && parsed.exitCode == 0 && rowsMatch && bytesMatch && minMatch) {
+                boolean protoMatch = v2Exit < 0 || v2Exit == 0;
+                String proto = v2Exit >= 0
+                        ? " v2rc=" + v2Exit + " err=" + v2ErrChars : "";
+                if (parsed.ended && parsed.exitCode == 0 && protoMatch
+                        && rowsMatch && bytesMatch && minMatch) {
                     Log.i(TAG, "包快照完成 " + base + " mode=" + mode
                             + " rows=" + parsed.packages.size() + "/" + parsed.expectedRows
                             + " bytes=" + parsed.bodyBytes + "/" + parsed.expectedBytes
+                            + " out=" + out.length() + proto
                             + " attempt=" + attempt);
                     return parsed.packages;
                 }
                 Log.w(TAG, "包快照不完整 " + base + " mode=" + mode + " attempt=" + attempt
+                        + " out=" + out.length() + proto
                         + " ended=" + parsed.ended + " rc=" + parsed.exitCode
                         + " rows=" + parsed.packages.size() + "/" + parsed.expectedRows
                         + " bytes=" + parsed.bodyBytes + "/" + parsed.expectedBytes
@@ -1520,8 +1622,61 @@ public class AdbService {
                         + " attempt=" + attempt + ": " + e);
             }
         }
+        Log.w(TAG, "包快照 ADB 三路均失败，尝试本机 PackageManager 兜底: " + base);
+        Set<String> local = localPackageSnapshot(extra);
+        if (local != null && (minRows <= 0 || local.size() >= minRows)) {
+            Log.w(TAG, "包快照本机兜底生效: " + base + " rows=" + local.size());
+            return local;
+        }
         throw new IOException("package snapshot incomplete: " + base
-                + (lastErr.isEmpty() ? "" : " (" + lastErr + ")"));
+                + (lastErr.isEmpty() ? "" : " (" + lastErr + ")")
+                + (local == null ? "" : " localRows=" + local.size()));
+    }
+
+    /**
+     * ADB legacy/v2 都读不出完整快照时的只读兜底。
+     * 只在本机 ADB 已连接、但系统 shell 输出异常时到达；不影响正常设备的权威快照。
+     */
+    private Set<String> localPackageSnapshot(String... extra) {
+        if (appCtx == null) return null;
+        try {
+            boolean wantDisabled = false, wantUninstalled = false, wantSystem = false;
+            for (String e : extra) {
+                if ("-d".equals(e)) wantDisabled = true;
+                else if ("-u".equals(e)) wantUninstalled = true;
+                else if ("-s".equals(e)) wantSystem = true;
+            }
+            android.content.pm.PackageManager pm = appCtx.getPackageManager();
+            if (pm == null) return null;
+            int installedFlags = android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS;
+            List<android.content.pm.PackageInfo> installed = pm.getInstalledPackages(installedFlags);
+            Set<String> installedSet = new HashSet<String>();
+            Set<String> disabledSet = new HashSet<String>();
+            for (android.content.pm.PackageInfo pi : installed) {
+                if (pi == null || pi.packageName == null) continue;
+                installedSet.add(pi.packageName);
+                android.content.pm.ApplicationInfo ai = pi.applicationInfo;
+                if (wantDisabled && ai != null && !ai.enabled) disabledSet.add(pi.packageName);
+            }
+            if (wantDisabled && !wantUninstalled && !wantSystem) return disabledSet;
+            if (!wantUninstalled && !wantSystem) return installedSet;
+
+            int allFlags = installedFlags
+                    | android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES;
+            List<android.content.pm.PackageInfo> all = pm.getInstalledPackages(allFlags);
+            Set<String> out = new HashSet<String>();
+            for (android.content.pm.PackageInfo pi : all) {
+                if (pi == null || pi.packageName == null) continue;
+                android.content.pm.ApplicationInfo ai = pi.applicationInfo;
+                if (wantSystem && (ai == null || (ai.flags
+                        & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0)) continue;
+                out.add(pi.packageName);
+            }
+            return out;
+        } catch (Throwable t) {
+            Log.w(TAG, "本机 PackageManager 包快照兜底失败: " + t);
+            return null;
+        }
     }
 
     /** Snapshot of installed package names for local dictionary pruning. */
