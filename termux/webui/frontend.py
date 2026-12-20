@@ -5173,6 +5173,17 @@ function askA11yChoice(canClassic, onClassic, canAdbGrant, onGranted){
   };
 }
 
+/* 索引失败的前端异常也回传 Java，保证标准诊断日志里能查到。 */
+function idxClientLog(event, detail){
+  try {
+    var msg = 'index_build ' + event;
+    if (detail !== undefined && detail !== null) msg += ' ' + String(detail);
+    if (msg.length > 320) msg = msg.slice(0, 320);
+    fetch('/api/jslog', {method:'POST', headers:{'Content-Type':'application/json'},
+                         body: JSON.stringify({msg: msg})}).catch(function(){});
+  } catch (e) { }
+}
+
 /* classic=true 表示用户已经明确选了「经典查找」，后端不再弹无障碍提示 */
 function runBuild(classic){
   if (idxRunning) return;
@@ -5188,13 +5199,23 @@ function runBuild(classic){
       idxRunning = false;
       btn.disabled = false;
       btn.textContent = T('idxStart');
-      if (d && d.bridgeError){ toast(T2('idxBridgeErr', {m: d.bridgeError}), 6000); return; }
+      if (d && d.bridgeError){
+        idxClientLog('bridge_error', d.bridgeError);
+        toast(T2('idxBridgeErr', {m: d.bridgeError}), 6000);
+        return;
+      }
       if (d && d.needA11y){
+        idxClientLog('need_a11y', 'canClassic=' + (d.canClassic !== false) + ' adbOk=' + !!d.adbOk);
         askA11yChoice(d.canClassic !== false, function(){ runBuild(true); }, !!d.adbOk, function(){ runBuild(false); });
         return;
       }
-      if (d && d.needInject){ hintInjectBlocked(); return; }
+      if (d && d.needInject){
+        idxClientLog('need_inject', 'classic injection denied');
+        hintInjectBlocked();
+        return;
+      }
       if (d && d.unsupported){
+        idxClientLog('unsupported', JSON.stringify(d));
         // 这台设备的桌面不支持 → 引导条再挂着也没意义，直接自动隐藏
         // （不等用户点「不再提示」，否则每次打开都提醒一次「点此构建」，点完还是失败）
         localStorage.setItem('idxHintOff', '1');
@@ -5207,11 +5228,17 @@ function runBuild(classic){
         }, 1200);
         return;
       }
-      if (!d || !d.ok){ toast(T('idxFail')); return; }
+      if (!d || !d.ok){
+        idxClientLog('request_failed', JSON.stringify(d || {}));
+        toast(T('idxFail'));
+        return;
+      }
+      if (d.paused) idxClientLog('paused', d.reason || '');
       if (d.done) markIdxDone();
       toast(d.done ? T2('idxDone', {n: d.count}) : T('idxPaused'));
     })
-    .catch(function(){
+    .catch(function(e){
+      idxClientLog('fetch_error', e && e.message ? e.message : e);
       idxRunning = false;
       btn.disabled = false;
       btn.textContent = T('idxStart');

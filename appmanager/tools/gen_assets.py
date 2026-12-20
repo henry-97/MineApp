@@ -65,6 +65,7 @@ SHIM = r"""
         (body.page == null ? -1 : body.page) + '|' +
         (body.found || '') + '|' + (body.nf || '') + '|' + (body.pkg || ''));
     else if (path === '/api/buildindex') p = call('buildindex', body.classic ? 'classic' : '');
+    else if (path === '/api/jslog') p = call('jslog', String(body.msg || ''));
     else if (path === '/api/aotsync') p = call('aotsync', '');
     else if (path === '/api/aotkeep') p = call('aotkeep', body.on ? '1' : '0');
     else if (path === '/api/aotstate') p = call('aotstate', '');

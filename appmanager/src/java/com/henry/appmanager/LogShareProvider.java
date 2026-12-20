@@ -20,6 +20,7 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -142,6 +143,19 @@ public class LogShareProvider extends ContentProvider {
             try {
                 sb.append("Power    : ").append(AppOpsPower.readLivePower(ctx).toString()).append('\n');
             } catch (Throwable ignored) { }
+            try {
+                android.content.SharedPreferences sp = ctx.getSharedPreferences("app", 0);
+                JSONObject idx = new JSONObject(sp.getString("locIndex", "{}"));
+                JSONObject st = new JSONObject();
+                st.put("count", idx.length());
+                st.put("page", sp.getInt("locIndexPage", 0));
+                long at = sp.getLong("locIndexAt", 0L);
+                st.put("at", at);
+                st.put("ready", at > 0L);
+                st.put("a11y_ready", A11yService.ready());
+                st.put("channel", sp.getString("execChannel", "adb"));
+                sb.append("Index    : ").append(st).append('\n');
+            } catch (Throwable ignored) { }
             sb.append("\n========== App Logcat (Own UID, Last 1500 Lines) ==========\n");
 
             String logcat = readOwnLogcat();
@@ -150,6 +164,25 @@ public class LogShareProvider extends ContentProvider {
             } else {
                 sb.append(logcat);
                 if (!logcat.endsWith("\n")) sb.append('\n');
+            }
+            sb.append("\n========== Index/Locate Breadcrumbs (Ring, Last 300) ==========\n");
+            String ring = Bridge.diagnosticTail();
+            if (ring.isEmpty()) {
+                sb.append("(empty)\n");
+            } else {
+                sb.append(ring);
+                if (!ring.endsWith("\n")) sb.append('\n');
+            }
+            File locLog = null;
+            try {
+                File dir = ctx.getExternalFilesDir(null);
+                if (dir != null) locLog = new File(dir, "loc.log");
+            } catch (Throwable ignored) { }
+            String tail = readTextTail(locLog, 32 * 1024);
+            if (!tail.isEmpty()) {
+                sb.append("\n========== loc.log Tail (Last 32 KB) ==========\n");
+                sb.append(tail);
+                if (!tail.endsWith("\n")) sb.append('\n');
             }
 
             byte[] bytes = sb.toString().getBytes("UTF-8");
@@ -189,6 +222,33 @@ public class LogShareProvider extends ContentProvider {
                 o.put("msg", String.valueOf(t.getMessage() == null ? t : t.getMessage()));
             } catch (Throwable ignored) { }
             return o.toString();
+        }
+    }
+
+    /** 只读文件尾部指定字节；从中间截断时丢掉第一行残片，避免 UTF-8 半个字符。 */
+    private static String readTextTail(File file, int maxBytes) {
+        if (file == null || !file.isFile() || file.length() <= 0 || maxBytes <= 0) return "";
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(file, "r");
+            long len = raf.length();
+            int want = (int) Math.min(len, maxBytes);
+            long start = len - want;
+            raf.seek(start);
+            byte[] buf = new byte[want];
+            raf.readFully(buf);
+            String s = new String(buf, "UTF-8");
+            if (start > 0) {
+                int nl = s.indexOf('\n');
+                if (nl >= 0) s = s.substring(nl + 1);
+            }
+            return s;
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (raf != null) {
+                try { raf.close(); } catch (Throwable ignored) { }
+            }
         }
     }
 

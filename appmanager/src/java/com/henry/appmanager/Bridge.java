@@ -26,6 +26,11 @@ import java.util.concurrent.Executors;
  */
 public class Bridge {
 
+    /** 索引/定位排查轨迹：除落盘 loc.log 外，再在内存保留最近 300 条，供日志导出直接带走。 */
+    private static final int DIAG_RING_MAX = 300;
+    private static final java.util.ArrayDeque<String> DIAG_RING =
+            new java.util.ArrayDeque<String>();
+
     private final AdbService service;
     private final WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -1476,6 +1481,7 @@ public class Bridge {
             }
             try { Thread.sleep(700); } catch (InterruptedException ignored) { }
         }
+        android.util.Log.w("Bridge", "dumpHome 失败: 3 次均无有效 XML needPager=" + needPager);
         return "";
     }
 
@@ -1968,7 +1974,7 @@ public class Bridge {
             o.put("added", index.length());
             return o;
         } catch (Throwable e) {
-            android.util.Log.w("Bridge", "rootIndex 失败: " + e);
+            android.util.Log.w("Bridge", "rootIndex 失败: " + e, e);
             return null;
         } finally {
             if (dst != null) new java.io.File(dst).delete();   // 桌面布局是隐私，用完即删
@@ -2009,6 +2015,8 @@ public class Bridge {
                     // 基本就是首次 su 授权框在等人点「允许」，或者 heavy 队列在排队
                     dbg("root 直读索引完成：" + fast.optInt("count") + " 个应用，耗时 "
                             + (System.currentTimeMillis() - tRoot) + "ms");
+                    android.util.Log.i("Bridge", "rootIndex 完成: count=" + fast.optInt("count")
+                            + " cost_ms=" + (System.currentTimeMillis() - tRoot));
                     stopLocateNotice("索引完成（root 直读桌面库）："
                             + fast.optInt("count") + " 个应用");
                     return fast.toString();
@@ -2026,6 +2034,8 @@ public class Bridge {
                     boolean adbReady = service != null && "ok".equals(service.state());
                     dbg("无无障碍，等用户选择（needA11y, canClassic=" + canClassic
                             + ", adbOk=" + adbReady + "）");
+                    android.util.Log.i("Bridge", "buildindex 等待选择: needA11y canClassic="
+                            + canClassic + " adbOk=" + adbReady);
                     return "{\"ok\":false,\"needA11y\":true,\"canClassic\":"
                             + canClassic + ",\"adbOk\":" + adbReady + "}";
                 }
@@ -2034,6 +2044,8 @@ public class Bridge {
                     Boolean canInject = injectAllowed();
                     if (canInject != null && !canInject) {
                         dbg("经典查找：注入被拒（needInject）");
+                        android.util.Log.w("Bridge",
+                                "buildindex 失败: needInject classic 注入权限被拒");
                         return "{\"ok\":false,\"needInject\":true}";
                     }
                 }
@@ -2042,10 +2054,13 @@ public class Bridge {
                 locStop = false;          // 静态标志：上次定位按过「停止」不能把索引一起带停
                 locDeadline = 0;          // 建索引不看定位的超时判据
                 idxRunning = true;
+                String stage = "init";
+                int logPage = 0, logTotal = 0, skippedPages = 0, failedFolders = 0;
                 try {
                     android.content.SharedPreferences sp =
                             web.getContext().getSharedPreferences("app", 0);
                     JSONObject index = new JSONObject(sp.getString("locIndex", "{}"));
+                    stage = "load_index";
                     int resumePage = sp.getInt("locIndexPage", 1);
                     if (resumePage < 1) resumePage = 1;
                     // 🔴 上次完成已超过 24 小时 = 索引过期，桌面多半变了。
@@ -2066,31 +2081,46 @@ public class Bridge {
                         dbg(rebuild ? "重建索引：清空旧数据" : "索引已过期，从头重建");
                     }
 
+                    stage = "home";
                     doHome();
                     try { Thread.sleep(900); } catch (InterruptedException ignored) { }
                     android.util.DisplayMetrics dm = web.getContext().getResources().getDisplayMetrics();
                     SW = dm.widthPixels;
                     SH = dm.heightPixels;
                     // 用户已经切走了就别再 dump 三次（每次 2.3 秒，白等 7 秒）
-                    if (userLeft()) return o.toString();
+                    if (userLeft()) {
+                        dbg("buildindex 暂停: user_left");
+                        android.util.Log.i("Bridge", "buildindex 暂停: user_left");
+                        o.put("ok", true);
+                        o.put("done", false);
+                        o.put("paused", true);
+                        o.put("reason", "user_left");
+                        return o.toString();
+                    }
                     // 开触摸监听：建索引全程「碰屏幕就停」（以前只有定位有，索引只能靠切应用，
                     // 实测被投诉「滑动屏幕无法打断，也没有提示」）。延后 800ms，
                     // 免得把点「开始」那一下的手指抬起当成用户操作。
                     main.postDelayed(new Runnable() {
                         @Override public void run() { startTouchWatch(); }
                     }, 800);
+                    stage = "pager";
                     int[] pager = parsePager(dumpHome(true));
                     // 🔴 读不到页数时**不能默认 8 页**：桌面只有 3 页的话，
                     //    后面 5 页全是空的，表现就是「在最后一页疯狂右滑」。
                     int total = pager[1] > 0 ? pager[1] : 0;
+                    logTotal = total;
                     boolean sweepMode = false;
                     if (total <= 0) {
                         // 完全读不到页码（Pixel / AOSP 桌面）：改用滑动探测数页数。
                         // 探测失败才认为这台设备的桌面真的不支持。
                         dbg("读不到页码，改用滑动探测");
+                        stage = "sweep";
                         total = probeSweep();
+                        logTotal = total;
                         if (total <= 0) {
                             dbg("滑动探测也失败：当前桌面不支持应用查找");
+                            android.util.Log.w("Bridge",
+                                    "buildindex 失败: unsupportedDesktop total=0 resume=" + resumePage);
                             o.put("ok", false);
                             o.put("unsupported", true);
                             // 必须先把 App 拉回前台：前端用的是 HTML 模态，
@@ -2112,6 +2142,7 @@ public class Bridge {
                     if (resumePage > total) resumePage = 1;
 
                     int added = 0, page = resumePage;
+                    stage = "loop";
                     // 滑动探测结束时停在最左页，从它开始按差值左滑，不用再按 HOME
                     int sweepCur = 1;
                     notifyLocate(resumePage > 1
@@ -2122,7 +2153,13 @@ public class Bridge {
                     // 上限 20 页：只为防「页数算错导致死循环」，正常桌面远小于此。
                     // 以前写死 8 页，桌面超过 8 页时后面几页永远索引不到。
                     for (; page <= total && page <= 20; page++) {
-                        if (idxStop || touchHit || !isLauncherFront()) break;
+                        logPage = page;
+                        stage = "page_" + page;
+                        if (idxStop || touchHit || !isLauncherFront()) {
+                            android.util.Log.i("Bridge", "buildindex 中断: page=" + page + "/" + total
+                                    + " idxStop=" + idxStop + " touchHit=" + touchHit);
+                            break;
+                        }
                         if (sweepMode) {
                             // 🔴 这里不能用 jumpToPage：它读不到当前页时会按 HOME，
                             //    而 HOME 回的是「默认页」，不一定是最左页 —— 差值就错了。
@@ -2142,6 +2179,9 @@ public class Bridge {
                             }
                             if (!jumped) {
                                 dbg("第 " + page + " 页仍跳不过去，跳过本页");
+                                skippedPages++;
+                                android.util.Log.w("Bridge", "buildindex 跳过页: page=" + page
+                                        + "/" + total + " reason=jump_failed");
                                 continue;
                             }
                         }
@@ -2176,6 +2216,7 @@ public class Bridge {
                             if (idxStop || touchHit || !isLauncherFront()) break;
                             Object[] f = folders.get(i);
                             String fname = useFolderIndex ? ("#" + i) : (String) f[2];
+                            stage = "folder_" + page + "_" + i;
                             // 🔴 不能「点完就 dump」：MIUI 会丢掉部分快速手势，
                             //    实测 31 个文件夹里有 14 个没打开，每次白等约 1 秒。
                             //    改成「确认读到文件夹内容才算数」，读不到重试一次，仍不行跳过。
@@ -2191,6 +2232,9 @@ public class Bridge {
                                 added += indexPage(index, fx, page, fname);
                             } else {
                                 dbg("文件夹跳过（点不开）: " + fname);
+                                failedFolders++;
+                                android.util.Log.w("Bridge", "buildindex 文件夹失败: page=" + page
+                                        + "/" + total + " folder=" + fname);
                             }
                             // 🔴 用 BACK 关文件夹，不要用 HOME。
                             //    HOME 一定会跳回桌面**第 1 页**（实测「第 1 页共 3 页」），
@@ -2222,7 +2266,9 @@ public class Bridge {
                                 .putInt("locIndexPage", page + 1).apply();
                         notifyLocate("正在遍历第 " + page + "/" + total + " 页 · 已索引 "
                                 + index.length() + " 个应用 · 可随时操作手机打断", false);
+                        stage = "page_" + page;
                     }
+                    stage = "finish";
                     boolean done = page > total;
                     if (done) {
                         sp.edit().putInt("locIndexPage", 1)
@@ -2241,11 +2287,33 @@ public class Bridge {
                         dbg("索引被中断（停在第 " + page + " 页），已暂停");
                         stopLocateNotice("已暂停，下次点「开始」会接着来");
                     }
+                    String summary = "buildindex 完成: path=" + (a11y ? "a11y" : "classic")
+                            + " done=" + done + " count=" + index.length() + " added=" + added
+                            + " total_pages=" + total + " last_page=" + logPage
+                            + " skipped_pages=" + skippedPages
+                            + " failed_folders=" + failedFolders;
+                    if (done && index.length() == 0) {
+                        android.util.Log.w("Bridge", summary + " reason=empty_index");
+                    } else if (skippedPages > 0 || failedFolders > 0) {
+                        android.util.Log.w("Bridge", summary + " reason=partial_coverage");
+                    } else {
+                        android.util.Log.i("Bridge", summary);
+                    }
                     idxRunning = false;
                     stopTouchWatch();
                 } catch (Throwable e) {
-                    android.util.Log.w("Bridge", "buildindex 失败: " + e);
-                    try { o.put("ok", false); } catch (Throwable ignored) { }
+                    dbg("buildindex 失败: stage=" + stage + " page=" + logPage
+                            + "/" + logTotal + " " + e);
+                    try {
+                        o.put("ok", false);
+                        o.put("reason", "exception");
+                        o.put("stage", stage);
+                        o.put("page", logPage);
+                        o.put("total_pages", logTotal);
+                    } catch (Throwable ignored) { }
+                    android.util.Log.w("Bridge", "buildindex 失败: stage=" + stage
+                            + " page=" + logPage + "/" + logTotal + " " + e, e);
+                    try { stopLocateNotice("索引失败: " + stage); } catch (Throwable ignored) { }
                 } finally {
                     // 提前 return 的分支（比如刚开始就发现用户切走了）也要清干净，
                     // 否则监听线程和 idxRunning 会一直挂着
@@ -2602,15 +2670,51 @@ public class Bridge {
 
     /** 排查用日志：MIUI 下 logcat 看不到应用日志，写文件 */
     private void dbg(String m) {
+        String line;
+        try {
+            line = new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new java.util.Date())
+                    + "  " + (m == null ? "" : m);
+        } catch (Throwable t) {
+            line = String.valueOf(m);
+        }
+        synchronized (DIAG_RING) {
+            DIAG_RING.addLast(line);
+            while (DIAG_RING.size() > DIAG_RING_MAX) DIAG_RING.removeFirst();
+        }
         try {
             // 🔴 不能写 /sdcard 根目录：App 没有 WRITE_EXTERNAL_STORAGE，会静默失败
             java.io.File d = web.getContext().getExternalFilesDir(null);
+            if (d == null) return;
             java.io.FileWriter w = new java.io.FileWriter(
                     new java.io.File(d, "loc.log"), true);
-            w.write(new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new java.util.Date())
-                    + "  " + m + "\n");
-            w.close();
+            try {
+                w.write(line + "\n");
+            } finally {
+                w.close();
+            }
         } catch (Throwable ignored) { }
+    }
+
+    /** 供 LogShareProvider 导出当前会话的索引/定位轨迹（不依赖外部存储可写）。 */
+    static String diagnosticTail() {
+        synchronized (DIAG_RING) {
+            if (DIAG_RING.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            for (String line : DIAG_RING) sb.append(line).append('\n');
+            return sb.toString();
+        }
+    }
+
+    /** 前端错误回传：只接收短文本，进 logcat 后随标准诊断日志一起导出。 */
+    @JavascriptInterface
+    public void jslog(int id, String arg) {
+        try {
+            String s = arg == null ? "" : arg.trim();
+            if (s.length() > 400) s = s.substring(0, 400);
+            s = s.replace('\n', ' ').replace('\r', ' ');
+            if (!s.isEmpty()) android.util.Log.w("BridgeJS", s);
+        } catch (Throwable ignored) { }
+        replyNow(id, "{\"ok\":true}");
     }
 
     /** 长版 Toast（3.5 秒）—— 定位结果用这个，短版一闪就过、用户根本看不清 */
@@ -2758,6 +2862,7 @@ public class Bridge {
             }
             return null;          // 认不出来 → 放行，宁可不禁
         } catch (Throwable e) {
+            android.util.Log.w("Bridge", "injectAllowed 探测异常: " + e);
             return null;
         }
     }
