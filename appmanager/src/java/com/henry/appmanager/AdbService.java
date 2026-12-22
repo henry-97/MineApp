@@ -59,9 +59,9 @@ public class AdbService {
     private static final int AOT_NEED_MB = 2560;
 
     /** 设计容量缓存：-1 = 还没探测 */
-    private int designMahCache = -1;
-    /** auto / user / default —— 界面据此提示数据来源 */
-    private String designSrc = "default";
+    private volatile int designMahCache = -1;
+    /** user / auto / device / default —— 界面据此提示数据来源 */
+    private volatile String designSrc = "default";
     /** 探测不到、用户也没填时的兜底值 */
     private static final int DESIGN_FALLBACK_MAH = 5000;
 
@@ -1991,12 +1991,14 @@ public class AdbService {
     }
 
     /**
-     * 电池设计容量（mAh）。三级来源，按可靠性排序：
+     * 电池设计容量（mAh）。四级来源，按优先级排序：
      *
-     *   ① 系统节点 charge_full_design（µAh）—— 最准。但很多机型对 shell 直接 Permission denied，
-     *      实测 Redmi Note 12 Turbo / HyperOS：整个 /sys/class/power_supply/battery 目录都读不了。
-     *   ② 用户在设置里填的值 —— 自动探测失败时的主要来源。
-     *   ③ 兜底 5000 —— 返回 design_src=default，界面提示「按 5000 mAh 估算」。
+     *   ① 用户在设置里手动填的值 —— 最高优先级。部分双电芯机型内核节点只报单电芯容量
+     *      （例如 2371 mAh），必须允许用户手动覆盖；留空（mah=0）则删除配置回到自动探测。
+     *   ② 系统节点 charge_full_design（µAh）—— 单电芯机型通常最准。但很多机型对 shell
+     *      直接 Permission denied（实测 Redmi Note 12 Turbo / HyperOS 整个目录都读不了）。
+     *   ③ 内置机型表 DESIGN_TABLE —— 返回 design_src=device。
+     *   ④ 兜底 5000 —— 返回 design_src=default，界面提示「按 5000 mAh 估算」。
      *
      * 为什么不能写死：5000 只对一部分机型成立。换 4500 的机器健康度会虚低 10%，
      * 换 6000 的会虚高 20%，而且用户完全看不出来。
@@ -2044,6 +2046,18 @@ public class AdbService {
 
     private int designMah() {
         if (designMahCache >= 0) return designMahCache;
+        // ① 用户手动设置最高优先级（允许覆盖双电芯等内核节点失真读数）
+        if (appCtx != null) {
+            try {
+                int v = appCtx.getSharedPreferences("app", 0).getInt("design_mah", 0);
+                if (v >= 1000 && v <= 30000) {
+                    designMahCache = v;
+                    designSrc = "user";
+                    return designMahCache;
+                }
+            } catch (Throwable ignored) { }
+        }
+        // ② 系统节点 charge_full_design（µAh）
         try {
             String out = shR("cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null;"
                            + " cat /sys/class/power_supply/bms/charge_full_design 2>/dev/null");
@@ -2058,16 +2072,6 @@ public class AdbService {
                 }
             }
         } catch (Throwable ignored) { }
-        if (appCtx != null) {
-            try {
-                int v = appCtx.getSharedPreferences("app", 0).getInt("design_mah", 0);
-                if (v >= 1000 && v <= 30000) {
-                    designMahCache = v;
-                    designSrc = "user";
-                    return designMahCache;
-                }
-            } catch (Throwable ignored) { }
-        }
         // ③ 机型表
         int fromTable = designFromTable();
         if (fromTable > 0) {
@@ -2081,15 +2085,26 @@ public class AdbService {
         return designMahCache;
     }
 
-    /** 用户在设置里改设计容量后调用：清缓存 + 落盘 */
+    /** 用户在设置里改设计容量后调用：更新缓存 + 同步落盘；mah <= 0 时清除手动值回到自动探测 */
     public void setDesignMah(int mah) {
-        designMahCache = -1;
-        designSrc = "default";
-        if (appCtx != null && mah >= 1000 && mah <= 30000) {
-            try {
-                appCtx.getSharedPreferences("app", 0).edit()
-                        .putInt("design_mah", mah).apply();
-            } catch (Throwable ignored) { }
+        if (mah >= 1000 && mah <= 30000) {
+            designMahCache = mah;
+            designSrc = "user";
+            if (appCtx != null) {
+                try {
+                    appCtx.getSharedPreferences("app", 0).edit()
+                            .putInt("design_mah", mah).commit();
+                } catch (Throwable ignored) { }
+            }
+        } else {
+            designMahCache = -1;
+            designSrc = "default";
+            if (appCtx != null) {
+                try {
+                    appCtx.getSharedPreferences("app", 0).edit()
+                            .remove("design_mah").commit();
+                } catch (Throwable ignored) { }
+            }
         }
     }
 

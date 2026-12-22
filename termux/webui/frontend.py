@@ -731,7 +731,7 @@ padding-top:10px;border-top:0.5px solid var(--line)}
       </div>
     </div>
     <div class="info-note" style="border-top:0;padding-top:0;margin-top:2px">
-      <span data-t="battDesignNote" data-html="1">部分机型无法读取，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写，默认值 5000。<br>建标保活时间：退台后默认 30s 自动归档，上限 21600s（6h）。</span>
+      <span data-t="battDesignNote" data-html="1">部分机型无法读取或双电芯读取偏小，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写覆盖，留空恢复自动。<br>建标保活时间：退台后默认 30s 自动归档，上限 21600s（6h）。</span>
     </div>
     <div class="setrow" style="margin-bottom:0;gap:0">
       <div style="flex:1;min-width:0;display:flex;align-items:center;gap:6px">
@@ -1091,7 +1091,7 @@ var I18N = {
     battLevel: '当前电量', battSys: '系统状态',
     battMax: '历史最高', battLast: '最近一次学习', battMin: '历史最低（换电池则重置）',
     battDesign: '电池设计容量',
-    battDesignNote: '部分机型无法读取，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写，默认值 5000。<br>建标保活时间：退台后默认 30s 自动归档，上限 21600s（6h）。',
+    battDesignNote: '部分机型无法读取或双电芯读取偏小，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写覆盖，留空恢复自动。<br>建标保活时间：退台后默认 30s 自动归档，上限 21600s（6h）。',
     battDesignSaved: '已保存：{n} mAh',
     battDesignCleared: '已清空，回到自动估算',
     battDesignBad: '请填 1000~30000 之间的数值',
@@ -1449,7 +1449,7 @@ var I18N = {
     battLevel: 'Level', battSys: 'System status',
     battMax: 'All-time high', battLast: 'Latest learned', battMin: 'All-time low (resets on battery swap)',
     battDesign: 'Design capacity',
-    battDesignNote: 'Some models cannot read it — <a href="#" id="lnkBattSet">check here</a> and enter it manually; default 5000.<br>Pin keep-alive: default 30s after leaving foreground, max 21600s (6h).',
+    battDesignNote: 'Some models cannot read it or report half on dual-cell batteries — <a href="#" id="lnkBattSet">check here</a> and enter manually to override (clear to restore auto).<br>Pin keep-alive: default 30s after leaving foreground, max 21600s (6h).',
     battDesignSaved: 'Saved: {n} mAh',
     battDesignCleared: 'Cleared — back to auto',
     battDesignBad: 'Enter a value between 1000 and 30000',
@@ -2195,7 +2195,10 @@ function openSettings(){
 
 /* 关闭时只摘掉 show：位移动画由 CSS transition 负责，左滑退出与点 × 同一条路径 */
 function closeSettings(){
-  document.getElementById('settings').classList.remove('show');
+  var st = document.getElementById('settings');
+  if (document.activeElement && st && st.contains(document.activeElement) && document.activeElement.blur)
+    document.activeElement.blur();
+  if (st) st.classList.remove('show');
 }
 
 /* ---------- 应用授权（把 shell 能力借给第三方应用） ---------- */
@@ -5688,8 +5691,29 @@ document.addEventListener('click', function(e){
       .then(function(r){ return r.json(); })
       .then(function(d){
         if (!d || !d.ok){ toast(T('tFail')); return; }
+        if (lastBattery && v > 0){
+          lastBattery.design_mah = v;
+          lastBattery.design_src = 'user';
+        }
+        // 立刻使 listCache 过期并同步 battery 缓存：避免用户在 load(true) 返回前关掉 App，
+        // 60 秒内重开时 restoreCache(1) 拿旧缓存盖回旧容量。
+        try {
+          var rawC = localStorage.getItem(CACHE_KEY);
+          if (rawC){
+            var c = JSON.parse(rawC);
+            if (c){
+              c.t = 1; // 非零以保留首屏列表渲染，但必定过期，下次打开必向 Java 重拉电池健康度
+              if (c.battery && v > 0){
+                c.battery.design_mah = v;
+                c.battery.design_src = 'user';
+              }
+              localStorage.setItem(CACHE_KEY, JSON.stringify(c));
+            }
+          }
+        } catch (e) {}
         toast(v ? T2('battDesignSaved', {n: v}) : T('battDesignCleared'));
-        load(true);          // 重拉列表，健康度按新容量立刻重算
+        if (loadBusy) loadQueued = true;
+        else load(true);          // 重拉列表，健康度按新容量立刻重算
       })
       .catch(function(){ toast(T('tFail')); });
   });

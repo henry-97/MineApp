@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-6.6.8-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-6.6.9-0F6E56">
   <img alt="APK" src="https://img.shields.io/badge/APK-209%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
