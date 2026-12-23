@@ -663,6 +663,9 @@ final class AutoPair {
      * Android 11+ 第一次在某个 WLAN 打开无线调试时会弹网络授权框：
      * "Allow wireless debugging on this network?" + "Always allow on this network".
      * 不处理这个框，总开关永远保持关闭。
+     *
+     * 兼容 AOSP、HyperOS/MIUI、MyOS（中兴/努比亚/红魔无标题弹窗，仅展示 SSID/BSSID + 勾选框）
+     * 等不同 ROM 文案；先探测同层或父级 CheckBox 状态，绝不误把默认已勾选的「始终允许」反点取消。
      */
     private static boolean handleWifiDebuggingConsent(
             AccessibilityService svc, AccessibilityNodeInfo root) {
@@ -671,21 +674,37 @@ final class AutoPair {
                 "允许在此网络上进行无线调试吗？",
                 "是否允许在此网络上进行无线调试？",
                 "要在此网络上允许无线调试吗？",
-                "是否允许在此 WLAN 网络上进行无线调试？");
-        if (!looksLikeConsent
-                && !(has(root, "无线调试") && has(root, "网络")
-                        && findButton(root, "允许") != null)) {
-            return false;
+                "是否允许在此 WLAN 网络上进行无线调试？",
+                "允许通过此网络进行无线调试吗？",
+                "是否允许通过此网络进行无线调试？",
+                "始终允许通过此网络进行调试",
+                "始终允许通过此 WLAN 网络进行调试",
+                "始终允许在此网络上",
+                "始终允许连接此网络",
+                "Always allow on this network");
+        if (!looksLikeConsent) {
+            boolean hasWifiField = hasAny(root, "BSSID", "WLAN 地址", "网络名称 (SSID)")
+                    || (has(root, "无线调试") && has(root, "网络"));
+            if (!hasWifiField || findButton(root, "Allow", "允许") == null) {
+                return false;
+            }
         }
 
         AccessibilityNodeInfo always = findAny(root,
                 "Always allow on this network",
+                "始终允许通过此网络进行调试",
+                "始终允许通过此 WLAN 网络进行调试",
                 "始终允许在此网络上",
-                "始终允许连接此网络");
+                "始终允许连接此网络",
+                "一律允许通过此网络进行调试",
+                "一律允许在此网络上");
         if (always != null) {
             AccessibilityNodeInfo target = findCheckable(always);
-            if (target != null && !target.isChecked()) click(svc, target);
-            else if (target == null) click(svc, always);
+            if (target != null) {
+                if (!target.isChecked()) click(svc, target);
+            } else if (!always.isSelected()) {
+                click(svc, always);
+            }
         }
 
         AccessibilityNodeInfo allow = findButton(root, "Allow", "允许");
@@ -716,6 +735,28 @@ final class AutoPair {
         for (int i = 0; i < 5 && n != null; i++) {
             if (n.isCheckable()) return n;
             n = n.getParent();
+        }
+        // 部分 OEM（MIUI / HyperOS / MyOS）把 CheckBox 和文案并排放在同一行容器里，
+        // 仅向上找祖先会漏掉同级 CheckBox，导致误点行容器把默认已勾的选项反取消。
+        AccessibilityNodeInfo parent = node == null ? null : node.getParent();
+        for (int depth = 0; depth < 2 && parent != null; depth++) {
+            AccessibilityNodeInfo sib = findCheckableChild(parent, 2);
+            if (sib != null) return sib;
+            parent = parent.getParent();
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo findCheckableChild(AccessibilityNodeInfo node, int depth) {
+        if (node == null || depth < 0) return null;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo c = node.getChild(i);
+            if (c == null) continue;
+            if (c.isCheckable()) return c;
+            if (depth > 0) {
+                AccessibilityNodeInfo sub = findCheckableChild(c, depth - 1);
+                if (sub != null) return sub;
+            }
         }
         return null;
     }

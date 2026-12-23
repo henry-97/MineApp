@@ -1060,9 +1060,11 @@ var I18N = {
     bannerRecoverWifiHint: '重启后连上任意已信任 WLAN 或无外网热点，将自动恢复本地 ADB {p}（恢复后可随时断开 WLAN）。',
     bannerRecoverReadyTitle: '重启后尚未恢复本地 ADB',
     bannerRecoverReadyHint: '已具备自动恢复条件，点击下方按钮即可无需电脑恢复本地 ADB {p}。',
-    bannerRecoverUntrustedHint: '当前 WLAN 尚未信任无线调试：点击恢复后请在系统弹窗勾选「始终允许」，或先走一次无线配对。',
+    bannerRecoverUntrustedHint: '当前 WLAN 尚未信任无线调试：点击下方按钮后，在系统弹窗勾选「始终允许」并点「允许」即可自动恢复（双频合一 / Mesh 2.4G 与 5G 需各允许一次）。',
+    bannerRecoverOsBugHint: 'Android 11/12 系统存在原生 Bug，重启后会清空已信任 WLAN 记录；点下方按钮并在系统弹窗点一次「允许」即可自动完成恢复（升级 Android 13+ 后可免弹窗静默恢复）。',
     bannerRecoverNow: '立即恢复本地 ADB',
     bannerRecovering: '正在恢复本地 ADB…',
+    bannerRecoveringHint: '正在恢复：若弹出系统无线调试授权框，勾选「始终允许」并点「允许」即可自动完成…',
     bannerRecoverOk: '本地 ADB 已恢复',
     bannerRecoverFail: '自动恢复未完成：{m}',
     bannerA11yPending: '等待无障碍连接…',
@@ -1308,6 +1310,7 @@ var I18N = {
     bootRecTitle: '重启自恢复 ADB',
     bootRecStrong: '强烈建议开启',
     bootRecNote: '<b style="color:var(--green)">强烈建议开启</b> · 重启连 WLAN 自动恢复',
+    bootRecOsBugNote: 'Android 11/12 系统原生 Bug 会导致重启清空 WLAN 信任记录，需点一次「允许」后自动恢复',
     bootRecReady: '已就绪', bootRecNotReady: '未就绪',
     bootRecNeedPair: '需先无线配对', bootRecNeedPerm: '连接后自动授权',
     bootRecUntrusted: '需信任当前 WLAN', bootRecBlocked: '系统限制写入',
@@ -1418,9 +1421,11 @@ var I18N = {
     bannerRecoverWifiHint: 'After reboot, connect to any trusted WLAN or offline hotspot to auto-restore local ADB {p} (you can turn WLAN off afterwards).',
     bannerRecoverReadyTitle: 'Local ADB awaiting post-reboot restore',
     bannerRecoverReadyHint: 'Auto-recovery is ready — tap below to restore local ADB {p} without a PC.',
-    bannerRecoverUntrustedHint: 'This WLAN is not trusted for Wireless debugging yet — tap restore and tick "Always allow" if prompted, or pair once.',
+    bannerRecoverUntrustedHint: 'This WLAN is not trusted yet — tap below, tick "Always allow" and press Allow to restore automatically (dual-band / Mesh 2.4G & 5G BSSIDs each need one-time approval).',
+    bannerRecoverOsBugHint: 'Android 11/12 has an OS bug that forgets trusted WLANs on reboot — tap below and press Allow once to restore automatically (Android 13+ restores silently).',
     bannerRecoverNow: 'Restore local ADB now',
     bannerRecovering: 'Restoring local ADB…',
+    bannerRecoveringHint: 'Restoring: if the system prompt appears, tick "Always allow" and tap Allow to finish automatically…',
     bannerRecoverOk: 'Local ADB restored',
     bannerRecoverFail: 'Auto-restore incomplete: {m}',
     bannerA11yPending: 'Waiting for accessibility…',
@@ -1664,6 +1669,7 @@ var I18N = {
     bootRecTitle: 'Auto-recover ADB on reboot',
     bootRecStrong: 'Strongly recommended',
     bootRecNote: '<b style="color:var(--green)">Recommended</b> · Auto-restore on WLAN',
+    bootRecOsBugNote: 'Android 11/12 OS bug clears WLAN trust on reboot; tap Allow once to finish restore',
     bootRecReady: 'Ready', bootRecNotReady: 'Not ready',
     bootRecNeedPair: 'Pair wireless first', bootRecNeedPerm: 'Auto-grants when connected',
     bootRecUntrusted: 'Trust WLAN once', bootRecBlocked: 'Blocked by ROM',
@@ -2059,7 +2065,7 @@ function renderChan(){
 
 function triggerRecoverAdb(btn){
   if (btn){ btn.disabled = true; btn.textContent = T('bannerRecovering'); }
-  toast(T('bannerRecovering'));
+  toast(T('bannerRecoveringHint'), 4000);
   fetch('/api/recoveradb', {method:'POST'})
     .then(function(r){ return r.json(); })
     .then(function(d){
@@ -3775,6 +3781,7 @@ function updateBanner(d){
   var wifiConnected = d.wifi_connected !== false;
   var bootRecReady = !!d.boot_recover_ready;
   var bootRecStatus = d.boot_recover_status || '';
+  var bootRecOsBug = !!d.boot_recover_os_bug;
   var title = T('bannerFirst');
   var hint = T('bannerFirstHint');
   var primary = '';
@@ -3791,9 +3798,11 @@ function updateBanner(d){
     pairAfterA11y = false;
   } else if (bootRecReady && wifiConnected){
     title = T('bannerRecoverReadyTitle');
-    hint = bootRecStatus === 'untrusted_wifi'
-        ? T('bannerRecoverUntrustedHint')
-        : T2('bannerRecoverReadyHint', {p: adbPort});
+    hint = bootRecOsBug
+        ? T('bannerRecoverOsBugHint')
+        : (bootRecStatus === 'untrusted_wifi'
+            ? T('bannerRecoverUntrustedHint')
+            : T2('bannerRecoverReadyHint', {p: adbPort}));
     primary = T('bannerRecoverNow');
     primaryMode = 'recover';
     pairAfterA11y = false;
@@ -5056,7 +5065,7 @@ function renderTune(){
        +   '<span>' + T('bootRecTitle') + '</span>'
        +   (brTag ? '<span style="font-size:11.5px;font-weight:500;color:' + brCol + '">' + brTag + '</span>' : '')
        + '</div>'
-       + '<div class="ts">' + T('bootRecNote') + '</div></div>'
+       + '<div class="ts">' + (d.boot_recover_os_bug ? T('bootRecOsBugNote') : T('bootRecNote')) + '</div></div>'
        + '<div style="display:flex;align-items:center;gap:8px;flex:none">'
        +   '<button class="edit" id="tuneRebootBtn" style="padding:0 11px' + (d.boot_recover_connected === false ? ';opacity:0.45' : '') + '">' + T('rebootBtn') + '</button>'
        +   '<label class="switch"><input type="checkbox" data-tune="boot_recover"' + (brOn ? ' checked' : '') + '><span class="slider"></span></label>'

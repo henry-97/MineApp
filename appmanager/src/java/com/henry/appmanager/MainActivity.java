@@ -489,6 +489,7 @@ public class MainActivity extends Activity {
         Bridge.FOREGROUND = true;
         pushSystemNight(isSystemNight(this));
         ArchiveShortcut.onHostActivityResumed();
+        AdbAutoRecover.onHostResumed();
         // 批量建标期间系统确认弹窗关闭会频繁触发 onResume，此时跳过整表刷新避免干扰队列
         if (ArchiveShortcut.isPinningBatch()) return;
         // 配对完成后从 Settings 返回时，页面可能仍是旧的“调试未连接”状态。
@@ -509,6 +510,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         Bridge.FOREGROUND = false;
         ArchiveShortcut.onHostActivityPaused();
+        AdbAutoRecover.onHostPaused();
         super.onPause();
     }
 

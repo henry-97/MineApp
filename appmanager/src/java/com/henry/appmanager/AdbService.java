@@ -2922,6 +2922,7 @@ public class AdbService {
             o.put("boot_recover_perm", AdbAutoRecover.hasWriteSecureSettings(appCtx));
             o.put("boot_recover_ready", AdbAutoRecover.isReady(appCtx));
             o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
+            o.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             o.put("boot_recover_connected", isLive());
             boolean freezerSupported = android.os.Build.VERSION.SDK_INT >= 30;
             o.put("freezer_supported", freezerSupported);
@@ -3587,6 +3588,7 @@ public class AdbService {
             out.put("wifi_connected", isWifiConnected(appCtx));
             out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
             out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
+            out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
             out.put("idx_at", locIndexAt);
@@ -3636,6 +3638,7 @@ public class AdbService {
             out.put("wifi_connected", isWifiConnected(appCtx));
             out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
             out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
+            out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
         } catch (Exception ignored) { }

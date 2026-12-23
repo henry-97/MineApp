@@ -3545,20 +3545,31 @@ public class Bridge {
         });
     }
 
-    /** 立即尝试通过 WRITE_SECURE_SETTINGS + 无线配对密钥恢复本地 ADB 5555。 */
+    /** 立即尝试通过 WRITE_SECURE_SETTINGS + 无线配对密钥恢复本地 ADB 5555。
+     *  走独立线程执行，避免等待用户点击系统「允许无线调试」弹窗期间阻塞 Bridge 单线程队列。 */
     @JavascriptInterface
-    public void recoveradb(int id, String arg) {
-        dispatch(id, new Task() {
-            @Override public String run() {
-                android.content.Context ctx = web.getContext();
-                boolean ok = AdbAutoRecover.recoverBlocking(ctx, "manual", true);
-                org.json.JSONObject o = AdbAutoRecover.stateJson(ctx, service);
+    public void recoveradb(final int id, String arg) {
+        final android.content.Context ctx = web.getContext().getApplicationContext();
+        new Thread(new Runnable() {
+            @Override public void run() {
                 try {
-                    o.put("recovered", ok);
-                } catch (Exception ignored) { }
-                return o.toString();
+                    boolean ok = AdbAutoRecover.recoverBlocking(ctx, "manual", true);
+                    org.json.JSONObject o = AdbAutoRecover.stateJson(ctx, service);
+                    try {
+                        o.put("recovered", ok);
+                    } catch (Exception ignored) { }
+                    replyNow(id, o.toString());
+                } catch (Throwable t) {
+                    JSONObject err = new JSONObject();
+                    try {
+                        err.put("ok", false);
+                        err.put("recovered", false);
+                        err.put("msg", String.valueOf(t.getMessage()));
+                    } catch (Exception ignored) { }
+                    replyNow(id, err.toString());
+                }
             }
-        });
+        }, "bridge-recover-adb").start();
     }
 
     /** 在应用内重启手机（重启前会自动补授 WRITE_SECURE_SETTINGS）。 */
