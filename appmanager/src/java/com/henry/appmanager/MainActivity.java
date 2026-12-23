@@ -28,6 +28,8 @@ public class MainActivity extends Activity {
 
     private static final String PAGE_BG = "#FAF9F6";
     static final int REQ_PICK_APK = 7001;
+    static final int REQ_PICK_BACKUP_DIR = 7002;
+    static final int REQ_PICK_BACKUP_FILE = 7003;
 
     private WebView web;
     /** 监听应用装卸更新：列表里的 versionCode 和 AOT 状态都会变，需要重拉 */
@@ -36,8 +38,8 @@ public class MainActivity extends Activity {
     private Bridge bridge;
     /** Android 13+ 系统返回手势回调（兼容 targetSdk=35 预测性返回，不退出 App 而是逐层收起弹层） */
     private Object backCallback;
-    /** 记录是否刚拉起系统文件选择器：防止个别定制 ROM 漏发 onActivityResult 导致按钮长灰 */
-    private boolean apkPickerOpen;
+    /** 记录当前等待结果的 SAF 选择器请求码：防止个别定制 ROM 漏发 onActivityResult 导致按钮长灰 */
+    private int activePickerReq;
 
     /** 正式版（无 android:debuggable）返回 false：WebView 远程调试与 JS 日志都据此关闭 */
     private boolean isDebuggable() {
@@ -491,38 +493,67 @@ public class MainActivity extends Activity {
      * 必须使用 * /*（不能限定 APK MIME），否则微信/QQ 保存的 .apk.1 会被系统灰显不可选。
      */
     boolean openApkPicker() {
+        return openDocumentPicker(REQ_PICK_APK);
+    }
+
+    boolean openBackupFilePicker() {
+        return openDocumentPicker(REQ_PICK_BACKUP_FILE);
+    }
+
+    private boolean openDocumentPicker(int reqCode) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
         try {
-            apkPickerOpen = true;
-            startActivityForResult(i, REQ_PICK_APK);
+            activePickerReq = reqCode;
+            startActivityForResult(i, reqCode);
             return true;
         } catch (Throwable e) {
             try {
                 Intent fb = new Intent(Intent.ACTION_GET_CONTENT);
                 fb.addCategory(Intent.CATEGORY_OPENABLE);
                 fb.setType("*/*");
-                apkPickerOpen = true;
-                startActivityForResult(fb, REQ_PICK_APK);
+                activePickerReq = reqCode;
+                startActivityForResult(fb, reqCode);
                 return true;
             } catch (Throwable e2) {
-                apkPickerOpen = false;
+                activePickerReq = 0;
                 android.util.Log.w("MainActivity", "打开文件选择器失败: " + e2);
                 return false;
             }
         }
     }
 
+    /** 打开系统目录选择器（SAF），用于修改归档/限制列表的备份保存目录。 */
+    boolean openBackupDirPicker() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try {
+            activePickerReq = REQ_PICK_BACKUP_DIR;
+            startActivityForResult(i, REQ_PICK_BACKUP_DIR);
+            return true;
+        } catch (Throwable e) {
+            activePickerReq = 0;
+            android.util.Log.w("MainActivity", "打开目录选择器失败: " + e);
+            return false;
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == activePickerReq) activePickerReq = 0;
+        if (bridge == null) return;
+        android.net.Uri uri = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
         if (requestCode == REQ_PICK_APK) {
-            apkPickerOpen = false;
-            if (bridge != null) {
-                android.net.Uri uri = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
-                bridge.onApkPicked(uri);
-            }
+            bridge.onApkPicked(uri);
+        } else if (requestCode == REQ_PICK_BACKUP_DIR) {
+            bridge.onBackupDirPicked(uri);
+        } else if (requestCode == REQ_PICK_BACKUP_FILE) {
+            bridge.onBackupFilePicked(uri);
         }
     }
 
@@ -534,12 +565,19 @@ public class MainActivity extends Activity {
         ArchiveShortcut.onHostActivityResumed();
         AdbAutoRecover.onHostResumed();
         // 正常流程 onActivityResult 先于 onResume；若极少数 ROM 漏回调，在此兜底复位
-        if (apkPickerOpen) {
-            apkPickerOpen = false;
-            if (bridge != null) bridge.onApkPicked(null);
+        if (activePickerReq != 0) {
+            int stale = activePickerReq;
+            activePickerReq = 0;
+            if (bridge != null) {
+                if (stale == REQ_PICK_APK) bridge.onApkPicked(null);
+                else if (stale == REQ_PICK_BACKUP_DIR) bridge.onBackupDirPicked(null);
+                else if (stale == REQ_PICK_BACKUP_FILE) bridge.onBackupFilePicked(null);
+            }
         }
-        // 批量建标或本机 APK 安装期间跳过整表刷新，避免与 ADB 通道锁竞争
-        if (ArchiveShortcut.isPinningBatch() || Bridge.isLocalApkInstalling()) return;
+        // 批量建标、本机 APK 安装或备份恢复期间跳过整表刷新，避免与 ADB 通道锁竞争
+        if (ArchiveShortcut.isPinningBatch()
+                || Bridge.isLocalApkInstalling()
+                || Bridge.isBackupRestoring()) return;
         // 配对完成后从 Settings 返回时，页面可能仍是旧的“调试未连接”状态。
         // 这里主动拉一次列表；onCreate 初次启动时 web/bridge 尚未准备好，判空跳过。
         if (web != null && bridge != null) {

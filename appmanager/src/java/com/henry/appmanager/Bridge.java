@@ -5232,6 +5232,243 @@ public class Bridge {
         });
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean BACKUP_RESTORE_BUSY =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    static boolean isBackupRestoring() {
+        return BACKUP_RESTORE_BUSY.get();
+    }
+
+    private void pushJsEvent(final String fnName, final JSONObject payload) {
+        if (payload == null) return;
+        final WebView w = (LIVE_WEB != null && LIVE_WEB.get() != null) ? LIVE_WEB.get() : web;
+        if (w == null) return;
+        final String quoted = JSONObject.quote(payload.toString());
+        main.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    w.evaluateJavascript(
+                            "window." + fnName + "&&window." + fnName + "(JSON.parse(" + quoted + "))",
+                            null);
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
+    /** 提取任意已安装应用 APK（含 Split APK 自动打 .apks）并拉起系统分享面板（无需 ADB）。 */
+    @JavascriptInterface
+    public void shareapk(final int id, final String arg) {
+        String s = arg == null ? "" : arg;
+        int bar = s.lastIndexOf('|');
+        final String pkg = bar < 0 ? s.trim() : s.substring(0, bar).trim();
+        final boolean zh = bar < 0 || !"en".equals(s.substring(bar + 1).trim());
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                return LogShareProvider.shareAppApk(ctx, pkg, zh);
+            }
+        });
+    }
+
+    /** 查询归档/限制列表备份的当前保存目录与上次备份文件名。 */
+    @JavascriptInterface
+    public void backupstate(final int id, final String arg) {
+        android.content.Context ctx = web == null ? null : web.getContext();
+        replyNow(id, ctx == null ? "{\"ok\":false}" : BackupStore.stateJson(ctx).toString());
+    }
+
+    /** arg="reset" 恢复默认下载目录，否则拉起 SAF 目录选择器修改保存位置。 */
+    @JavascriptInterface
+    public void backupdir(final int id, final String arg) {
+        android.content.Context ctx = web == null ? null : web.getContext();
+        if (ctx == null) {
+            replyNow(id, "{\"ok\":false,\"err\":\"no_context\"}");
+            return;
+        }
+        if ("reset".equals(arg == null ? "" : arg.trim())) {
+            replyNow(id, BackupStore.resetDir(ctx).toString());
+            return;
+        }
+        final MainActivity act = hostActivity();
+        if (act == null || act.isFinishing()) {
+            replyNow(id, "{\"ok\":false,\"err\":\"no_activity\"}");
+            return;
+        }
+        main.post(new Runnable() {
+            @Override public void run() {
+                boolean opened = act.openBackupDirPicker();
+                replyNow(id, opened ? "{\"ok\":true,\"picking\":true}" : "{\"ok\":false,\"err\":\"no_picker\"}");
+            }
+        });
+    }
+
+    void onBackupDirPicked(final android.net.Uri treeUri) {
+        localInstallExec.execute(new Runnable() {
+            @Override public void run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                JSONObject r = (ctx == null || treeUri == null)
+                        ? new JSONObject()
+                        : BackupStore.saveCustomDir(ctx, treeUri);
+                if (treeUri == null) {
+                    try { r.put("cancelled", true); } catch (Exception ignored) { }
+                }
+                pushJsEvent("__onBackupDir", r);
+            }
+        });
+    }
+
+    /** arg = JSON {archived:[...], restricted:[...], labels:{...}}：保存备份 JSON 到指定目录。 */
+    @JavascriptInterface
+    public void backupsave(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                try {
+                    android.content.Context ctx = web == null ? null : web.getContext();
+                    if (ctx == null) return "{\"ok\":false,\"err\":\"no_context\"}";
+                    JSONObject j = new JSONObject(arg == null ? "{}" : arg);
+                    return BackupStore.saveBackup(
+                            ctx,
+                            j.optJSONArray("archived"),
+                            j.optJSONArray("restricted"),
+                            j.optJSONObject("labels")).toString();
+                } catch (Throwable t) {
+                    return "{\"ok\":false,\"err\":\"save_fail\",\"msg\":"
+                            + JSONObject.quote(String.valueOf(t.getMessage())) + "}";
+                }
+            }
+        });
+    }
+
+    /** arg = JSON {archived:[...], restricted:[...], labels:{...}, lang:"zh"|"en"}：分享列表备份 JSON。 */
+    @JavascriptInterface
+    public void backupshare(final int id, final String arg) {
+        dispatchNet(id, new Task() {
+            @Override
+            public String run() {
+                try {
+                    android.content.Context ctx = web == null ? null : web.getContext();
+                    if (ctx == null) return "{\"ok\":false,\"err\":\"no_context\"}";
+                    JSONObject j = new JSONObject(arg == null ? "{}" : arg);
+                    boolean zh = !"en".equals(j.optString("lang", "zh"));
+                    JSONObject doc = BackupStore.buildBackupPayload(
+                            ctx,
+                            j.optJSONArray("archived"),
+                            j.optJSONArray("restricted"),
+                            j.optJSONObject("labels"));
+                    byte[] bytes = (doc.toString(2) + "\n").getBytes("UTF-8");
+                    return LogShareProvider.shareBackupJson(
+                            ctx, bytes, BackupStore.defaultFileName(), zh);
+                } catch (Throwable t) {
+                    return "{\"ok\":false,\"err\":\"error\",\"msg\":"
+                            + JSONObject.quote(String.valueOf(t.getMessage())) + "}";
+                }
+            }
+        });
+    }
+
+    /** 拉起系统文件选择器读取任意位置的列表备份 JSON，结果推给 window.__onBackupPicked。 */
+    @JavascriptInterface
+    public void backuppick(final int id, final String arg) {
+        if (BACKUP_RESTORE_BUSY.get()) {
+            replyNow(id, "{\"ok\":false,\"err\":\"busy\"}");
+            return;
+        }
+        final MainActivity act = hostActivity();
+        if (act == null || act.isFinishing()) {
+            replyNow(id, "{\"ok\":false,\"err\":\"no_activity\"}");
+            return;
+        }
+        main.post(new Runnable() {
+            @Override public void run() {
+                boolean opened = act.openBackupFilePicker();
+                replyNow(id, opened ? "{\"ok\":true,\"picking\":true}" : "{\"ok\":false,\"err\":\"no_picker\"}");
+            }
+        });
+    }
+
+    void onBackupFilePicked(final android.net.Uri uri) {
+        localInstallExec.execute(new Runnable() {
+            @Override public void run() {
+                android.content.Context ctx = web == null ? null : web.getContext();
+                JSONObject r = (ctx == null || uri == null)
+                        ? new JSONObject()
+                        : BackupStore.readBackupUri(ctx, uri);
+                if (uri == null) {
+                    try { r.put("cancelled", true); } catch (Exception ignored) { }
+                }
+                pushJsEvent("__onBackupPicked", r);
+            }
+        });
+    }
+
+    /**
+     * arg = JSON {archived:[...], restricted:[...]}：
+     * 按安全顺序先执行限制（restrict），再执行归档（freeze），避免先归档导致限制命令失败。
+     */
+    @JavascriptInterface
+    public void backuprestore(final int id, final String arg) {
+        if (!BACKUP_RESTORE_BUSY.compareAndSet(false, true)) {
+            replyNow(id, "{\"ok\":false,\"err\":\"busy\"}");
+            return;
+        }
+        localInstallExec.execute(new Runnable() {
+            @Override public void run() {
+                JSONObject out = new JSONObject();
+                try {
+                    String st = service.state();
+                    if (!"ok".equals(st)) {
+                        out.put("ok", false);
+                        out.put("err", "unauthorized".equals(st) ? "unauthorized" : "offline");
+                        out.put("state", st);
+                        replyNow(id, out.toString());
+                        return;
+                    }
+                    JSONObject j = new JSONObject(arg == null ? "{}" : arg);
+                    java.util.Set<String> rSet = BackupStore.sanitizePkgSet(j.optJSONArray("restricted"));
+                    java.util.Set<String> fSet = BackupStore.sanitizePkgSet(j.optJSONArray("archived"));
+                    JSONArray rArr = new JSONArray();
+                    for (String p : rSet) rArr.put(p);
+                    JSONArray fArr = new JSONArray();
+                    for (String p : fSet) fArr.put(p);
+
+                    int restrictOk = 0, restrictFail = 0;
+                    int freezeOk = 0, freezeFail = 0;
+
+                    if (rArr.length() > 0) {
+                        JSONObject rr = new JSONObject(service.batch(rArr.toString(), "restrict"));
+                        restrictOk = rr.optInt("ok", 0);
+                        JSONArray rf = rr.optJSONArray("fail");
+                        restrictFail = rf == null ? 0 : rf.length();
+                    }
+                    if (fArr.length() > 0) {
+                        JSONObject fr = new JSONObject(service.batch(fArr.toString(), "freeze"));
+                        freezeOk = fr.optInt("ok", 0);
+                        JSONArray ff = fr.optJSONArray("fail");
+                        freezeFail = ff == null ? 0 : ff.length();
+                    }
+
+                    out.put("ok", true);
+                    out.put("freeze_ok", freezeOk);
+                    out.put("freeze_fail", freezeFail);
+                    out.put("restrict_ok", restrictOk);
+                    out.put("restrict_fail", restrictFail);
+                    replyNow(id, out.toString());
+                } catch (Throwable t) {
+                    try {
+                        out.put("ok", false);
+                        out.put("err", "error");
+                        out.put("msg", String.valueOf(t.getMessage()));
+                    } catch (Exception ignored) { }
+                    replyNow(id, out.toString());
+                } finally {
+                    BACKUP_RESTORE_BUSY.set(false);
+                }
+            }
+        });
+    }
+
     /** 设置页版本号连击三下：导出本应用日志并拉起系统原生文件分享面板（无需 ADB） */
     @JavascriptInterface
     public void sharelog(final int id, final String arg) {

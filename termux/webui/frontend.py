@@ -573,6 +573,27 @@ text-decoration:underline;font-size:12px;white-space:nowrap}
 .loc-btn{flex:none;margin-left:6px;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:50%;background:var(--card);border:0.5px solid var(--line);color:var(--ink2);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .loc-btn:active{background:var(--bg)}
 .loc-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.share-apk-btn{flex:none;margin-left:6px;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:50%;background:#0f6e56;border:0.5px solid #0f6e56;color:#fff;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.share-apk-btn:active{opacity:.78}
+.share-apk-btn.busy{opacity:.55}
+.share-apk-btn svg{width:13.5px;height:13.5px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* 操作记录页：归档与限制列表备份卡片 */
+.bk-hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.bk-cnt{font-size:11.5px;color:var(--ink3);font-family:ui-monospace,monospace;flex:none}
+.bk-dir{display:flex;align-items:center;gap:6px;margin-top:8px;padding:7px 9px;border-radius:8px;
+background:var(--bg);border:0.5px solid var(--line);font-size:11.5px;color:var(--ink2)}
+.bk-dir-lb{flex:none;color:var(--ink3)}
+.bk-dir-v{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+font-family:ui-monospace,monospace;color:var(--ink)}
+.bk-link{flex:none;padding:2px 4px;background:none;border:0;color:#0f6e56;font-size:12px;font-weight:600;cursor:pointer}
+html.dark .bk-link{color:#6ee7b7}
+.bk-link:active{opacity:.65}
+.bk-acts{display:flex;gap:8px;margin-top:10px}
+.bk-btn{flex:1;min-height:35px;padding:6px 8px;border-radius:9px;font-size:13px;font-weight:600;
+background:var(--bg);color:var(--ink);border:0.5px solid var(--line);cursor:pointer;white-space:nowrap}
+.bk-btn.primary{background:#0f6e56;color:#fff;border-color:#0f6e56}
+.bk-btn:active{opacity:.82}
+.bk-btn:disabled{opacity:.5}
 .i-dot{flex:none;font-style:normal;font-size:11.5px;line-height:1;color:var(--ink3);
 transition:color .12s}
 #appTitle:active .i-dot{color:var(--ink2)}
@@ -835,6 +856,25 @@ padding-top:10px;border-top:0.5px solid var(--line)}
     <button class="close" id="hisClose" style="margin-left:auto">×</button>
   </div>
   <div class="sheet-body">
+    <div class="apk-card" id="hisBackupBox" style="margin:4px 0 12px">
+      <div class="bk-hd">
+        <div class="apk-title" data-t="bkTitle">归档与限制列表备份</div>
+        <span class="bk-cnt" id="bkCount"></span>
+      </div>
+      <div class="apk-sub" data-t="bkDesc">备份当前已归档和已限制的应用列表，重装应用后可读取任意位置备份文件并一键恢复。</div>
+      <div class="bk-dir">
+        <span class="bk-dir-lb" data-t="bkDirLb">保存位置</span>
+        <span class="bk-dir-v" id="bkDirText">Download/MineApp</span>
+        <button class="bk-link" id="bkDirBtn" type="button" data-t="bkDirChange">修改</button>
+        <button class="bk-link" id="bkDirReset" type="button" data-t="bkDirReset" style="display:none">默认</button>
+      </div>
+      <div class="bk-acts">
+        <button class="bk-btn primary" id="bkSaveBtn" type="button" data-t="bkSave">备份列表</button>
+        <button class="bk-btn" id="bkShareBtn" type="button" data-t="bkShare">分享列表</button>
+        <button class="bk-btn" id="bkImportBtn" type="button" data-t="bkImport">读取恢复</button>
+      </div>
+      <div class="apk-stat" id="bkStat" style="display:none"></div>
+    </div>
     <div class="setrow" style="margin-top:0;gap:8px">
       <span class="setrow-lb" data-t="hisLimitLb" style="width:auto;flex:none">保存条数</span>
       <input id="hisLimit" type="text" inputmode="numeric" autocomplete="off" value="200"
@@ -1192,7 +1232,46 @@ var I18N = {
     apkReading: '正在校验安装包…',
     apkInstalling: '正在通过 ADB 安装…',
     apkOk: '安装成功',
+    apkOkCd: '安装成功（{s}s 后自动清除）',
     apkOkSelf: '安装完成，应用即将重启',
+    apkShareBusy: '正在提取安装包…',
+    apkShareOk: '已提取 {n}（{s}）',
+    apkShareSplitOk: '该应用含 {c} 个分包，已打包为 {n}（{s}）',
+    apkShareNotFound: '未找到该应用的安装包文件',
+    apkShareUnreadable: '无法读取该应用的安装包路径',
+    apkShareFail: '提取或分享安装包失败',
+    bkTitle: '归档与限制列表备份',
+    bkDesc: '备份当前已归档和已限制的应用列表，重装应用后可读取任意位置备份文件并一键恢复。',
+    bkDirLb: '保存位置',
+    bkDirChange: '修改',
+    bkDirReset: '恢复默认',
+    bkSave: '备份列表',
+    bkShare: '分享列表',
+    bkImport: '读取恢复',
+    bkSaving: '正在保存备份…',
+    bkSharing: '正在生成分享文件…',
+    bkPicking: '正在打开文件选择器…',
+    bkRestoring: '正在一键恢复…',
+    bkCountFmt: '归档 {a} · 限制 {r}',
+    bkNeedList: '应用列表尚未就绪，请先连接调试通道并刷新后再操作',
+    bkEmptyList: '当前没有已归档或已限制的应用可备份',
+    bkSaveOk: '备份已保存（归档 {a} · 限制 {r}）',
+    bkSaveFail: '保存备份失败，请检查目录权限或恢复默认下载目录',
+    bkDirUpdated: '已修改备份保存位置：{d}',
+    bkDirResetOk: '已恢复默认保存位置：Download/MineApp',
+    bkShareOk: '已生成备份文件，正在打开系统分享',
+    bkShareFail: '分享备份列表失败',
+    bkBadFile: '所选文件不是有效的 MineApp 备份 JSON',
+    bkTooLarge: '文件过大，不是有效的列表备份文件',
+    bkConfirmTitle: '确认恢复备份列表',
+    bkConfirmBody: '备份文件：{f}{meta}\n\n• 归档：共 {ta} 个 → 待归档 {na} 个（已归档 {ea} · 未安装跳过 {ma}）\n• 限制：共 {tr} 个 → 待限制 {nr} 个（已限制 {er} · 未安装跳过 {mr}）{warn}',
+    bkRedlineWarn: '\n\n⚠️ 注意：待归档列表包含 {u} 个系统红线组件，请确认该备份来自本机且可信。',
+    bkRestoreGo: '一键恢复',
+    bkNothingToDo: '列表中的应用均已生效或当前设备未安装，无需重复恢复',
+    bkRestoreDone: '恢复完成：归档 {fa} 个、限制 {ra} 个',
+    bkRestoreFailPart: '恢复完成：归档 {fa}（失败 {ff}）、限制 {ra}（失败 {rf}）',
+    bkRestoreOffline: '调试通道未连接，请先连接本地 ADB 后再恢复',
+    bkRestoreFail: '恢复失败，请检查调试连接后重试',
     apkErrOffline: '调试通道未连接，请先连接本地 ADB / 调试通道后再安装',
     apkErrUnauth: '本地 ADB 尚未授权，请在系统授权弹窗点击允许后再试',
     apkErrBusy: '已有安装任务正在进行，请稍候',
@@ -1578,7 +1657,46 @@ var I18N = {
     apkReading: 'Validating package…',
     apkInstalling: 'Installing via ADB…',
     apkOk: 'Installed successfully',
+    apkOkCd: 'Installed successfully (clears in {s}s)',
     apkOkSelf: 'Installed — app will restart',
+    apkShareBusy: 'Extracting APK…',
+    apkShareOk: 'Extracted {n} ({s})',
+    apkShareSplitOk: 'Split APK ({c} parts) packed as {n} ({s})',
+    apkShareNotFound: 'Package APK file not found',
+    apkShareUnreadable: 'Cannot read this app\'s APK path',
+    apkShareFail: 'Failed to extract or share APK',
+    bkTitle: 'Archive & restrict list backup',
+    bkDesc: 'Back up archived and restricted apps to Downloads (or a custom folder), share, or import from anywhere to restore in one tap.',
+    bkDirLb: 'Save to',
+    bkDirChange: 'Change',
+    bkDirReset: 'Default',
+    bkSave: 'Back up',
+    bkShare: 'Share',
+    bkImport: 'Import',
+    bkSaving: 'Saving backup…',
+    bkSharing: 'Preparing share…',
+    bkPicking: 'Opening file picker…',
+    bkRestoring: 'Restoring list…',
+    bkCountFmt: 'Archived {a} · Restricted {r}',
+    bkNeedList: 'App list is not ready — connect ADB and refresh first',
+    bkEmptyList: 'No archived or restricted apps to back up',
+    bkSaveOk: 'Backup saved (Archived {a} · Restricted {r})',
+    bkSaveFail: 'Failed to save backup — check folder permission or reset to Downloads',
+    bkDirUpdated: 'Save folder updated: {d}',
+    bkDirResetOk: 'Reset to default folder: Download/MineApp',
+    bkShareOk: 'Backup ready — opening system share',
+    bkShareFail: 'Failed to share backup list',
+    bkBadFile: 'Selected file is not a valid MineApp backup JSON',
+    bkTooLarge: 'File is too large to be a valid MineApp backup',
+    bkConfirmTitle: 'Restore backup list',
+    bkConfirmBody: 'File: {f}{meta}\n\n• Archive: {ta} total → {na} to apply ({ea} already · {ma} not installed)\n• Restrict: {tr} total → {nr} to apply ({er} already · {mr} not installed){warn}',
+    bkRedlineWarn: '\n\n⚠️ Warning: {u} critical system redline package(s) are queued to archive. Verify this backup is from this device.',
+    bkRestoreGo: 'Restore now',
+    bkNothingToDo: 'All apps in this backup are already applied or not installed here',
+    bkRestoreDone: 'Restored: {fa} archived, {ra} restricted',
+    bkRestoreFailPart: 'Restored: {fa} archived ({ff} failed), {ra} restricted ({rf} failed)',
+    bkRestoreOffline: 'ADB / shell channel is disconnected — connect first',
+    bkRestoreFail: 'Restore failed — check ADB connection and retry',
     apkErrOffline: 'ADB / shell channel is disconnected — connect first',
     apkErrUnauth: 'Local ADB is unauthorized — allow debugging first',
     apkErrBusy: 'Another installation is already running',
@@ -2357,6 +2475,23 @@ function apkErrText(code){
   return T(map[code] || 'apkErrGeneric');
 }
 
+var apkClearTimer = null;
+
+function stopApkClearTimer(){
+  if (apkClearTimer){
+    clearInterval(apkClearTimer);
+    apkClearTimer = null;
+  }
+}
+
+function clearApkStat(){
+  stopApkClearTimer();
+  var box = document.getElementById('apkInstallStat');
+  if (!box) return;
+  box.style.display = 'none';
+  box.innerHTML = '';
+}
+
 function renderApkStat(kind, title, meta, detail){
   var box = document.getElementById('apkInstallStat');
   if (!box) return;
@@ -2370,6 +2505,7 @@ function renderApkStat(kind, title, meta, detail){
 
 function pickLocalApk(){
   if (apkInstallBusy) return;
+  stopApkClearTimer();
   setApkPickState(true, T('apkPicking'));
   fetch('/api/pickapk', {method:'POST'})
     .then(function(r){ return r.json(); })
@@ -2396,6 +2532,7 @@ window.__onApkInstall = function(d){
     setApkPickState(false);
     return;
   }
+  stopApkClearTimer();
   if (ph === 'reading'){
     setApkPickState(true, T('apkReading'));
     renderApkStat('', T('apkReading'), apkMetaLine(d), '');
@@ -2408,10 +2545,25 @@ window.__onApkInstall = function(d){
   }
   if (ph === 'done'){
     setApkPickState(false);
-    var okMsg = T(d.self ? 'apkOkSelf' : 'apkOk');
-    renderApkStat('ok', okMsg, apkMetaLine(d), '');
-    toast(okMsg);
-    if (!d.self && typeof load === 'function') load(true);
+    var meta = apkMetaLine(d);
+    if (d.self){
+      var selfMsg = T('apkOkSelf');
+      renderApkStat('ok', selfMsg, meta, '');
+      toast(selfMsg);
+      return;
+    }
+    toast(T('apkOk'));
+    if (typeof load === 'function') load(true);
+    var left = 5;
+    renderApkStat('ok', T2('apkOkCd', {s: left}), meta, '');
+    apkClearTimer = setInterval(function(){
+      left--;
+      if (left <= 0){
+        clearApkStat();
+      } else {
+        renderApkStat('ok', T2('apkOkCd', {s: left}), meta, '');
+      }
+    }, 1000);
     return;
   }
   if (ph === 'fail'){
@@ -2491,10 +2643,300 @@ function renderRelay(){
   }
 }
 
-/* ---------- 操作历史 ---------- */
+/* ---------- 操作历史 + 归档/限制列表备份与一键恢复 ---------- */
+
+var bkBusy = false;
+
+function setBkBusy(on){
+  bkBusy = !!on;
+  ['bkSaveBtn', 'bkShareBtn', 'bkImportBtn', 'bkDirBtn', 'bkDirReset'].forEach(function(id){
+    var el = document.getElementById(id);
+    if (el) el.disabled = bkBusy;
+  });
+}
+
+function renderBkStat(kind, title, meta){
+  var box = document.getElementById('bkStat');
+  if (!box) return;
+  if (!title){
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  box.className = 'apk-stat' + (kind ? ' ' + kind : '');
+  var html = '<div class="apk-stat-t">' + escHtml(title) + '</div>';
+  if (meta) html += '<div class="apk-stat-m">' + escHtml(meta) + '</div>';
+  box.innerHTML = html;
+  box.style.display = 'block';
+}
+
+function collectBackupLists(){
+  var archived = [], restricted = [], labels = {};
+  for (var i = 0; i < apps.length; i++){
+    var a = apps[i];
+    if (!a || !a.pkg) continue;
+    if (a.frozen){
+      archived.push(a.pkg);
+      if (a.label) labels[a.pkg] = a.label;
+    }
+    if (a.restricted){
+      restricted.push(a.pkg);
+      if (a.label) labels[a.pkg] = a.label;
+    }
+  }
+  return {archived: archived, restricted: restricted, labels: labels};
+}
+
+function updateBkCount(){
+  var el = document.getElementById('bkCount');
+  if (!el) return;
+  var cur = collectBackupLists();
+  el.textContent = T2('bkCountFmt', {a: cur.archived.length, r: cur.restricted.length});
+}
+
+function applyBkDirState(d){
+  if (!d) return;
+  var tx = document.getElementById('bkDirText');
+  var rst = document.getElementById('bkDirReset');
+  if (tx && d.dir) tx.textContent = d.dir;
+  if (rst) rst.style.display = d.custom ? '' : 'none';
+}
+
+function loadBackupState(){
+  updateBkCount();
+  if (!HAS_BRIDGE) return;
+  fetch('/api/backupstate', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ if (d && d.ok) applyBkDirState(d); })
+    .catch(function(){});
+}
+
+function doBackupSave(){
+  if (bkBusy) return;
+  if (!apps.length){ toast(T('bkNeedList')); return; }
+  var cur = collectBackupLists();
+  if (!cur.archived.length && !cur.restricted.length){
+    toast(T('bkEmptyList'));
+    return;
+  }
+  setBkBusy(true);
+  renderBkStat('', T('bkSaving'), '');
+  fetch('/api/backupsave', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(cur)
+  }).then(function(r){ return r.json(); })
+    .then(function(d){
+      setBkBusy(false);
+      if (d && d.ok){
+        var msg = T2('bkSaveOk', {a: d.archived_count || 0, r: d.restricted_count || 0});
+        renderBkStat('ok', msg, d.location || d.file || '');
+        toast(msg);
+      } else {
+        var em = T('bkSaveFail');
+        renderBkStat('err', em, (d && d.msg) || '');
+        toast(em);
+      }
+    })
+    .catch(function(){
+      setBkBusy(false);
+      renderBkStat('err', T('bkSaveFail'), '');
+      toast(T('bkSaveFail'));
+    });
+}
+
+function doBackupShare(){
+  if (bkBusy) return;
+  if (!apps.length){ toast(T('bkNeedList')); return; }
+  var cur = collectBackupLists();
+  if (!cur.archived.length && !cur.restricted.length){
+    toast(T('bkEmptyList'));
+    return;
+  }
+  setBkBusy(true);
+  toast(T('bkSharing'), 1500);
+  cur.lang = lang() === 'en' ? 'en' : 'zh';
+  fetch('/api/backupshare', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(cur)
+  }).then(function(r){ return r.json(); })
+    .then(function(d){
+      setBkBusy(false);
+      if (d && d.ok){
+        toast(T('bkShareOk'));
+      } else {
+        toast(T('bkShareFail'));
+      }
+    })
+    .catch(function(){
+      setBkBusy(false);
+      toast(T('bkShareFail'));
+    });
+}
+
+function doBackupChangeDir(){
+  if (bkBusy) return;
+  setBkBusy(true);
+  fetch('/api/backupdir', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action: ''})
+  }).then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d || !d.ok){
+        setBkBusy(false);
+        toast(T('apkErrPicker'));
+      }
+    })
+    .catch(function(){
+      setBkBusy(false);
+      toast(T('apkErrPicker'));
+    });
+}
+
+function doBackupResetDir(){
+  if (bkBusy) return;
+  fetch('/api/backupdir', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action: 'reset'})
+  }).then(function(r){ return r.json(); })
+    .then(function(d){
+      if (d && d.ok){
+        applyBkDirState(d);
+        toast(T('bkDirResetOk'));
+      }
+    })
+    .catch(function(){});
+}
+
+function doBackupPickImport(){
+  if (bkBusy) return;
+  if (!apps.length){ toast(T('bkNeedList')); return; }
+  setBkBusy(true);
+  toast(T('bkPicking'), 1500);
+  fetch('/api/backuppick', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d || !d.ok){
+        setBkBusy(false);
+        toast(T(d && d.err === 'busy' ? 'apkErrBusy' : 'apkErrPicker'));
+      }
+    })
+    .catch(function(){
+      setBkBusy(false);
+      toast(T('apkErrPicker'));
+    });
+}
+
+window.__onBackupDir = function(d){
+  setBkBusy(false);
+  if (!d || d.cancelled) return;
+  if (d.ok){
+    applyBkDirState(d);
+    toast(T2('bkDirUpdated', {d: d.dir || ''}));
+  } else {
+    toast(T('bkSaveFail'));
+  }
+};
+
+window.__onBackupPicked = function(d){
+  setBkBusy(false);
+  if (!d || d.cancelled) return;
+  if (!d.ok){
+    var em = d.err === 'too_large' ? T('bkTooLarge') : T('bkBadFile');
+    renderBkStat('err', em, d.file || '');
+    toast(em);
+    return;
+  }
+  var appByPkg = {};
+  for (var i = 0; i < apps.length; i++) appByPkg[apps[i].pkg] = apps[i];
+
+  var inA = d.archived || [];
+  var inR = d.restricted || [];
+  var toFreeze = [], ea = 0, ma = 0, redlineWarn = 0;
+  for (var j = 0; j < inA.length; j++){
+    var p = inA[j];
+    var a = appByPkg[p];
+    if (!a){ ma++; continue; }
+    if (a.frozen){ ea++; continue; }
+    toFreeze.push(p);
+    if (a.safety === 'u') redlineWarn++;
+  }
+  var toRestrict = [], er = 0, mr = 0;
+  for (var k = 0; k < inR.length; k++){
+    var p2 = inR[k];
+    var a2 = appByPkg[p2];
+    if (!a2){ mr++; continue; }
+    if (a2.restricted){ er++; continue; }
+    toRestrict.push(p2);
+  }
+
+  if (!toFreeze.length && !toRestrict.length){
+    var noMsg = T('bkNothingToDo');
+    renderBkStat('ok', noMsg, d.file || '');
+    toast(noMsg);
+    return;
+  }
+
+  var metaParts = [];
+  if (d.exported_at) metaParts.push(d.exported_at);
+  if (d.device) metaParts.push(d.device);
+  var metaStr = metaParts.length ? (' (' + metaParts.join(' · ') + ')') : '';
+  var warnStr = redlineWarn > 0 ? T2('bkRedlineWarn', {u: redlineWarn}) : '';
+  var bodyText = T2('bkConfirmBody', {
+    f: escHtml(d.file || 'backup.json'),
+    meta: escHtml(metaStr),
+    ta: inA.length, na: toFreeze.length, ea: ea, ma: ma,
+    tr: inR.length, nr: toRestrict.length, er: er, mr: mr,
+    warn: escHtml(warnStr)
+  });
+
+  showChoice(T('bkConfirmTitle'), bodyText, [
+    {label: T('bkRestoreGo'), cb: function(){ runBackupRestore(toFreeze, toRestrict, d.file || ''); }},
+    {label: T('cancel'), cb: function(){}}
+  ]);
+};
+
+function runBackupRestore(toFreeze, toRestrict, fileName){
+  if (bkBusy) return;
+  setBkBusy(true);
+  renderBkStat('', T('bkRestoring'), fileName);
+  fetch('/api/backuprestore', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({archived: toFreeze, restricted: toRestrict})
+  }).then(function(r){ return r.json(); })
+    .then(function(d){
+      setBkBusy(false);
+      if (!d || !d.ok){
+        var em = (d && (d.err === 'offline' || d.err === 'unauthorized'))
+            ? T('bkRestoreOffline') : T('bkRestoreFail');
+        renderBkStat('err', em, (d && d.msg) || '');
+        toast(em);
+        return;
+      }
+      var hasFail = (d.freeze_fail || 0) > 0 || (d.restrict_fail || 0) > 0;
+      var msg = hasFail
+          ? T2('bkRestoreFailPart', {fa: d.freeze_ok || 0, ff: d.freeze_fail || 0,
+                                     ra: d.restrict_ok || 0, rf: d.restrict_fail || 0})
+          : T2('bkRestoreDone', {fa: d.freeze_ok || 0, ra: d.restrict_ok || 0});
+      renderBkStat(hasFail ? 'err' : 'ok', msg, fileName);
+      toast(msg);
+      loadHistory();
+      if (typeof load === 'function') load(true);
+    })
+    .catch(function(){
+      setBkBusy(false);
+      renderBkStat('err', T('bkRestoreFail'), '');
+      toast(T('bkRestoreFail'));
+    });
+}
 
 function openHistory(){
   document.getElementById('history').classList.add('show');
+  loadBackupState();
   loadHistory();
 }
 
@@ -3518,30 +3960,53 @@ function stateTag(a){
       : '<span class="tag">' + T('tagNormal') + '</span>');
 }
 
-/* 单行模板 */
-function rowHtml(a){
-  var on = keep.has(a.pkg);
-  var cls = 'li' + (a.frozen ? ' frozen' : (a.restricted ? ' restricted' : ''))
-          + (on ? ' on' : '');
-  var aotOn = aotDone.has(aotKey(a));
-  // 只有桌面能放图标的应用才给「定位」按钮；纯服务类应用没有启动入口。
-  // 索引建好之后再加一条：索引里没有这个应用名 = 桌面上没有它的图标
-  // （装了但没拖到桌面的，比如 阿里巴巴/1688），定位必然失败 —— 直接不显示按钮，
-  // 比让用户点一个注定找不到的按钮好。索引没建时仍然显示，点了会引导去建索引。
+/* 选中态：定位按钮自动变为「分享 APK」按钮（任意应用均可提取分享）；未选中态维持原有桌面定位按钮 */
+function rowActionBtnHtml(a, on){
+  if (on && HAS_BRIDGE){
+    return '<span class="share-apk-btn" data-share-apk="' + a.pkg + '" role="button" aria-label="share apk">'
+      + '<svg viewBox="0 0 24 24" aria-hidden="true">'
+      +   '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>'
+      +   '<line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>'
+      +   '<line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>'
+      + '</svg>'
+      + '</span>';
+  }
   var canLocate = a.launcher && (a.idx_ready ? !!a.in_index : true);
-  var locBtn = canLocate
+  return canLocate
       ? '<span class="loc-btn" data-loc="' + a.pkg + '" role="button" aria-label="locate">'
       +   '<svg viewBox="0 0 24 24" aria-hidden="true">'
       +     '<path d="M12 21.5c0 0-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z"/>'
       +   '</svg>'
       + '</span>'
       : '';
+}
+
+function syncRowActionBtn(li, pkg, on){
+  if (!li) return;
+  var a = null;
+  for (var i = 0; i < apps.length; i++){ if (apps[i].pkg === pkg){ a = apps[i]; break; } }
+  if (!a) return;
+  var old = li.querySelector('.loc-btn, .share-apk-btn');
+  if (old) old.remove();
+  var html = rowActionBtnHtml(a, on);
+  if (!html) return;
+  var nm = li.querySelector('.name .nm');
+  if (nm) nm.insertAdjacentHTML('afterend', html);
+}
+
+/* 单行模板 */
+function rowHtml(a){
+  var on = keep.has(a.pkg);
+  var cls = 'li' + (a.frozen ? ' frozen' : (a.restricted ? ' restricted' : ''))
+          + (on ? ' on' : '');
+  var aotOn = aotDone.has(aotKey(a));
+  var actBtn = rowActionBtnHtml(a, on);
   return '<li class="' + cls + '" data-pkg="' + a.pkg + '">'
        +  '<span class="chk">' + (on ? '✓' : '') + '</span>'
        +  '<div class="row-body">'
        +    '<div class="row-top">'
        +      '<div class="name"><span class="nm">' + a.label + '</span>'
-       +        locBtn
+       +        actBtn
        +        sysTag(a)
        +        safeTag(a)
        +      '</div>'
@@ -4175,7 +4640,7 @@ function applyData(d){
   // 历史面板可能比列表先打开（冷启动直接点开），那时 apps 还是空的，
   // 名字只能回落到包名。列表一到就补渲染一次，避免「历史里全是包名」的错觉。
   var his = document.getElementById('history');
-  if (his && his.classList.contains('show')) renderHistory(hisCache);
+  if (his && his.classList.contains('show')){ renderHistory(hisCache); updateBkCount(); }
   if (apps.length) idxReady = !!apps[0].idx_ready;
   idxPartial = !!(d && d.idx_partial);
   adbPort = (d && d.adb_tcp_port) || 5555;
@@ -4401,7 +4866,8 @@ document.getElementById('list').addEventListener('click', function(e){
   if (Date.now() - _chkDragSuppressClick < 320) return;
   if (e.target.closest('.aot-sw')) return;   // AOT 开关走单独的处理
   if (e.target.closest('.kill-x')) return;   // 清理按钮也走单独的处理
-  if (e.target.closest('.loc-btn')) return;  // 定位按钮：只定位，不勾选这个应用
+  if (e.target.closest('.loc-btn')) return;       // 定位按钮：只定位，不勾选这个应用
+  if (e.target.closest('.share-apk-btn')) return; // 分享 APK 按钮：只提取分享，不取消勾选
   if (e.target.closest('.proc-btn')) return; // 展开进程明细：不勾选
   if (e.target.closest('.proc-wrap')) return;// 进程面板内部的点击不勾选
   var sf = e.target.closest('.tag.sf');
@@ -4445,6 +4911,7 @@ var _chkDrag = {
       li.classList.add('drag-hit');
       var c = li.querySelector('.chk');
       if (c) c.textContent = on ? '✓' : '';
+      syncRowActionBtn(li, pkg, on);
     }
   }
   function liAtY(y){
@@ -4740,6 +5207,42 @@ var LOC_FORCE = 15000;
 /* 索引多久算过期。桌面经常变（装应用、拖图标、开关文件夹），
    超过这个时长就提示重建 —— 否则会一直用失效索引，定位慢得像没反应。 */
 var IDX_STALE_MS = 24 * 3600 * 1000;
+
+var shareApkBusy = false;
+document.getElementById('list').addEventListener('click', function(e){
+  var sbtn = e.target.closest('[data-share-apk]');
+  if (!sbtn) return;
+  if (shareApkBusy) return;
+  var pkg = sbtn.getAttribute('data-share-apk');
+  if (!pkg) return;
+  shareApkBusy = true;
+  sbtn.classList.add('busy');
+  toast(T('apkShareBusy'), 1600);
+  fetch('/api/shareapk', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({pkg: pkg, lang: lang() === 'en' ? 'en' : 'zh'})
+  }).then(function(r){ return r.json(); })
+    .then(function(d){
+      shareApkBusy = false;
+      sbtn.classList.remove('busy');
+      if (d && d.ok){
+        var sz = formatApkSize(d.bytes);
+        toast(d.split
+            ? T2('apkShareSplitOk', {c: d.splitCount || 2, n: d.name || '', s: sz})
+            : T2('apkShareOk', {n: d.name || '', s: sz}));
+      } else {
+        var ec = d && d.err;
+        toast(T(ec === 'not_found' ? 'apkShareNotFound'
+            : (ec === 'unreadable' ? 'apkShareUnreadable' : 'apkShareFail')));
+      }
+    })
+    .catch(function(){
+      shareApkBusy = false;
+      sbtn.classList.remove('busy');
+      toast(T('apkShareFail'));
+    });
+});
 
 document.getElementById('list').addEventListener('click', function(e){
   var btn = e.target.closest('[data-loc]');
@@ -5679,6 +6182,11 @@ document.getElementById('setRelay').onclick = openRelay;
 document.getElementById('relayClose').onclick = closeRelay;
 document.getElementById('apkPickBtn').onclick = pickLocalApk;
 document.getElementById('hisClose').onclick = closeHistory;
+document.getElementById('bkSaveBtn').onclick = doBackupSave;
+document.getElementById('bkShareBtn').onclick = doBackupShare;
+document.getElementById('bkImportBtn').onclick = doBackupPickImport;
+document.getElementById('bkDirBtn').onclick = doBackupChangeDir;
+document.getElementById('bkDirReset').onclick = doBackupResetDir;
 document.getElementById('hisClear').onclick = function(){
   askConfirm(T('hisClearAsk'), function(){
     fetch('/api/historyclear', {method:'POST'})
@@ -6322,9 +6830,9 @@ window.__onPower = function(watts, currentMa, voltageMv, charging, full, plugged
   updateBattery(lastBattery);
 };
 
-/* Termux 版没有 Java 桥，图标选择器与本地 SAF 安装无从落地，一并藏掉 */
+/* Termux 版没有 Java 桥，图标选择器与本地 SAF 安装/备份无从落地，一并藏掉 */
 if (!HAS_BRIDGE) {
-  ['iconSec', 'iconGrid', 'apkInstallBox'].forEach(function(id){
+  ['iconSec', 'iconGrid', 'apkInstallBox', 'hisBackupBox'].forEach(function(id){
     var el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });

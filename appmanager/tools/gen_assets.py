@@ -119,6 +119,13 @@ SHIM = r"""
     else if (path === '/api/setop') p = call('setop', (body.pkg || '') + '|' + (body.op || '') + '|' + (body.allow ? '1' : '0'));
     else if (path === '/api/appopssummary') p = call('appopssummary', '');
     else if (path === '/api/sharelog') p = call('sharelog', body.lang || 'zh');
+    else if (path === '/api/shareapk') p = call('shareapk', String(body.pkg || '') + '|' + String(body.lang || 'zh'));
+    else if (path === '/api/backupstate') p = call('backupstate', '');
+    else if (path === '/api/backupdir') p = call('backupdir', String(body.action || ''));
+    else if (path === '/api/backupsave') p = call('backupsave', JSON.stringify(body || {}));
+    else if (path === '/api/backupshare') p = call('backupshare', JSON.stringify(body || {}));
+    else if (path === '/api/backuppick') p = call('backuppick', '');
+    else if (path === '/api/backuprestore') p = call('backuprestore', JSON.stringify(body || {}));
     else p = Promise.resolve({});
     return p.then(function(d){
       return { ok: true, json: function(){ return Promise.resolve(d); } };
