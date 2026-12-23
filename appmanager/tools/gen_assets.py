@@ -95,6 +95,7 @@ SHIM = r"""
     else if (path === '/api/history') p = call('history', '');
     else if (path === '/api/relaylist') p = call('relaylist', '');
     else if (path === '/api/relayset') p = call('relayset', String((body.pkg || '') + '|' + (body.on ? '1' : '0')));
+    else if (path === '/api/pickapk') p = call('pickapk', '');
     else if (path === '/api/update') p = call('update', '');
     else if (path === '/api/notice') p = call('notice', '');
     else if (path === '/api/design') p = call('design', String(body.mah || 0));

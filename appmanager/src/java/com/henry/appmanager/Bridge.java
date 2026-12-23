@@ -3783,6 +3783,416 @@ public class Bridge {
         }
     }
 
+    private static final String LOCAL_APK_TMP = "/data/local/tmp/mineapp_local_install.apk";
+    private static final java.util.concurrent.atomic.AtomicBoolean LOCAL_APK_BUSY =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final ExecutorService localInstallExec = Executors.newSingleThreadExecutor();
+
+    static boolean isLocalApkInstalling() {
+        return LOCAL_APK_BUSY.get();
+    }
+
+    private MainActivity hostActivity() {
+        android.content.Context ctx = web == null ? null : web.getContext();
+        while (ctx instanceof android.content.ContextWrapper) {
+            if (ctx instanceof MainActivity) return (MainActivity) ctx;
+            ctx = ((android.content.ContextWrapper) ctx).getBaseContext();
+        }
+        return (ctx instanceof MainActivity) ? (MainActivity) ctx : null;
+    }
+
+    private void pushApkInstall(final JSONObject payload) {
+        if (payload == null) return;
+        final WebView w = (LIVE_WEB != null && LIVE_WEB.get() != null) ? LIVE_WEB.get() : web;
+        if (w == null) return;
+        final String quoted = JSONObject.quote(payload.toString());
+        main.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    w.evaluateJavascript(
+                            "window.__onApkInstall&&window.__onApkInstall(JSON.parse(" + quoted + "))",
+                            null);
+                } catch (Throwable ignored) { }
+            }
+        });
+    }
+
+    /** 打开系统文件选择器，选取本机 .apk / .apk.1 后通过 ADB / Shell 命令直接安装。 */
+    @JavascriptInterface
+    public void pickapk(final int id, final String arg) {
+        if (LOCAL_APK_BUSY.get()) {
+            replyNow(id, "{\"ok\":false,\"err\":\"busy\"}");
+            return;
+        }
+        localInstallExec.execute(new Runnable() {
+            @Override public void run() {
+                JSONObject o = new JSONObject();
+                try {
+                    String st = service.state();
+                    if (!"ok".equals(st)) {
+                        o.put("ok", false);
+                        o.put("err", "unauthorized".equals(st) ? "unauthorized" : "offline");
+                        o.put("state", st);
+                        replyNow(id, o.toString());
+                        return;
+                    }
+                    final MainActivity act = hostActivity();
+                    if (act == null || act.isFinishing()) {
+                        o.put("ok", false);
+                        o.put("err", "no_activity");
+                        replyNow(id, o.toString());
+                        return;
+                    }
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            JSONObject r = new JSONObject();
+                            try {
+                                boolean opened = act.openApkPicker();
+                                r.put("ok", opened);
+                                if (opened) r.put("picking", true);
+                                else r.put("err", "no_picker");
+                            } catch (Throwable e) {
+                                try {
+                                    r.put("ok", false);
+                                    r.put("err", "no_picker");
+                                } catch (Exception ignored) { }
+                            }
+                            replyNow(id, r.toString());
+                        }
+                    });
+                } catch (Throwable e) {
+                    try {
+                        o.put("ok", false);
+                        o.put("err", "error");
+                        o.put("msg", String.valueOf(e.getMessage()));
+                    } catch (Exception ignored) { }
+                    replyNow(id, o.toString());
+                }
+            }
+        });
+    }
+
+    /** 接收 MainActivity.onActivityResult 选中的文件 Uri，在独立线程完成校验与 ADB 安装。 */
+    void onApkPicked(final android.net.Uri uri) {
+        if (uri == null) {
+            JSONObject c = new JSONObject();
+            try { c.put("phase", "cancelled"); } catch (Exception ignored) { }
+            pushApkInstall(c);
+            return;
+        }
+        if (!LOCAL_APK_BUSY.compareAndSet(false, true)) {
+            JSONObject b = new JSONObject();
+            try { b.put("phase", "fail"); b.put("err", "busy"); } catch (Exception ignored) { }
+            pushApkInstall(b);
+            return;
+        }
+        localInstallExec.execute(new Runnable() {
+            @Override public void run() {
+                runLocalApkInstall(uri);
+            }
+        });
+    }
+
+    private static String queryDisplayName(android.content.Context ctx, android.net.Uri uri) {
+        String name = null;
+        android.database.Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME},
+                    null, null, null);
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                name = c.getString(0);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) { }
+        }
+        if (name == null || name.trim().isEmpty()) {
+            String seg = uri.getLastPathSegment();
+            if (seg != null) {
+                int slash = Math.max(seg.lastIndexOf('/'), seg.lastIndexOf(':'));
+                name = slash >= 0 ? seg.substring(slash + 1) : seg;
+            }
+        }
+        return name == null ? "" : name.trim();
+    }
+
+    private static long queryFileSize(android.content.Context ctx, android.net.Uri uri) {
+        android.database.Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.SIZE},
+                    null, null, null);
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                return c.getLong(0);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) { }
+        }
+        return -1L;
+    }
+
+    private static boolean isSupportedApkName(String name) {
+        if (name == null || name.isEmpty()) return true;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".apk") || lower.endsWith(".apk.1");
+    }
+
+    private static String classifyPmInstallError(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "timeout";
+        if (raw.contains("INSTALL_FAILED_USER_RESTRICTED")) return "restricted";
+        if (raw.contains("INSTALL_FAILED_VERSION_DOWNGRADE")) return "downgrade";
+        if (raw.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+                || raw.contains("INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES")) return "incompatible";
+        if (raw.contains("INSTALL_FAILED_NO_MATCHING_ABIS")) return "abi";
+        if (raw.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE")) return "storage";
+        if (raw.contains("INSTALL_FAILED_OLDER_SDK")
+                || raw.contains("INSTALL_FAILED_NEWER_SDK")
+                || raw.contains("INSTALL_FAILED_DEPRECATED_SDK_VERSION")) return "sdk";
+        if (raw.contains("INSTALL_FAILED_TEST_ONLY")) return "test_only";
+        if (raw.contains("INSTALL_PARSE_FAILED_")
+                || raw.contains("INSTALL_FAILED_INVALID_APK")) return "invalid_apk";
+        if (raw.contains("SecurityException") || raw.contains("Permission Denial")) return "denied";
+        return "pm_fail";
+    }
+
+    private static String extractPmFailureToken(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        int idx = t.indexOf("Failure [");
+        if (idx >= 0) {
+            int end = t.indexOf(']', idx);
+            if (end > idx) return t.substring(idx, Math.min(t.length(), end + 1));
+        }
+        if (t.length() > 180) t = t.substring(0, 180) + "…";
+        return t;
+    }
+
+    private void runLocalApkInstall(android.net.Uri uri) {
+        java.io.File staged = null;
+        boolean copiedToTmp = false;
+        boolean selfUpgrade = false;
+        String displayName = "";
+        String pkgName = "";
+        String appLabel = "";
+        String verName = "";
+        long totalBytes = 0L;
+        try {
+            android.content.Context ctx = web == null ? null : web.getContext();
+            if (ctx == null) {
+                emitApkFail("no_context", "", "", "", "", "", 0L);
+                return;
+            }
+            displayName = queryDisplayName(ctx, uri);
+            long expectedSize = queryFileSize(ctx, uri);
+            if (!isSupportedApkName(displayName)) {
+                emitApkFail("bad_ext", displayName, "", "", "", "", Math.max(0L, expectedSize));
+                return;
+            }
+
+            // 1) 阶段一：流式拷贝到应用外部目录并校验 ZIP 头与 AndroidManifest.xml
+            emitApkPhase("reading", displayName, "", "", "", Math.max(0L, expectedSize));
+            java.io.File dir = ctx.getExternalFilesDir(null);
+            if (dir == null) dir = ctx.getExternalCacheDir();
+            if (dir == null) {
+                emitApkFail("storage_unavail", displayName, "", "", "", "", 0L);
+                return;
+            }
+            if (!dir.exists()) dir.mkdirs();
+            staged = new java.io.File(dir, "local_install.apk");
+            if (staged.exists()) staged.delete();
+
+            java.io.InputStream in = null;
+            java.io.FileOutputStream out = null;
+            try {
+                in = ctx.getContentResolver().openInputStream(uri);
+                if (in == null) {
+                    emitApkFail("read_fail", displayName, "", "", "", "", 0L);
+                    return;
+                }
+                out = new java.io.FileOutputStream(staged);
+                byte[] buf = new byte[65536];
+                byte[] hdr = new byte[4];
+                int hdrLen = 0;
+                int r;
+                while ((r = in.read(buf)) > 0) {
+                    if (hdrLen < 4) {
+                        int take = Math.min(4 - hdrLen, r);
+                        System.arraycopy(buf, 0, hdr, hdrLen, take);
+                        hdrLen += take;
+                        if (hdrLen == 4
+                                && !(hdr[0] == 0x50 && hdr[1] == 0x4B
+                                     && hdr[2] == 0x03 && hdr[3] == 0x04)) {
+                            emitApkFail("not_apk", displayName, "", "", "", "", 0L);
+                            return;
+                        }
+                    }
+                    out.write(buf, 0, r);
+                    totalBytes += r;
+                }
+                out.flush();
+            } finally {
+                if (out != null) try { out.close(); } catch (Throwable ignored) { }
+                if (in != null) try { in.close(); } catch (Throwable ignored) { }
+            }
+
+            if (totalBytes < 64) {
+                emitApkFail("not_apk", displayName, "", "", "", "", totalBytes);
+                return;
+            }
+
+            // 验证安装包内存在 AndroidManifest.xml，提前拦截普通 zip / 损坏文件
+            java.util.zip.ZipFile zf = null;
+            try {
+                zf = new java.util.zip.ZipFile(staged);
+                if (zf.getEntry("AndroidManifest.xml") == null) {
+                    emitApkFail("not_apk", displayName, "", "", "", "", totalBytes);
+                    return;
+                }
+            } catch (Throwable ze) {
+                emitApkFail("not_apk", displayName, "", "", "", "", totalBytes);
+                return;
+            } finally {
+                if (zf != null) try { zf.close(); } catch (Throwable ignored) { }
+            }
+
+            // 尽力解析包名 / 应用名 / 版本号用于展示（解析失败不阻断 pm install）
+            try {
+                android.content.pm.PackageManager pm = ctx.getPackageManager();
+                android.content.pm.PackageInfo pi =
+                        pm.getPackageArchiveInfo(staged.getAbsolutePath(), 0);
+                if (pi != null) {
+                    pkgName = pi.packageName == null ? "" : pi.packageName;
+                    verName = pi.versionName == null ? "" : pi.versionName;
+                    if (pi.applicationInfo != null) {
+                        pi.applicationInfo.sourceDir = staged.getAbsolutePath();
+                        pi.applicationInfo.publicSourceDir = staged.getAbsolutePath();
+                        CharSequence lb = pm.getApplicationLabel(pi.applicationInfo);
+                        if (lb != null) appLabel = lb.toString();
+                    }
+                }
+            } catch (Throwable ignored) { }
+
+            selfUpgrade = !pkgName.isEmpty() && pkgName.equals(ctx.getPackageName());
+
+            // 2) 阶段二：拷贝至 /data/local/tmp/mineapp_local_install.apk（强制 .apk 后缀兼容 .apk.1）
+            emitApkPhase("installing", displayName, appLabel, pkgName, verName, totalBytes);
+            String st = service.state();
+            if (!"ok".equals(st)) {
+                emitApkFail("unauthorized".equals(st) ? "unauthorized" : "offline",
+                        displayName, appLabel, pkgName, verName, "", totalBytes);
+                return;
+            }
+
+            String stagedPath = staged.getAbsolutePath();
+            String cpCmd = "cp '" + stagedPath.replace("'", "'\\''") + "' " + LOCAL_APK_TMP
+                    + " 2>&1 && echo __CP_OK__";
+            String cpRes = service.shellOrThrow(cpCmd, 60000);
+            if (cpRes == null || !cpRes.contains("__CP_OK__")) {
+                emitApkFail("stage_fail", displayName, appLabel, pkgName, verName,
+                        extractPmFailureToken(cpRes), totalBytes);
+                return;
+            }
+            copiedToTmp = true;
+            // 拷贝进 /data/local/tmp 后立即释放外部副本，避免大 APK 安装期双倍占空间
+            try { staged.delete(); } catch (Throwable ignored) { }
+
+            // 3) 阶段三：执行 pm install -r（不带 -g，避免 HyperOS 4 shell UID 2000 报权限异常）
+            String res;
+            if (selfUpgrade) {
+                String myPkg = ctx.getPackageName();
+                String relaunch = "(setsid sh -c '"
+                        + "for i in $(seq 1 150); do "
+                        + "pidof " + myPkg + " >/dev/null 2>&1 || break; "
+                        + "sleep 0.1; done; "
+                        + "for i in $(seq 1 20); do "
+                        + "am start --activity-single-top -n " + myPkg + "/" + MAIN_ACT_CLASS + " >/dev/null 2>&1; "
+                        + "sleep 0.3; "
+                        + "dumpsys activity activities 2>/dev/null | grep -q \"topResumedActivity.*" + myPkg + "\" && exit 0; "
+                        + "sleep 0.2; done' >/dev/null 2>&1 &)";
+                res = service.shellOrThrow(relaunch
+                        + " ; pm install -r " + LOCAL_APK_TMP + " 2>&1"
+                        + " ; rm -f " + LOCAL_APK_TMP, INSTALL_TIMEOUT);
+                copiedToTmp = false;
+            } else {
+                res = service.shellOrThrow("pm install -r " + LOCAL_APK_TMP + " 2>&1", INSTALL_TIMEOUT);
+                // Android 14+ 遇到老旧 targetSdk (<23) 安装包被系统拦截时自动带绕过参数重试一次
+                if (android.os.Build.VERSION.SDK_INT >= 34
+                        && res != null
+                        && res.contains("INSTALL_FAILED_DEPRECATED_SDK_VERSION")) {
+                    res = service.shellOrThrow(
+                            "pm install -r --bypass-low-target-sdk-block " + LOCAL_APK_TMP + " 2>&1",
+                            INSTALL_TIMEOUT);
+                }
+            }
+
+            boolean ok = res != null && res.contains("Success") && !res.contains("Failure");
+            if (ok) {
+                JSONObject done = new JSONObject();
+                done.put("phase", "done");
+                done.put("ok", true);
+                done.put("file", displayName);
+                done.put("label", appLabel);
+                done.put("pkg", pkgName);
+                done.put("ver", verName);
+                done.put("bytes", totalBytes);
+                done.put("self", selfUpgrade);
+                pushApkInstall(done);
+            } else {
+                String errCode = classifyPmInstallError(res);
+                emitApkFail(errCode, displayName, appLabel, pkgName, verName,
+                        extractPmFailureToken(res), totalBytes);
+            }
+        } catch (AdbClient.AuthPendingException e) {
+            emitApkFail("unauthorized", displayName, appLabel, pkgName, verName, "", totalBytes);
+        } catch (java.net.SocketTimeoutException e) {
+            emitApkFail("timeout", displayName, appLabel, pkgName, verName, "", totalBytes);
+        } catch (Throwable e) {
+            android.util.Log.w("Bridge", "本机 APK 安装异常: " + e, e);
+            emitApkFail("error", displayName, appLabel, pkgName, verName,
+                    String.valueOf(e.getMessage()), totalBytes);
+        } finally {
+            if (staged != null && staged.exists()) {
+                try { staged.delete(); } catch (Throwable ignored) { }
+            }
+            if (copiedToTmp) {
+                try { service.shellQuick("rm -f " + LOCAL_APK_TMP, 10000); } catch (Throwable ignored) { }
+            }
+            LOCAL_APK_BUSY.set(false);
+        }
+    }
+
+    private void emitApkPhase(String phase, String file, String label, String pkg, String ver, long bytes) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("phase", phase);
+            o.put("file", file == null ? "" : file);
+            o.put("label", label == null ? "" : label);
+            o.put("pkg", pkg == null ? "" : pkg);
+            o.put("ver", ver == null ? "" : ver);
+            o.put("bytes", bytes);
+            pushApkInstall(o);
+        } catch (Exception ignored) { }
+    }
+
+    private void emitApkFail(String err, String file, String label, String pkg, String ver,
+                             String detail, long bytes) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("phase", "fail");
+            o.put("ok", false);
+            o.put("err", err == null ? "error" : err);
+            o.put("file", file == null ? "" : file);
+            o.put("label", label == null ? "" : label);
+            o.put("pkg", pkg == null ? "" : pkg);
+            o.put("ver", ver == null ? "" : ver);
+            o.put("detail", detail == null ? "" : detail);
+            o.put("bytes", bytes);
+            pushApkInstall(o);
+        } catch (Exception ignored) { }
+    }
+
     /** 授权 / 取消授权，arg = "包名|1" 或 "包名|0" */
     @JavascriptInterface
     public void relayset(int id, String arg) {
@@ -4965,5 +5375,6 @@ public class Bridge {
         worker.shutdownNow();
         heavy.shutdownNow();
         diagExec.shutdownNow();
+        localInstallExec.shutdown();
     }
 }

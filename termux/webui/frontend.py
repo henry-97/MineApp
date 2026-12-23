@@ -188,6 +188,29 @@ background:var(--card);border:0.5px solid var(--line);font-size:18px;color:var(-
 /* 操作历史列表 */
 .his-item{padding:10px 0;border-bottom:0.5px solid var(--line)}
 .his-item:last-child{border-bottom:0}
+/* 本机 APK / .apk.1 通过 ADB 直接安装卡片 */
+.apk-card{background:var(--card);border:0.5px solid var(--line);border-radius:12px;
+padding:12px 14px;margin:6px 0 14px}
+.apk-title{font-size:14.5px;font-weight:600;color:var(--ink)}
+.apk-sub{font-size:11.5px;color:var(--ink3);line-height:1.55;margin-top:4px}
+.apk-btn{width:100%;margin-top:10px;min-height:38px;padding:8px 14px;border-radius:10px;
+background:#0f6e56;color:#fff;border:0;font-size:14px;font-weight:600;
+display:flex;align-items:center;justify-content:center;gap:7px}
+.apk-btn:active{opacity:.86}
+.apk-btn:disabled{opacity:.55}
+.apk-stat{margin-top:10px;padding:9px 11px;border-radius:9px;font-size:12px;line-height:1.5;
+background:var(--bg);border:0.5px solid var(--line);color:var(--ink2);word-break:break-word}
+.apk-stat.ok{background:var(--greenbg);border-color:rgba(59,109,17,.25);color:var(--green)}
+.apk-stat.err{background:var(--redbg);border-color:rgba(163,45,45,.28);color:var(--red)}
+html.dark .apk-stat.ok{border-color:#3d5728;color:#9ad16d}
+html.dark .apk-stat.err{border-color:#6b3030;color:#f28b82}
+.apk-stat-t{font-weight:600;font-size:12.5px}
+.apk-stat-m{font-size:11.5px;opacity:.88;margin-top:2px;font-family:ui-monospace,monospace}
+.apk-stat-d{font-size:11px;opacity:.82;margin-top:3px;font-family:ui-monospace,monospace}
+.relay-sec{display:flex;align-items:baseline;gap:8px;padding:4px 0 6px;border-bottom:0.5px solid var(--line)}
+.relay-sec-t{font-size:13px;font-weight:600;color:var(--ink2);flex:none}
+.relay-sec-s{font-size:11.5px;color:var(--ink3);flex:1;min-width:0;overflow:hidden;
+text-overflow:ellipsis;white-space:nowrap}
 /* 授权列表：一行一个应用 + 右侧开关 */
 .relay-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:0.5px solid var(--line)}
 .relay-row:last-child{border-bottom:0}
@@ -824,13 +847,24 @@ padding-top:10px;border-top:0.5px solid var(--line)}
 </div>
 <div id="relay" class="sheet">
   <div class="sheet-hd">
-    <h2 data-t="relayTitle">应用授权</h2>
-    <span data-t="relayNote"
-          style="margin-left:8px;flex:1;min-width:0;font-size:11.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">授权允许其他应用使用 MineApp</span>
-    <button class="close" id="relayClose" style="margin-left:12px">×</button>
+    <h2 data-t="relayTitle">应用安装与授权</h2>
+    <button class="close" id="relayClose" style="margin-left:auto">×</button>
   </div>
   <div class="sheet-body">
-    <div id="relayList" style="margin-top:6px"></div>
+    <div class="apk-card" id="apkInstallBox">
+      <div class="apk-title" data-t="apkInstTitle">ADB 安装本地安装包</div>
+      <div class="apk-sub" data-t="apkInstDesc">选择本机 .apk 或 .apk.1 文件通过 ADB 命令直接安装，可避免部分系统拦截非官方来源应用。</div>
+      <button class="apk-btn" id="apkPickBtn" type="button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+        <span id="apkPickTxt" data-t="apkPickBtn">选择文件（.apk / .apk.1）</span>
+      </button>
+      <div class="apk-stat" id="apkInstallStat" style="display:none"></div>
+    </div>
+    <div class="relay-sec">
+      <span class="relay-sec-t" data-t="relaySecTitle">应用授权</span>
+      <span class="relay-sec-s" data-t="relayNote">授权允许其他应用使用 MineApp</span>
+    </div>
+    <div id="relayList" style="margin-top:4px"></div>
   </div>
 </div>
 <!-- 规则与权限浏览页：从设置页顶部图标进入；点 ⓘ 展开更新与说明，顶栏「规则|权限」切换 -->
@@ -1145,11 +1179,39 @@ var I18N = {
     rtName: '实时调度 RT', tempLimit: '温度限制阈值', bootMode: '开机默认模式', governor: 'CPU 调度器',
     settings: '设置', secName: '应用名称', secTheme: '主题', secLang: '语言',
     hisTitle: '操作历史', hisLimitLb: '保存条数',
-    relayTitle: '应用授权', nameAuto: '自动',
+    relayTitle: '应用安装与授权', nameAuto: '自动',
+    relaySecTitle: '应用授权',
     relayNote: '授权允许其他应用使用 MineApp',
     relayEmpty: '还没有授权任何应用',
     relayOn: '已授权', relayOff: '已取消授权', relayFail: '授权失败',
     relayNoSig: '读不到该应用的签名，无法授权',
+    apkInstTitle: 'ADB 安装本地安装包',
+    apkInstDesc: '选择本机 .apk 或 .apk.1 文件通过 ADB 命令直接安装，可避免部分系统拦截非官方来源应用。',
+    apkPickBtn: '选择文件（.apk / .apk.1）',
+    apkPicking: '正在打开文件选择器…',
+    apkReading: '正在校验安装包…',
+    apkInstalling: '正在通过 ADB 安装…',
+    apkOk: '安装成功',
+    apkOkSelf: '安装完成，应用即将重启',
+    apkErrOffline: '调试通道未连接，请先连接本地 ADB / 调试通道后再安装',
+    apkErrUnauth: '本地 ADB 尚未授权，请在系统授权弹窗点击允许后再试',
+    apkErrBusy: '已有安装任务正在进行，请稍候',
+    apkErrPicker: '未能打开系统文件选择器',
+    apkErrExt: '仅支持 .apk 或 .apk.1 格式的安装包',
+    apkErrNotApk: '所选文件不是有效的 Android 安装包（缺少清单或文件损坏）',
+    apkErrRead: '读取所选文件失败，请重新选择',
+    apkErrStage: '写入临时目录失败，请检查存储空间与调试通道',
+    apkErrRestricted: '系统拦截了 ADB 安装：请在开发者选项开启「USB 安装」后重试',
+    apkErrDowngrade: '已安装更高版本，请先卸载旧版后再安装',
+    apkErrIncompat: '签名与已安装版本不一致，请先卸载旧版再安装',
+    apkErrAbi: '安装包架构（ABI）与当前设备不兼容',
+    apkErrStorage: '设备存储空间不足，无法完成安装',
+    apkErrSdk: '安装包要求的 Android 版本与当前系统不兼容',
+    apkErrTestOnly: '该安装包为测试包（testOnly），系统拒绝普通安装',
+    apkErrInvalid: '安装包解析失败，文件可能损坏或不完整',
+    apkErrDenied: '当前调试通道权限受限，请检查开发者选项设置',
+    apkErrTimeout: '安装超时或系统确认弹窗未通过，请重试',
+    apkErrGeneric: '安装失败',
     hisLimitNote: '0=不保存，最大值10000',
     hisEmpty: '还没有操作记录', hisClear: '清空',
     hisClearAsk: '确定清空全部操作记录？此操作不可撤销。',
@@ -1503,11 +1565,39 @@ var I18N = {
     rtName: 'Real-time scheduling', tempLimit: 'Temperature limits', bootMode: 'Default boot mode', governor: 'CPU governor',
     settings: 'Settings', secName: 'App name', secTheme: 'Theme', secLang: 'Language',
     hisTitle: 'Operation history', hisLimitLb: 'Keep entries',
-    relayTitle: 'App authorization', nameAuto: 'Auto',
+    relayTitle: 'App install & authorization', nameAuto: 'Auto',
+    relaySecTitle: 'App authorization',
     relayNote: 'Allow other apps to use MineApp',
     relayEmpty: 'No app authorized yet',
     relayOn: 'Authorized', relayOff: 'Authorization removed', relayFail: 'Authorization failed',
     relayNoSig: 'Cannot read this app\'s signature, authorization refused',
+    apkInstTitle: 'Install local APK via ADB',
+    apkInstDesc: 'Pick a local .apk or .apk.1 file to install directly via ADB, bypassing ROM sideload restrictions.',
+    apkPickBtn: 'Choose file (.apk / .apk.1)',
+    apkPicking: 'Opening file picker…',
+    apkReading: 'Validating package…',
+    apkInstalling: 'Installing via ADB…',
+    apkOk: 'Installed successfully',
+    apkOkSelf: 'Installed — app will restart',
+    apkErrOffline: 'ADB / shell channel is disconnected — connect first',
+    apkErrUnauth: 'Local ADB is unauthorized — allow debugging first',
+    apkErrBusy: 'Another installation is already running',
+    apkErrPicker: 'Could not open the system file picker',
+    apkErrExt: 'Only .apk and .apk.1 package files are supported',
+    apkErrNotApk: 'Not a valid Android APK (corrupted or missing AndroidManifest.xml)',
+    apkErrRead: 'Failed to read the selected file',
+    apkErrStage: 'Failed to stage APK to /data/local/tmp',
+    apkErrRestricted: 'Blocked by ROM: enable "Install via USB" in Developer options and retry',
+    apkErrDowngrade: 'A newer version is already installed — uninstall it first',
+    apkErrIncompat: 'Signature mismatch with installed app — uninstall it first',
+    apkErrAbi: 'APK native architecture (ABI) is incompatible with this device',
+    apkErrStorage: 'Not enough storage space to install',
+    apkErrSdk: 'APK Android SDK version is incompatible with this device',
+    apkErrTestOnly: 'This APK is marked testOnly and rejected by pm install',
+    apkErrInvalid: 'Failed to parse APK — file may be damaged or incomplete',
+    apkErrDenied: 'Install permission denied by the current shell channel',
+    apkErrTimeout: 'Install timed out or a system prompt was missed',
+    apkErrGeneric: 'Installation failed',
     hisLimitNote: '0=off, max 10000',
     hisEmpty: 'No operations recorded yet', hisClear: 'Clear',
     hisClearAsk: 'Clear all operation history? This cannot be undone.',
@@ -2207,13 +2297,137 @@ function closeSettings(){
   if (st) st.classList.remove('show');
 }
 
-/* ---------- 应用授权（把 shell 能力借给第三方应用） ---------- */
+/* ---------- 应用安装与授权（本地 APK/.apk.1 ADB 安装 + 第三方 shell 授权） ---------- */
+
+var apkInstallBusy = false;
+
+function formatApkSize(bytes){
+  var n = Number(bytes || 0);
+  if (!n || n <= 0) return '';
+  if (n >= 1048576) return (n / 1048576).toFixed(n >= 10485760 ? 1 : 2) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+
+function setApkPickState(busy, labelText){
+  apkInstallBusy = !!busy;
+  var btn = document.getElementById('apkPickBtn');
+  var txt = document.getElementById('apkPickTxt');
+  if (btn) btn.disabled = apkInstallBusy;
+  if (txt) txt.textContent = labelText || T('apkPickBtn');
+}
+
+function apkMetaLine(d){
+  if (!d) return '';
+  var parts = [];
+  var title = d.label || d.file || '';
+  if (title){
+    if (d.ver) parts.push(title + ' v' + d.ver);
+    else parts.push(title);
+  }
+  if (d.pkg && d.pkg !== title) parts.push(d.pkg);
+  var sz = formatApkSize(d.bytes);
+  if (sz) parts.push(sz);
+  return parts.join(' · ');
+}
+
+function apkErrText(code){
+  var map = {
+    offline: 'apkErrOffline',
+    unauthorized: 'apkErrUnauth',
+    busy: 'apkErrBusy',
+    no_picker: 'apkErrPicker',
+    no_activity: 'apkErrPicker',
+    bad_ext: 'apkErrExt',
+    not_apk: 'apkErrNotApk',
+    read_fail: 'apkErrRead',
+    storage_unavail: 'apkErrStorage',
+    stage_fail: 'apkErrStage',
+    restricted: 'apkErrRestricted',
+    downgrade: 'apkErrDowngrade',
+    incompatible: 'apkErrIncompat',
+    abi: 'apkErrAbi',
+    storage: 'apkErrStorage',
+    sdk: 'apkErrSdk',
+    test_only: 'apkErrTestOnly',
+    invalid_apk: 'apkErrInvalid',
+    denied: 'apkErrDenied',
+    timeout: 'apkErrTimeout'
+  };
+  return T(map[code] || 'apkErrGeneric');
+}
+
+function renderApkStat(kind, title, meta, detail){
+  var box = document.getElementById('apkInstallStat');
+  if (!box) return;
+  box.className = 'apk-stat' + (kind ? ' ' + kind : '');
+  var html = '<div class="apk-stat-t">' + escHtml(title || '') + '</div>';
+  if (meta) html += '<div class="apk-stat-m">' + escHtml(meta) + '</div>';
+  if (detail) html += '<div class="apk-stat-d">' + escHtml(detail) + '</div>';
+  box.innerHTML = html;
+  box.style.display = 'block';
+}
+
+function pickLocalApk(){
+  if (apkInstallBusy) return;
+  setApkPickState(true, T('apkPicking'));
+  fetch('/api/pickapk', {method:'POST'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!d || !d.ok){
+        setApkPickState(false);
+        var msg = apkErrText(d && d.err);
+        renderApkStat('err', msg, '', (d && d.msg) || '');
+        toast(msg);
+      }
+    })
+    .catch(function(){
+      setApkPickState(false);
+      var msg = T('apkErrPicker');
+      renderApkStat('err', msg, '', '');
+      toast(msg);
+    });
+}
+
+window.__onApkInstall = function(d){
+  if (!d) return;
+  var ph = d.phase || '';
+  if (ph === 'cancelled'){
+    setApkPickState(false);
+    return;
+  }
+  if (ph === 'reading'){
+    setApkPickState(true, T('apkReading'));
+    renderApkStat('', T('apkReading'), apkMetaLine(d), '');
+    return;
+  }
+  if (ph === 'installing'){
+    setApkPickState(true, T('apkInstalling'));
+    renderApkStat('', T('apkInstalling'), apkMetaLine(d), '');
+    return;
+  }
+  if (ph === 'done'){
+    setApkPickState(false);
+    var okMsg = T(d.self ? 'apkOkSelf' : 'apkOk');
+    renderApkStat('ok', okMsg, apkMetaLine(d), '');
+    toast(okMsg);
+    if (!d.self && typeof load === 'function') load(true);
+    return;
+  }
+  if (ph === 'fail'){
+    setApkPickState(false);
+    var errMsg = apkErrText(d.err);
+    renderApkStat('err', errMsg, apkMetaLine(d), d.detail || '');
+    toast(errMsg);
+  }
+};
 
 /* 只渲染「主动申请过」的应用：后端给的就是这份名单，不再拿全量应用表来筛 */
 var relayItems = [];
 
 function openRelay(){
   document.getElementById('relay').classList.add('show');
+  if (!apkInstallBusy) setApkPickState(false);
   loadRelay();
 }
 
@@ -5463,6 +5677,7 @@ document.getElementById('rulesClose').onclick = closeRules;
 document.getElementById('setHistory').onclick = openHistory;
 document.getElementById('setRelay').onclick = openRelay;
 document.getElementById('relayClose').onclick = closeRelay;
+document.getElementById('apkPickBtn').onclick = pickLocalApk;
 document.getElementById('hisClose').onclick = closeHistory;
 document.getElementById('hisClear').onclick = function(){
   askConfirm(T('hisClearAsk'), function(){
@@ -6107,9 +6322,9 @@ window.__onPower = function(watts, currentMa, voltageMv, charging, full, plugged
   updateBattery(lastBattery);
 };
 
-/* Termux 版没有 Java 桥，图标选择器无从落地，整段（标题 + 展开 + 网格）一起藏掉 */
+/* Termux 版没有 Java 桥，图标选择器与本地 SAF 安装无从落地，一并藏掉 */
 if (!HAS_BRIDGE) {
-  ['iconSec', 'iconGrid'].forEach(function(id){
+  ['iconSec', 'iconGrid', 'apkInstallBox'].forEach(function(id){
     var el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });

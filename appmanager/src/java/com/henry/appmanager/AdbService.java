@@ -220,6 +220,7 @@ public class AdbService {
     private static final String[] PTY_BLOCK = {
             "dumpsys", "logcat", "ps -a", "ps -e", "pm list", "cat /proc",
             "df ", "du ", "ls -l", "cmd package compile", "pm compile",
+            "pm install", "cmd package install", "mineapp_local_install",
             "app_process"
     };
 
@@ -1194,6 +1195,11 @@ public class AdbService {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /** 带异常抛出的单次写命令入口（绝不重试），供本机 APK 安装区分断连/超时与 pm 输出。 */
+    String shellOrThrow(String cmd, int timeoutMs) throws Exception {
+        return sh(cmd, timeoutMs, false);
     }
 
     private String sh(String cmd) throws Exception {
