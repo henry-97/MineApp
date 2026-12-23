@@ -71,13 +71,19 @@ public class LaunchProxyActivity extends Activity {
         boolean alreadyTempAwake = ArchiveShortcut.isTempAwake(app, pkg);
         String restoredMode = null;
 
-        // 即便已在 temp_awake 名单里，若外部已将其重新禁用/卸载导致无法解析启动入口，
+        // 即便已在 temp_awake 名单里，若外部已将其重新禁用/卸载/暂停导致无法正常启动，
         // 仍重新走一遍 wakeTempArchived 确保点击快捷方式必然能拉起应用。
         boolean needWake = !alreadyTempAwake;
         if (alreadyTempAwake) {
             try {
-                if (app.getPackageManager().getLaunchIntentForPackage(pkg) == null) {
+                PackageManager pmCheck = app.getPackageManager();
+                if (pmCheck.getLaunchIntentForPackage(pkg) == null) {
                     needWake = true;
+                } else {
+                    android.content.pm.ApplicationInfo ai = pmCheck.getApplicationInfo(pkg, 0);
+                    if (ai != null && (ai.flags & android.content.pm.ApplicationInfo.FLAG_SUSPENDED) != 0) {
+                        needWake = true;
+                    }
                 }
             } catch (Throwable ignored) {
                 needWake = true;
@@ -91,7 +97,8 @@ public class LaunchProxyActivity extends Activity {
                 return;
             }
             if (ArchiveShortcut.MODE_DISABLE.equals(restoredMode)
-                    || ArchiveShortcut.MODE_UNINSTALL.equals(restoredMode)) {
+                    || ArchiveShortcut.MODE_UNINSTALL.equals(restoredMode)
+                    || ArchiveShortcut.MODE_SUSPEND.equals(restoredMode)) {
                 ArchiveShortcut.onTempLaunched(app, pkg, restoredMode);
             } else if (alreadyTempAwake) {
                 ArchiveShortcut.refreshTempLaunch(app, pkg);

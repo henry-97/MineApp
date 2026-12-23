@@ -47,3 +47,8 @@
 -keepclassmembers class * implements android.os.Parcelable {
     public static final android.os.Parcelable$Creator CREATOR;
 }
+
+# 5. L3 Binder 卸载入口（由 shell/Shizuku 通过 app_process 直接调用，不可混淆或裁剪）
+-keep public class com.henry.appmanager.BinderUninstaller {
+    public static void main(java.lang.String[]);
+}

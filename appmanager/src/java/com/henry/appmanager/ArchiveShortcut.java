@@ -85,6 +85,7 @@ public final class ArchiveShortcut {
 
     static final String MODE_DISABLE = "disable";
     static final String MODE_UNINSTALL = "uninstall";
+    static final String MODE_SUSPEND = "suspend";
     static final String EXTRA_PKG = "pkg";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -361,6 +362,12 @@ public final class ArchiveShortcut {
 
     // ---------- 持久化「临时唤醒名单」----------
 
+    private static String normalizeMode(String v) {
+        if (MODE_UNINSTALL.equals(v)) return MODE_UNINSTALL;
+        if (MODE_SUSPEND.equals(v)) return MODE_SUSPEND;
+        return MODE_DISABLE;
+    }
+
     private static Map<String, String> readTempMap(Context ctx) {
         Map<String, String> map = new HashMap<String, String>();
         if (ctx == null) return map;
@@ -374,7 +381,7 @@ public final class ArchiveShortcut {
                 String k = it.next();
                 String v = obj.optString(k, MODE_DISABLE);
                 if (k != null && !k.isEmpty()) {
-                    map.put(k, MODE_UNINSTALL.equals(v) ? MODE_UNINSTALL : MODE_DISABLE);
+                    map.put(k, normalizeMode(v));
                 }
             }
         } catch (Throwable ignored) { }
@@ -875,7 +882,7 @@ public final class ArchiveShortcut {
     static void onTempLaunched(Context ctx, String pkg, String mode) {
         if (ctx == null || pkg == null || pkg.isEmpty()) return;
         Context app = ctx.getApplicationContext();
-        String normMode = MODE_UNINSTALL.equals(mode) ? MODE_UNINSTALL : MODE_DISABLE;
+        String normMode = normalizeMode(mode);
         long now = SystemClock.elapsedRealtime();
 
         synchronized (LOCK) {

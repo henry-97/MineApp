@@ -108,6 +108,27 @@ fi
   -o "$BUILD/base_opt.apk" "$BUILD/base.apk"
 
 echo "== 3. javac =="
+# 仅编译期框架 stub（如 IPackageDeleteObserver2）：通过 javac -classpath 与 R8 --lib 提供类型，
+# 绝不打进 classes.dex，运行时直接解析系统 bootclasspath。
+CP_SEP=":"
+if command -v cygpath >/dev/null 2>&1; then
+  CP_SEP=";"
+fi
+R8_EXTRA_LIBS=()
+EXTRA_CP=""
+if [ -d "$BASE/src/java-compile-only" ]; then
+  find "$BASE/src/java-compile-only" -name "*.java" > "$BUILD/compile_only_sources.txt"
+  if [ -s "$BUILD/compile_only_sources.txt" ]; then
+    mkdir -p "$BUILD/compile_only_classes"
+    "$JAVAC" -source 8 -target 8 -encoding UTF-8 \
+      -bootclasspath "$PLATFORM" \
+      -d "$BUILD/compile_only_classes" \
+      @"$BUILD/compile_only_sources.txt"
+    EXTRA_CP="$BUILD/compile_only_classes"
+    R8_EXTRA_LIBS=(--lib "$BUILD/compile_only_classes")
+  fi
+fi
+
 # 剔除已废弃的跨包迁移类（Migrate / ApkPkg / ApkProvider）
 find "$BASE/src/java" -name "*.java" \
   | grep -v '/Migrate\.java$' \
@@ -122,12 +143,15 @@ if [ "$EDITION" = "main" ]; then
     | grep -v '/ShizukuShell\.java$' > "$BUILD/sources.base.txt"
   mv "$BUILD/sources.base.txt" "$BUILD/sources.txt"
   find "$BASE/src/java-stub" -name "*.java" >> "$BUILD/sources.txt"
+  if [ -n "$EXTRA_CP" ]; then
+    CP_ARGS=(-classpath "$EXTRA_CP")
+  fi
   echo "   classic build: Root/Shizuku stubbed; 0 Shizuku JARs; 0 native .so"
 else
   # 多通道版引入 Shizuku 客户端三件套（由 R8 树摇剔除未用类）
-  SHIZUKU_CP="$BASE/libs/shizuku-api.jar;$BASE/libs/shizuku-provider.jar;$BASE/libs/shizuku-aidl.jar"
-  if ! command -v cygpath >/dev/null 2>&1; then
-    SHIZUKU_CP="${SHIZUKU_CP//;/:}"
+  SHIZUKU_CP="$BASE/libs/shizuku-api.jar${CP_SEP}$BASE/libs/shizuku-provider.jar${CP_SEP}$BASE/libs/shizuku-aidl.jar"
+  if [ -n "$EXTRA_CP" ]; then
+    SHIZUKU_CP="${EXTRA_CP}${CP_SEP}${SHIZUKU_CP}"
   fi
   CP_ARGS=(-classpath "$SHIZUKU_CP")
   R8_EXTRA_JARS=("$BASE/libs/shizuku-api.jar" "$BASE/libs/shizuku-provider.jar" "$BASE/libs/shizuku-aidl.jar")
@@ -146,6 +170,7 @@ find "$BUILD/classes" -name "*.class" > "$BUILD/classlist.txt"
 "$JAVA" -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
   --release --min-api 26 \
   --lib "$PLATFORM" \
+  ${R8_EXTRA_LIBS[@]+"${R8_EXTRA_LIBS[@]}"} \
   --pg-conf "$BASE/proguard-rules.pro" \
   --pg-map-output "$BUILD/mapping-$EDITION.txt" \
   --output "$BUILD/dex" \

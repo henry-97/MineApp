@@ -1035,7 +1035,7 @@ var I18N = {
     memSel: '内存 <b>{u}G</b> ({p}%)',
     clearSel: '清空',
     picked: '已选',
-    tagArchived: '已归档', tagRestricted: '已限制', tagWhite: '白名单', tagSystem: '系统', tagNormal: '正常',
+    tagArchived: '已归档', tagSuspended: '已暂停', tagRestricted: '已限制', tagWhite: '白名单', tagSystem: '系统', tagNormal: '正常',
     milletNow: '当前名单 {n} 个',
     milletNote: '把应用加进系统的 doze / standby 白名单（MILLET_NO_RESTRICT_APP），系统不再按「长时间未使用」压制它的后台活动。注意：这不改变 MIUI 界面里的「省电策略」—— 那个开关是 powerkeeper 自己维护的另一套状态，需要到应用信息页单独设成「无限制」。',
     cfmMillet: '保存后白名单会从 {a} 个变成 {b} 个（整体覆盖），确定吗？',
@@ -1366,7 +1366,7 @@ var I18N = {
     cfmShortcutPerm: '系统拦截了桌面快捷方式创建，请先开启「桌面快捷方式」权限。\n\n是否立即前往本应用权限页开启？',
     tPickRestrict: '请先勾选要限制的应用',
     tPickUnrestrict: '请先勾选要解除限制的应用',
-    cfmArchive: '归档所选的 {n} 个应用？\n\n普通应用只做禁用，数据完整保留；\n系统应用无法禁用，会卸载当前用户的安装。系统分区里的副本仍在，恢复后相当于重新安装 —— 应用能回来，但数据会丢。',
+    cfmArchive: '归档所选的 {n} 个应用？\n\n普通应用优先禁用，数据完整保留；\n系统应用若无法禁用，会自动升级尝试当前用户卸载（可还原，但应用数据可能清除）；若仍受系统限制，则自动降级为「暂停归档」（图标变灰不可启动，数据保留，随时可还原）。',
     cfmRestrict: '将限制 {n} 个应用的后台运行。\n\n效果：切到后台后系统会限制其 CPU、网络与唤醒，但这些应用可能因此收不到消息通知。',
     cfmUnrestrict: '恢复 {n} 个应用的后台运行权限？',
     cfmRelease: '还原 {n} 个应用？',
@@ -1393,7 +1393,7 @@ var I18N = {
     memSel: 'RAM <b>{u}G</b> ({p}%)',
     clearSel: 'Clear',
     picked: 'Picked',
-    tagArchived: 'Archived', tagRestricted: 'Restricted', tagWhite: 'Allowlisted', tagSystem: 'System', tagNormal: 'Normal',
+    tagArchived: 'Archived', tagSuspended: 'Suspended', tagRestricted: 'Restricted', tagWhite: 'Allowlisted', tagSystem: 'System', tagNormal: 'Normal',
     milletNow: 'currently {n}',
     milletNote: 'Adds the app to the system doze / standby allowlist (MILLET_NO_RESTRICT_APP) so the OS stops throttling it as "unused". Note: this does NOT change the battery policy in MIUI\'s UI — that toggle is separate state kept by powerkeeper and has to be set to "No restrictions" on the app-info page.',
     cfmMillet: 'Saving replaces the allowlist: {a} → {b}. Continue?',
@@ -1723,7 +1723,7 @@ var I18N = {
     cfmShortcutPerm: 'Shortcut creation was blocked by the system. Please enable the "Home screen shortcuts" permission for Mine App.\n\nOpen app permission settings now?',
     tPickRestrict: 'Select apps to restrict first',
     tPickUnrestrict: 'Select apps to unrestrict first',
-    cfmArchive: 'Archive {n} selected apps?\n\nNormal apps are only disabled; their data is kept.\nSystem apps cannot be disabled, so the current user\'s install is uninstalled. The copy on the system partition remains, so restoring reinstalls it — the app comes back, but its data is gone.',
+    cfmArchive: 'Archive {n} selected apps?\n\nNormal apps are disabled first with data intact.\nIf a system app cannot be disabled, MineApp automatically escalates to per-user uninstall (restorable, but app data may be cleared); if still blocked by the OS, it falls back to suspending the app (icon greyed out, data kept, restorable anytime).',
     cfmRestrict: 'Restrict background activity for {n} apps?\n\nThe system will limit their CPU, network and wakeups in the background, so they may stop receiving notifications.',
     cfmUnrestrict: 'Restore background permission for {n} apps?',
     cfmRelease: 'Restore {n} apps?',
@@ -3291,9 +3291,9 @@ function openSafetyInfo(pkg, allowEx){
   }, 8500);
 })();
 
-/* 状态胶囊：固定放右下角，只有 正常 / 已限制 / 已归档 三种 */
+/* 状态胶囊：固定放右下角，显示 正常 / 已限制 / 已归档（或已暂停） */
 function stateTag(a){
-  return a.frozen ? '<span class="tag f">' + T('tagArchived') + '</span>'
+  return a.frozen ? '<span class="tag f">' + T(a.suspended ? 'tagSuspended' : 'tagArchived') + '</span>'
       : (a.restricted ? '<span class="tag w">' + T('tagRestricted') + '</span>'
       : '<span class="tag">' + T('tagNormal') + '</span>');
 }
