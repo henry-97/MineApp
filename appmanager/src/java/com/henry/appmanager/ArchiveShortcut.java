@@ -85,6 +85,7 @@ public final class ArchiveShortcut {
 
     static final String MODE_DISABLE = "disable";
     static final String MODE_UNINSTALL = "uninstall";
+    static final String MODE_BINDER = "binder";
     static final String MODE_SUSPEND = "suspend";
     static final String EXTRA_PKG = "pkg";
 
@@ -113,7 +114,7 @@ public final class ArchiveShortcut {
 
     private static final class WatchEntry {
         final String pkg;
-        final String mode;
+        String mode;
         long launchedAt;
         boolean everForeground;
         boolean countingDown;
@@ -363,9 +364,17 @@ public final class ArchiveShortcut {
     // ---------- 持久化「临时唤醒名单」----------
 
     private static String normalizeMode(String v) {
+        if (MODE_BINDER.equals(v)) return MODE_BINDER;
         if (MODE_UNINSTALL.equals(v)) return MODE_UNINSTALL;
         if (MODE_SUSPEND.equals(v)) return MODE_SUSPEND;
         return MODE_DISABLE;
+    }
+
+    static boolean isArchiveMode(String v) {
+        return MODE_DISABLE.equals(v)
+                || MODE_UNINSTALL.equals(v)
+                || MODE_BINDER.equals(v)
+                || MODE_SUSPEND.equals(v);
     }
 
     private static Map<String, String> readTempMap(Context ctx) {
@@ -893,6 +902,7 @@ public final class ArchiveShortcut {
                     MAIN.removeCallbacks(old.rearchiveRunnable);
                     old.rearchiveRunnable = null;
                 }
+                old.mode = normMode;
                 old.launchedAt = now;
                 old.everForeground = false;
                 old.countingDown = false;

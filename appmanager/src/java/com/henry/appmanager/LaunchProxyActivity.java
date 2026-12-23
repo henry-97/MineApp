@@ -96,9 +96,7 @@ public class LaunchProxyActivity extends Activity {
                 ArchiveShortcut.showToast(app, "调试通道未连接，请先打开 MineApp 连接");
                 return;
             }
-            if (ArchiveShortcut.MODE_DISABLE.equals(restoredMode)
-                    || ArchiveShortcut.MODE_UNINSTALL.equals(restoredMode)
-                    || ArchiveShortcut.MODE_SUSPEND.equals(restoredMode)) {
+            if (ArchiveShortcut.isArchiveMode(restoredMode)) {
                 ArchiveShortcut.onTempLaunched(app, pkg, restoredMode);
             } else if (alreadyTempAwake) {
                 ArchiveShortcut.refreshTempLaunch(app, pkg);
@@ -112,7 +110,8 @@ public class LaunchProxyActivity extends Activity {
         // install-existing 在部分 ROM 上本进程 PM 缓存刷新较慢，最多等 500ms 即刻转 shell 启动，秒进不干等）
         PackageManager pm = app.getPackageManager();
         Intent launch = null;
-        int maxWait = ArchiveShortcut.MODE_UNINSTALL.equals(restoredMode) ? 5 : 12;
+        int maxWait = (ArchiveShortcut.MODE_UNINSTALL.equals(restoredMode)
+                || ArchiveShortcut.MODE_BINDER.equals(restoredMode)) ? 5 : 12;
         for (int i = 0; i < maxWait; i++) {
             try {
                 launch = pm.getLaunchIntentForPackage(pkg);
