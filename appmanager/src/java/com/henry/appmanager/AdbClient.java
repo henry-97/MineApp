@@ -18,7 +18,6 @@ import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
-import java.util.Base64;
 
 import javax.crypto.Cipher;
 import javax.net.ssl.SSLContext;
@@ -234,7 +233,8 @@ public class AdbClient {
                     } else if (!sentPub) {
                         String pk = (pubStr != null)
                                 ? pubStr
-                                : Base64.getEncoder().encodeToString(pubBlob) + " " + pubComment;
+                                : android.util.Base64.encodeToString(pubBlob, android.util.Base64.NO_WRAP)
+                                  + " " + pubComment;
                         send(A_AUTH, AUTH_RSAPUBLICKEY, 0,
                                 (pk + "\0").getBytes("UTF-8"));
                         sentPub = true;

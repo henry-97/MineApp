@@ -363,9 +363,11 @@ def main():
     os.makedirs(ad, exist_ok=True)
 
     # 两种造型的前景均为纯白轮廓，与背景色无关：
-    # 仅输出 2 张 xxxhdpi 无损 WebP（sq + cl，共 ~7.4 KB）替代原先 50 张重复/废弃 PNG（206 KB），
-    # 像素完全无损，Android 8+（minSdk=26）原生解码并按屏幕密度高质量下采样。
+    # 1) Android 8+（API 26+）：2 张 xxxhdpi 无损 WebP 前景 + mipmap-anydpi-v26 自适应图标 XML；
+    # 2) Android 7.x（API 24–25）兜底：6 套 xxhdpi（144px）传统圆角底无损 WebP（Android 4.3+ 原生解码），
+    #    避免老系统忽略 -v26 目录导致缺图标闪退。
     d_xxx = os.path.join(res_out, "mipmap-xxxhdpi")
+    d_legacy = os.path.join(res_out, "mipmap-xxhdpi")
     for shape in SHAPES:
         fg = foreground(shape, WHITE)
         save_webp(fg, os.path.join(d_xxx, "ic_launcher_fg_%s.webp" % shape), 432)
@@ -374,17 +376,21 @@ def main():
         prev_fg = scaled_content(shape, LEGACY_K.get(shape, 1.0), WHITE)
         save_webp(prev_fg, os.path.join(assets_out, "icon-%s.webp" % shape), 128)
 
-        for cname, _ in COLORS:
+        for cname, color in COLORS:
             key = "%s_%s" % (shape, cname)
             bg_key = "w" if (shape in CL and INVERT) else cname
             with open(os.path.join(ad, "ic_launcher_%s.xml" % key),
                       "w", encoding="utf-8", newline="\n") as f:
                 f.write(ADAPTIVE % (bg_key, shape, shape))
 
+            leg_img = legacy_master(shape, color)
+            save_webp(leg_img, os.path.join(d_legacy, "ic_launcher_%s.webp" % key), 144)
+
             if key == "sq_g":
                 with open(os.path.join(ad, "ic_launcher.xml"),
                           "w", encoding="utf-8", newline="\n") as f:
                     f.write(ADAPTIVE % ("g", "sq", "sq"))
+                save_webp(leg_img, os.path.join(d_legacy, "ic_launcher.webp"), 144)
 
     # 预览大图（不参与打包，供官网/本地核对）
     if not args.skip_out_preview:

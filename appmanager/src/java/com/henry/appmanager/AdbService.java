@@ -740,7 +740,8 @@ public class AdbService {
                     return key.pubStr.trim();
                 }
                 if (key.blob != null && key.blob.length > 0) {
-                    return java.util.Base64.getEncoder().encodeToString(key.blob) + " app@android";
+                    return android.util.Base64.encodeToString(key.blob, android.util.Base64.NO_WRAP)
+                            + " app@android";
                 }
             }
         } catch (Throwable ignored) { }
@@ -905,6 +906,10 @@ public class AdbService {
             String primaryMode = null;
             if (!isActive) {
                 String r = sh("cmd package install-existing " + pkg).toLowerCase(java.util.Locale.ROOT);
+                if (!r.contains("installed for user") && !r.contains("success")) {
+                    // Android 7.x（API 24–25）尚未把 install-existing 迁入 cmd package，回退 pm install-existing
+                    r = sh("pm install-existing " + pkg).toLowerCase(java.util.Locale.ROOT);
+                }
                 if (!r.contains("installed for user") && !r.contains("success")) {
                     return null;
                 }
@@ -2252,9 +2257,46 @@ public class AdbService {
 
     private Set<String> getRestricted() throws Exception {
         Set<String> s = new HashSet<String>();
-        for (String raw : shR("cmd appops query-op RUN_IN_BACKGROUND ignore").split("\n")) {
-            String line = raw.trim();
-            if (!line.isEmpty() && line.contains(".") && !line.contains(" ")) s.add(line);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            String rawOut = shR("cmd appops query-op RUN_IN_BACKGROUND ignore 2>&1");
+            String lower = rawOut == null ? "" : rawOut.toLowerCase(java.util.Locale.ROOT);
+            if (!lower.contains("unknown command") && !lower.contains("usage:")) {
+                for (String raw : (rawOut == null ? "" : rawOut).split("\n")) {
+                    String line = raw.trim();
+                    if (!line.isEmpty() && line.contains(".") && !line.contains(" ")) s.add(line);
+                }
+                return s;
+            }
+        }
+        // Android 7–9（API 24–28）尚无 `cmd appops query-op` 子命令：
+        // 用 grep 过滤 dumpsys appops 后在纯 Java 中解析（不依赖 awk，兼容 Android 7.0 原厂环境）。
+        String dump = shR("dumpsys appops 2>/dev/null | grep -E '^[[:space:]]*(Uid |Package |RUN_IN_BACKGROUND)'");
+        if (dump != null) {
+            String curPkg = null;
+            boolean uidIgnored = false;
+            for (String raw : dump.split("\n")) {
+                String line = raw.trim();
+                if (line.isEmpty()) continue;
+                if (line.startsWith("Uid ")) {
+                    curPkg = null;
+                    uidIgnored = false;
+                } else if (line.startsWith("Package ") && line.endsWith(":")) {
+                    String p = line.substring(8, line.length() - 1).trim();
+                    if (!p.isEmpty() && p.contains(".") && !p.contains(" ")) {
+                        curPkg = p;
+                        if (uidIgnored) s.add(curPkg);
+                    } else {
+                        curPkg = null;
+                    }
+                } else if (line.startsWith("RUN_IN_BACKGROUND")
+                        && (line.contains("ignore")
+                            || line.contains("mode=1;")
+                            || line.endsWith("mode=1")
+                            || line.contains("mode=1 "))) {
+                    if (curPkg != null) s.add(curPkg);
+                    else uidIgnored = true;
+                }
+            }
         }
         return s;
     }
@@ -3960,6 +4002,16 @@ public class AdbService {
                     String r = d.combined.toLowerCase(java.util.Locale.ROOT);
                     boolean ok = (d.exitCode <= 0) && !hasPmError(r)
                             && (r.contains("installed for user") || r.contains("success"));
+                    if (!ok && android.os.Build.VERSION.SDK_INT < 26) {
+                        // Android 7.x 回退 pm install-existing
+                        String cmdFb = "pm install-existing " + p;
+                        ShellDiag dFb = shDiag(cmdFb, 30000, false);
+                        String rFb = dFb.combined.toLowerCase(java.util.Locale.ROOT);
+                        ok = (dFb.exitCode <= 0) && !hasPmError(rFb)
+                                && (rFb.contains("installed for user") || rFb.contains("success"));
+                        cmd = cmdFb;
+                        d = dFb;
+                    }
                     logArchiveCmd("unfreeze", p, "install-existing", cmd, d, ok);
                     allOk = allOk && ok;
                     path.append(ok ? "install-existing" : "install-existing-failed");
@@ -4211,6 +4263,8 @@ public class AdbService {
      *    以后调整 full 频率时这里自动同步，不会出现两处周期不一致。
      */
     void reassertRestrictions() {
+        // Android 9（API 28）起才引入 App Standby Bucket，Android 7/8 靠持久 appops 生效无需补写 bucket
+        if (android.os.Build.VERSION.SDK_INT < 28) return;
         try {
             Set<String> restr = lastRestricted;
             if (restr == null || restr.isEmpty()) {
@@ -4319,11 +4373,14 @@ public class AdbService {
                         return;
                     }
                     StringBuilder sb = new StringBuilder();
+                    boolean hasBucket = android.os.Build.VERSION.SDK_INT >= 28;
                     for (String p : olds) {
                         sb.append("cmd deviceidle whitelist -").append(p).append(";");
-                        sb.append("am set-standby-bucket ").append(p).append(" restricted;");
-                        sb.append("cmd appops set ").append(p).append(" RUN_ANY_IN_BACKGROUND ignore;");
-                        sb.append("cmd appops set ").append(p).append(" START_FOREGROUND ignore;");
+                        if (hasBucket) {
+                            sb.append("am set-standby-bucket ").append(p).append(" restricted;");
+                            sb.append("cmd appops set ").append(p).append(" RUN_ANY_IN_BACKGROUND ignore;");
+                            sb.append("cmd appops set ").append(p).append(" START_FOREGROUND ignore;");
+                        }
                         sb.append("cmd appops set ").append(p).append(" WAKE_LOCK ignore;");
                     }
                     String out = sh(sb.toString());

@@ -168,7 +168,7 @@ find "$BUILD/gen" -name "*.java" >> "$BUILD/sources.txt"
 echo "== 4. R8 全程序裁剪与优化 =="
 find "$BUILD/classes" -name "*.class" > "$BUILD/classlist.txt"
 "$JAVA" -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
-  --release --min-api 26 \
+  --release --min-api 24 \
   --lib "$PLATFORM" \
   ${R8_EXTRA_LIBS[@]+"${R8_EXTRA_LIBS[@]}"} \
   --pg-conf "$BASE/proguard-rules.pro" \

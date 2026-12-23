@@ -9,8 +9,8 @@ public final class BuildCfg {
     public static final boolean IS_MULTI = false;
 
     /** 当前构建版本；公开识别库会用它做最低版本校验。 */
-    public static final String APP_VERSION = "6.7.5";
-    public static final int APP_VERSION_CODE = 375;
+    public static final String APP_VERSION = "6.7.6";
+    public static final int APP_VERSION_CODE = 376;
 
     /** Exclusive-feedback base URL; default is production. */
     public static final String EX_BASE_URL = "https://feedback.mineapp.download";

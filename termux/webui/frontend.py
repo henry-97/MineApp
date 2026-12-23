@@ -172,7 +172,7 @@ font-size:17px;line-height:1;display:flex;align-items:center;justify-content:cen
 .bolt{flex:none;width:10px;height:14px;fill:#f0a020;display:block}
 #btnTune{display:flex;align-items:center;gap:3px;padding:6px 2px;border-radius:8px}
 #btnTune:active{background:var(--bg);opacity:.7}
-.sheet{position:fixed;inset:0;background:var(--bg);z-index:50;display:none;flex-direction:column}
+.sheet{position:fixed;top:0;right:0;bottom:0;left:0;background:var(--bg);z-index:50;display:none;flex-direction:column}
 #alert{z-index:55}
 .sheet.show{display:flex}
 /* 设置页走「侧滑翻页」而不是弹出：右滑从左侧推入，左滑退回主界面 */
@@ -261,7 +261,7 @@ margin:8px 16px 0;padding:9px 12px;border-radius:10px}
 background:var(--card);border:0.5px solid var(--line);color:var(--ink2)}
 .switch{position:relative;display:inline-block;width:38px;height:22px;flex:none}
 .switch input{display:none}
-.switch .slider{position:absolute;inset:0;background:var(--line);border-radius:22px;
+.switch .slider{position:absolute;top:0;right:0;bottom:0;left:0;background:var(--line);border-radius:22px;
 transition:background .18s}
 .switch .slider:before{content:"";position:absolute;width:18px;height:18px;left:2px;top:2px;
 background:#fff;border-radius:50%;transition:transform .18s;box-shadow:0 1px 2px rgba(0,0,0,.18)}
@@ -570,13 +570,10 @@ text-decoration:underline;font-size:12px;white-space:nowrap}
 .choice-btn:active{opacity:.85}
 @keyframes pulseBtn{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(15,110,86,.45)}50%{transform:scale(1.14);box-shadow:0 0 0 9px rgba(15,110,86,0)}}
 .pulse{animation:pulseBtn 1s ease-in-out 4}
-.loc-btn{flex:none;margin-left:6px;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:50%;background:var(--card);border:0.5px solid var(--line);color:var(--ink2);cursor:pointer;-webkit-tap-highlight-color:transparent}
-.loc-btn:active{background:var(--bg)}
-.loc-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.share-apk-btn{flex:none;margin-left:6px;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:50%;background:#0f6e56;border:0.5px solid #0f6e56;color:#fff;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.share-apk-btn:active{opacity:.78}
+.loc-btn,.share-apk-btn{flex:none;margin-left:6px;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:50%;background:var(--card);border:0.5px solid var(--line);color:var(--ink2);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.loc-btn:active,.share-apk-btn:active{background:var(--bg)}
 .share-apk-btn.busy{opacity:.55}
-.share-apk-btn svg{width:13.5px;height:13.5px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.loc-btn svg,.share-apk-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 /* 操作记录页：归档与限制列表备份卡片 */
 .bk-hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .bk-cnt{font-size:11.5px;color:var(--ink3);font-family:ui-monospace,monospace;flex:none}
@@ -619,7 +616,7 @@ padding:0;font-size:15px;color:var(--ink2);min-height:28px;font-weight:500}
 .tag.w{background:#faeeda;color:#854f0b}
 /* 白名单：排在「已限制」上方，单独一个胶囊 */
 .tag.b{background:#e3f0eb;color:#0f6e56}
-.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;
+.modal{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.45);display:none;
 align-items:center;justify-content:center;padding:24px;z-index:60}
 .modal.show{display:flex}
 .modal-box{background:var(--card);border-radius:16px;padding:22px 20px 18px;
@@ -631,7 +628,7 @@ color:var(--ink3);cursor:pointer;user-select:none}
 .modal-opt input{width:15px;height:15px;accent-color:#0f6e56;margin:0}
 .modal-btns{display:flex;gap:10px}
 /* 启动风险提示：比普通弹窗更高一层，且不允许点遮罩关闭 */
-.risk{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;
+.risk{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.5);display:none;
 align-items:center;justify-content:center;padding:22px;z-index:90}
 .risk.show{display:flex}
 .risk-box{background:var(--card);border-radius:16px;padding:22px 20px 18px;

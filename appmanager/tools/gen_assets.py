@@ -291,7 +291,9 @@ def _find_esbuild() -> str:
 
 def _esbuild_minify(esb: str, code: str, loader: str, iife: bool = False) -> str:
     src = ("(function(){\n" + code + "\n})();") if iife else code
-    cmd = [esb, f"--loader={loader}", "--minify", "--target=es2017", "--charset=utf8"]
+    # 锁定 chrome51（Android 7.0 API 24 出厂系统 WebView 基线）：
+    # 阻止 esbuild 将 top/right/bottom/left 折叠为 inset:0（Chrome 87+）或将 rgba() 转为 #RRGGBBAA（Chrome 62+）。
+    cmd = [esb, f"--loader={loader}", "--minify", "--target=chrome51", "--charset=utf8"]
     r = subprocess.run(cmd, input=src.encode("utf-8"), capture_output=True)
     if r.returncode != 0:
         raise RuntimeError(f"esbuild ({loader}) failed:\n" + r.stderr.decode("utf-8", "replace"))
