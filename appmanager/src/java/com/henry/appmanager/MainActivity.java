@@ -42,6 +42,22 @@ public class MainActivity extends Activity {
     private int activePickerReq;
 
     /** 正式版（无 android:debuggable）返回 false：WebView 远程调试与 JS 日志都据此关闭 */
+    private void clearCacheOnVersionChange() {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("app", 0);
+            int prev = sp.getInt("last_ver_code", 0);
+            int cur = BuildCfg.APP_VERSION_CODE;
+            if (prev != cur) {
+                long freed = LogShareProvider.clearAppCaches(this);
+                sp.edit().putInt("last_ver_code", cur).apply();
+                android.util.Log.i("MainActivity",
+                        "版本更新自动清理缓存: " + prev + " -> " + cur + ", freed=" + freed + "B");
+            }
+        } catch (Throwable e) {
+            android.util.Log.w("MainActivity", "更新清理缓存失败: " + e);
+        }
+    }
+
     private boolean isDebuggable() {
         return (getApplicationInfo().flags
                 & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
@@ -74,6 +90,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // 每次更新安装新版本后首次启动（在创建 WebView 之前）自动清理缓存，
+        // 顺带回收历史上分享拆分包（shared_splits.apks）或残留安装包占用的空间，不影响偏好/密钥/localStorage。
+        clearCacheOnVersionChange();
 
         // 默认隐藏：赶在任务进入最近任务之前设好（见 applyHideFromRecents 注释）
         boolean hide = getSharedPreferences("app", 0).getBoolean("hide_recents", true);

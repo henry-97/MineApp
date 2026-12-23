@@ -170,6 +170,62 @@ public class LogShareProvider extends ContentProvider {
         return s.isEmpty() ? fallback : s;
     }
 
+    /**
+     * 清理应用缓存目录（含 Split APK 分享临时包 share_apk/shared_splits.apks、日志/备份分享缓存、
+     * 外部缓存及残留安装包 update.apk / local_install.apk）。
+     * 不触碰 getFilesDir()、shared_prefs/、app_webview/（localStorage）及用户下载目录备份。
+     */
+    static long clearAppCaches(Context ctx) {
+        if (ctx == null) return 0L;
+        long freed = 0L;
+        try {
+            freed += deleteChildren(ctx.getCacheDir());
+        } catch (Throwable ignored) { }
+        try {
+            freed += deleteChildren(ctx.getExternalCacheDir());
+        } catch (Throwable ignored) { }
+        try {
+            File extFiles = ctx.getExternalFilesDir(null);
+            if (extFiles != null && extFiles.isDirectory()) {
+                String[] staleApks = { "update.apk", "local_install.apk" };
+                for (String name : staleApks) {
+                    File f = new File(extFiles, name);
+                    if (f.isFile()) {
+                        long len = f.length();
+                        if (f.delete()) freed += len;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return freed;
+    }
+
+    private static long deleteChildren(File dir) {
+        if (dir == null || !dir.isDirectory()) return 0L;
+        File[] list = dir.listFiles();
+        if (list == null) return 0L;
+        long freed = 0L;
+        for (File f : list) {
+            freed += deleteTree(f);
+        }
+        return freed;
+    }
+
+    private static long deleteTree(File f) {
+        if (f == null || !f.exists()) return 0L;
+        long freed = 0L;
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) {
+                for (File k : kids) freed += deleteTree(k);
+            }
+        } else {
+            freed += f.length();
+        }
+        try { f.delete(); } catch (Throwable ignored) { }
+        return freed;
+    }
+
     private static void launchShareChooser(Context ctx, Uri uri, String mime,
                                            String displayName, String chooserTitle) {
         Intent send = new Intent(Intent.ACTION_SEND);

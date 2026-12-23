@@ -599,6 +599,8 @@ public class Bridge {
                     String expectSha = parts.length > 1 ? parts[1].trim().toLowerCase(Locale.US) : "";
                     String fallbackUrl = parts.length > 2 ? parts[2].trim() : "";
                     String fallbackSha = parts.length > 3 ? parts[3].trim().toLowerCase(Locale.US) : "";
+                    // 下载新版前顺带清理旧缓存（含历史分享的大包 .apks），腾出安装空间
+                    LogShareProvider.clearAppCaches(web.getContext());
                     apk = new java.io.File(web.getContext().getExternalFilesDir(null), "update.apk");
                     boolean fallbackUsed = false;
                     try {
