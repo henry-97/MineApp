@@ -236,7 +236,7 @@ public class A11yService extends AccessibilityService {
         if (s == null) return;
         final int target = AutoPair.running() ? MODE_AUTOPAIR
                 : (consentWindow ? MODE_CONSENT
-                : (ArchiveShortcut.hasActiveEntries() ? MODE_ARCHIVE : MODE_IDLE));
+                : (ArchiveShortcut.needsA11yEvents(s) ? MODE_ARCHIVE : MODE_IDLE));
         if (target == appliedMode) return;
         MAIN.post(new Runnable() {
             @Override public void run() {
@@ -244,7 +244,7 @@ public class A11yService extends AccessibilityService {
                 if (cur == null) return;
                 int want = AutoPair.running() ? MODE_AUTOPAIR
                         : (consentWindow ? MODE_CONSENT
-                        : (ArchiveShortcut.hasActiveEntries() ? MODE_ARCHIVE : MODE_IDLE));
+                        : (ArchiveShortcut.needsA11yEvents(cur) ? MODE_ARCHIVE : MODE_IDLE));
                 if (want == appliedMode) return;
                 try {
                     AccessibilityServiceInfo info = cur.getServiceInfo();
@@ -295,7 +295,7 @@ public class A11yService extends AccessibilityService {
             AutoPair.onEvent(this, getRootInActiveWindow(),
                     e == null ? null : e.getPackageName());
         }
-        if (ArchiveShortcut.hasActiveEntries() && e != null
+        if (ArchiveShortcut.needsA11yEvents(this) && e != null
                 && e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             CharSequence p = e.getPackageName();
             if (p != null && p.length() > 0) {

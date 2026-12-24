@@ -1,5 +1,6 @@
 package com.henry.appmanager;
 
+import android.app.AlarmManager;
 import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.PendingIntent;
@@ -76,7 +77,9 @@ public final class ArchiveShortcut {
     private static final String SP_APP = "app";
     private static final String KEY_TEMP_AWAKE = "temp_awake_map";
     private static final String KEY_KEEP_SEC = "shortcut_keep_sec";
+    private static final String KEY_SCREEN_ON_KEEP = "shortcut_screen_on_keep";
     private static final String KEY_TOAST_PROMPTED = "shortcut_toast_prompted_sec";
+    private static final int REARCHIVE_ALARM_REQ = 55602;
     static final int DEFAULT_KEEP_SEC = 30;
     static final int MIN_KEEP_SEC = 1;
     static final int MAX_KEEP_SEC = 21_600;
@@ -99,6 +102,8 @@ public final class ArchiveShortcut {
     private static volatile boolean watchScheduled = false;
     private static volatile boolean checkRunning = false;
     private static volatile Context watcherCtx = null;
+    private static BroadcastReceiver rearchiveAlarmReceiver = null;
+    private static Context alarmRegisteredCtx = null;
 
     /** 批量建标进行中：供 MainActivity.onResume 通知系统弹窗已关闭并避免中途刷列表 */
     private static volatile boolean pinningBatch = false;
@@ -119,6 +124,7 @@ public final class ArchiveShortcut {
         boolean everForeground;
         boolean countingDown;
         int countdownSec;
+        int retryCount;
         long deadlineElapsed;
         long deadlineWall;
         Runnable rearchiveRunnable;
@@ -164,6 +170,187 @@ public final class ArchiveShortcut {
 
     static boolean hasActiveEntries() {
         return hasActive;
+    }
+
+    /** 「建标亮屏保活」开关（默认关闭）：开启后亮屏期间不开始退台倒计时，仅息屏后开始计时并归档。 */
+    static boolean isScreenOnKeepEnabled(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            Context app = ctx.getApplicationContext();
+            if (app == null) app = ctx;
+            return app.getSharedPreferences(SP_APP, 0).getBoolean(KEY_SCREEN_ON_KEEP, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static void setScreenOnKeepEnabled(Context ctx, boolean on) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        if (app == null) app = ctx;
+        try {
+            app.getSharedPreferences(SP_APP, 0).edit()
+                    .putBoolean(KEY_SCREEN_ON_KEEP, on)
+                    .commit();
+        } catch (Throwable ignored) { }
+
+        if (on) {
+            if (isInteractive(app)) {
+                cancelActiveCountdowns(app, "toggle_on");
+            }
+        } else if (hasActive) {
+            ensureWatcherLoopLocked(app);
+            triggerCheckAsync(app);
+        }
+        A11yService.refreshEventFilter();
+        Log.i(TAG, "建标亮屏保活开关=" + on);
+    }
+
+    /** 开启「建标亮屏保活」时无需无障碍监听前台切换（省去亮屏期间全部无障碍事件与轮询）。 */
+    static boolean needsA11yEvents(Context ctx) {
+        return hasActive && !isScreenOnKeepEnabled(ctx);
+    }
+
+    /** 在 KeepAliveService.onCreate() 中注册内部非导出闹钟接收器，确保息屏深睡期倒计时准时归档。 */
+    static void registerAlarmReceiver(Context ctx) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        synchronized (LOCK) {
+            if (rearchiveAlarmReceiver != null) return;
+            rearchiveAlarmReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent intent) {
+                    if (!hasActive) return;
+                    final PendingResult pr = goAsync();
+                    try {
+                        WATCH_EXEC.execute(new Runnable() {
+                            @Override public void run() {
+                                try {
+                                    runDueDeadlinesSync(app, true);
+                                } catch (Throwable t) {
+                                    Log.w(TAG, "闹钟触发自动归档异常: " + t);
+                                } finally {
+                                    try { pr.finish(); } catch (Throwable ignored) { }
+                                }
+                            }
+                        });
+                    } catch (Throwable t) {
+                        try { pr.finish(); } catch (Throwable ignored) { }
+                    }
+                }
+            };
+            alarmRegisteredCtx = app;
+            IntentFilter f = new IntentFilter(rearchiveAlarmAction(app));
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    app.registerReceiver(rearchiveAlarmReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    app.registerReceiver(rearchiveAlarmReceiver, f);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "注册建标归档闹钟接收器失败: " + t);
+                rearchiveAlarmReceiver = null;
+                alarmRegisteredCtx = null;
+            }
+        }
+    }
+
+    /** 在 KeepAliveService.onDestroy() 中取消闹钟并反注册接收器。 */
+    static void unregisterAlarmReceiver(Context ctx) {
+        Context app = ctx == null ? alarmRegisteredCtx
+                : (ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx);
+        synchronized (LOCK) {
+            cancelAlarmLocked(app);
+            if (rearchiveAlarmReceiver != null && alarmRegisteredCtx != null) {
+                try { alarmRegisteredCtx.unregisterReceiver(rearchiveAlarmReceiver); } catch (Throwable ignored) { }
+            }
+            rearchiveAlarmReceiver = null;
+            alarmRegisteredCtx = null;
+        }
+    }
+
+    private static String rearchiveAlarmAction(Context app) {
+        return app.getPackageName() + ".ACTION_SHORTCUT_REARCHIVE";
+    }
+
+    private static PendingIntent buildAlarmPendingIntent(Context app, int extraFlags) {
+        Intent it = new Intent(rearchiveAlarmAction(app));
+        it.setPackage(app.getPackageName());
+        int flags = extraFlags;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getBroadcast(app, REARCHIVE_ALARM_REQ, it, flags);
+    }
+
+    private static void cancelAlarmLocked(Context app) {
+        if (app == null) return;
+        try {
+            AlarmManager am = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+            PendingIntent pi = buildAlarmPendingIntent(app, PendingIntent.FLAG_NO_CREATE);
+            if (am != null && pi != null) {
+                am.cancel(pi);
+                pi.cancel();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void scheduleNearestAlarmLocked(Context app) {
+        if (app == null) return;
+        long nearest = Long.MAX_VALUE;
+        for (WatchEntry e : ACTIVE.values()) {
+            if (e.countingDown && e.deadlineElapsed > 0L && e.deadlineElapsed < nearest) {
+                nearest = e.deadlineElapsed;
+            }
+        }
+        if (nearest == Long.MAX_VALUE) {
+            cancelAlarmLocked(app);
+            return;
+        }
+        try {
+            AlarmManager am = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            PendingIntent pi = buildAlarmPendingIntent(app, PendingIntent.FLAG_UPDATE_CURRENT);
+            if (pi == null) return;
+            if (Build.VERSION.SDK_INT >= 23) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, nearest, pi);
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, nearest, pi);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "登记建标归档闹钟失败（保留 Handler/tick 兜底）: " + t);
+        }
+    }
+
+    private static boolean isInteractive(Context app) {
+        try {
+            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static void cancelActiveCountdowns(Context app, String reason) {
+        int cancelled = 0;
+        synchronized (LOCK) {
+            for (WatchEntry e : ACTIVE.values()) {
+                if (e.countingDown) {
+                    if (e.rearchiveRunnable != null) {
+                        MAIN.removeCallbacks(e.rearchiveRunnable);
+                        e.rearchiveRunnable = null;
+                    }
+                    e.countingDown = false;
+                    e.countdownSec = 0;
+                    e.retryCount = 0;
+                    e.deadlineElapsed = 0L;
+                    e.deadlineWall = 0L;
+                    cancelled++;
+                }
+            }
+            scheduleNearestAlarmLocked(app);
+        }
+        if (cancelled > 0) {
+            Log.i(TAG, "取消建标倒计时(" + reason + ")，继续保活 count=" + cancelled);
+        }
     }
 
     static boolean isPinningBatch() {
@@ -903,6 +1090,7 @@ public final class ArchiveShortcut {
                 old.everForeground = false;
                 old.countingDown = false;
                 old.countdownSec = 0;
+                old.retryCount = 0;
                 old.deadlineElapsed = 0L;
                 old.deadlineWall = 0L;
             } else {
@@ -910,10 +1098,16 @@ public final class ArchiveShortcut {
             }
             hasActive = true;
             saveTempMapLocked(app);
+            scheduleNearestAlarmLocked(app);
         }
         A11yService.refreshEventFilter();
-        ensureWatcherLoopLocked(app);
-        Log.i(TAG, "登记临时唤醒监控: " + pkg + " mode=" + normMode);
+        if (!isScreenOnKeepEnabled(app)) {
+            ensureWatcherLoopLocked(app);
+        } else if (!isInteractive(app)) {
+            onScreenOff(app);
+        }
+        Log.i(TAG, "登记临时唤醒监控: " + pkg + " mode=" + normMode
+                + (isScreenOnKeepEnabled(app) ? " (亮屏保活)" : ""));
     }
 
     /** 进程重启或 KeepAliveService 启动时恢复未完成的临时唤醒监控，防止进程被杀漏回档。 */
@@ -936,7 +1130,11 @@ public final class ArchiveShortcut {
         }
         if (hasActive) {
             A11yService.refreshEventFilter();
-            ensureWatcherLoopLocked(app);
+            if (!isScreenOnKeepEnabled(app)) {
+                ensureWatcherLoopLocked(app);
+            } else if (!isInteractive(app)) {
+                onScreenOff(app);
+            }
             Log.i(TAG, "恢复持久化临时唤醒监控数=" + saved.size());
         }
     }
@@ -945,6 +1143,7 @@ public final class ArchiveShortcut {
     static void onA11yWindowEvent(Context ctx, String eventPkg) {
         if (!hasActive || ctx == null || eventPkg == null) return;
         Context app = ctx.getApplicationContext();
+        if (isScreenOnKeepEnabled(app)) return;
         boolean touched = false;
         synchronized (LOCK) {
             WatchEntry hit = ACTIVE.get(eventPkg);
@@ -959,6 +1158,7 @@ public final class ArchiveShortcut {
                     hit.countdownSec = 0;
                     hit.deadlineElapsed = 0L;
                     hit.deadlineWall = 0L;
+                    scheduleNearestAlarmLocked(app);
                     Log.i(TAG, "用户切回前台，取消自动归档倒计时: " + eventPkg);
                 }
                 return;
@@ -968,6 +1168,49 @@ public final class ArchiveShortcut {
             }
         }
         if (touched) triggerCheckAsync(app);
+    }
+
+    /** 亮屏广播回调：开启「建标亮屏保活」时，未到期的息屏倒计时立刻取消、继续保活；已满期则补归档。 */
+    static void onScreenOn(Context ctx) {
+        if (!hasActive || ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        if (!isScreenOnKeepEnabled(app)) return;
+        long nowEl = SystemClock.elapsedRealtime();
+        long nowWall = System.currentTimeMillis();
+        List<WatchEntry> expiredDue = new ArrayList<WatchEntry>();
+        int cancelled = 0;
+        synchronized (LOCK) {
+            for (WatchEntry e : ACTIVE.values()) {
+                if (!e.countingDown) continue;
+                boolean expired = (e.deadlineElapsed > 0L && nowEl >= e.deadlineElapsed)
+                        || (e.deadlineWall > 0L && nowWall >= e.deadlineWall);
+                if (expired) {
+                    expiredDue.add(e);
+                } else {
+                    if (e.rearchiveRunnable != null) {
+                        MAIN.removeCallbacks(e.rearchiveRunnable);
+                        e.rearchiveRunnable = null;
+                    }
+                    e.countingDown = false;
+                    e.countdownSec = 0;
+                    e.retryCount = 0;
+                    e.deadlineElapsed = 0L;
+                    e.deadlineWall = 0L;
+                    cancelled++;
+                }
+            }
+            scheduleNearestAlarmLocked(app);
+        }
+        if (cancelled > 0) {
+            Log.i(TAG, "亮屏取消建标息屏倒计时，继续保活 count=" + cancelled);
+        }
+        for (final WatchEntry e : expiredDue) {
+            WATCH_EXEC.execute(new Runnable() {
+                @Override public void run() {
+                    executeRearchive(app, e, true);
+                }
+            });
+        }
     }
 
     /** 锁屏广播回调：锁屏即视为离开前台，立刻触发退台自动归档倒计时。 */
@@ -1006,9 +1249,9 @@ public final class ArchiveShortcut {
             synchronized (LOCK) {
                 active = !ACTIVE.isEmpty();
                 app = watcherCtx;
-                if (!active) {
+                if (!active || (app != null && isScreenOnKeepEnabled(app))) {
                     watchScheduled = false;
-                    hasActive = false;
+                    if (!active) hasActive = false;
                     A11yService.refreshEventFilter();
                     return;
                 }
@@ -1042,27 +1285,40 @@ public final class ArchiveShortcut {
     static void checkDueDeadlines(Context ctx) {
         if (!hasActive || ctx == null) return;
         final Context app = ctx.getApplicationContext();
+        WATCH_EXEC.execute(new Runnable() {
+            @Override public void run() {
+                runDueDeadlinesSync(app, false);
+            }
+        });
+    }
+
+    private static void runDueDeadlinesSync(Context app, boolean fromAlarm) {
+        if (!hasActive || app == null) return;
         long nowEl = SystemClock.elapsedRealtime();
         long nowWall = System.currentTimeMillis();
+        long slack = fromAlarm ? 2000L : 0L;
         List<WatchEntry> due = new ArrayList<WatchEntry>();
         synchronized (LOCK) {
             for (WatchEntry e : ACTIVE.values()) {
-                if (e.countingDown && ((e.deadlineElapsed > 0L && nowEl >= e.deadlineElapsed)
-                        || (e.deadlineWall > 0L && nowWall >= e.deadlineWall))) {
+                if (e.countingDown && ((e.deadlineElapsed > 0L && nowEl + slack >= e.deadlineElapsed)
+                        || (e.deadlineWall > 0L && nowWall + slack >= e.deadlineWall))) {
                     due.add(e);
                 }
             }
         }
-        for (final WatchEntry e : due) {
-            WATCH_EXEC.execute(new Runnable() {
-                @Override public void run() {
-                    executeRearchive(app, e);
-                }
-            });
+        for (WatchEntry e : due) {
+            executeRearchive(app, e, false);
         }
     }
 
     private static void checkForegroundState(Context app) {
+        if (isScreenOnKeepEnabled(app)) {
+            if (!isInteractive(app)) {
+                onScreenOff(app);
+                runDueDeadlinesSync(app, false);
+            }
+            return;
+        }
         List<WatchEntry> snapshot;
         synchronized (LOCK) {
             if (ACTIVE.isEmpty()) return;
@@ -1093,6 +1349,7 @@ public final class ArchiveShortcut {
                         e.countdownSec = 0;
                         e.deadlineElapsed = 0L;
                         e.deadlineWall = 0L;
+                        scheduleNearestAlarmLocked(app);
                         Log.i(TAG, "检测到回到前台，取消倒计时: " + e.pkg);
                     }
                     continue;
@@ -1120,7 +1377,7 @@ public final class ArchiveShortcut {
             startCountdown(app, e, "fg=" + fg);
         }
         for (WatchEntry e : dueNow) {
-            executeRearchive(app, e);
+            executeRearchive(app, e, false);
         }
     }
 
@@ -1178,7 +1435,7 @@ public final class ArchiveShortcut {
             @Override public void run() {
                 WATCH_EXEC.execute(new Runnable() {
                     @Override public void run() {
-                        executeRearchive(app, e);
+                        executeRearchive(app, e, false);
                     }
                 });
             }
@@ -1190,11 +1447,12 @@ public final class ArchiveShortcut {
             e.deadlineElapsed = nowEl + delayMs;
             e.deadlineWall = nowWall + delayMs;
             e.rearchiveRunnable = task;
+            scheduleNearestAlarmLocked(app);
         }
         MAIN.postDelayed(task, delayMs);
     }
 
-    private static void executeRearchive(Context app, WatchEntry e) {
+    private static void executeRearchive(Context app, WatchEntry e, boolean fromExpiredScreenOff) {
         final int sec;
         synchronized (LOCK) {
             WatchEntry cur = ACTIVE.get(e.pkg);
@@ -1206,18 +1464,35 @@ public final class ArchiveShortcut {
             sec = cur.countdownSec > 0 ? cur.countdownSec : getKeepAliveSec(app);
         }
 
-        // 最终复核：若用户在倒计时终点刚好切回目标应用且屏幕亮着，取消归档
-        String fg = detectForegroundPkg(app);
-        if (e.pkg.equals(fg)) {
-            synchronized (LOCK) {
-                e.countingDown = false;
-                e.countdownSec = 0;
-                e.deadlineElapsed = 0L;
-                e.deadlineWall = 0L;
-                e.rearchiveRunnable = null;
+        if (isScreenOnKeepEnabled(app)) {
+            // 建标亮屏保活开启时：亮屏即继续保活；仅在息屏倒计时真正跑满后才归档
+            if (!fromExpiredScreenOff && isInteractive(app)) {
+                synchronized (LOCK) {
+                    e.countingDown = false;
+                    e.countdownSec = 0;
+                    e.deadlineElapsed = 0L;
+                    e.deadlineWall = 0L;
+                    e.rearchiveRunnable = null;
+                    scheduleNearestAlarmLocked(app);
+                }
+                Log.i(TAG, "倒计时终点检测到已亮屏，中止归档并继续保活: " + e.pkg);
+                return;
             }
-            Log.i(TAG, "倒计时终点检测到已回前台，中止归档: " + e.pkg);
-            return;
+        } else {
+            // 最终复核：若用户在倒计时终点刚好切回目标应用且屏幕亮着，取消归档
+            String fg = detectForegroundPkg(app);
+            if (e.pkg.equals(fg)) {
+                synchronized (LOCK) {
+                    e.countingDown = false;
+                    e.countdownSec = 0;
+                    e.deadlineElapsed = 0L;
+                    e.deadlineWall = 0L;
+                    e.rearchiveRunnable = null;
+                    scheduleNearestAlarmLocked(app);
+                }
+                Log.i(TAG, "倒计时终点检测到已回前台，中止归档: " + e.pkg);
+                return;
+            }
         }
 
         syncChannelFromPrefs(app);
@@ -1230,21 +1505,30 @@ public final class ArchiveShortcut {
                 ACTIVE.remove(e.pkg);
                 hasActive = !ACTIVE.isEmpty();
                 saveTempMapLocked(app);
+                scheduleNearestAlarmLocked(app);
             }
             A11yService.refreshEventFilter();
             Log.i(TAG, "已执行 " + sec + "s 自动归档: " + e.pkg + " mode=" + e.mode);
             showToast(app, "已执行" + sec + "s自动归档");
         } else {
-            // 通道短暂波动：重置标记让下一轮监控重试，避免漏回档
+            // 通道短暂波动：最多限次重试 3 次，避免 ADB 断开时在息屏期间反复唤醒耗电
             synchronized (LOCK) {
                 WatchEntry cur = ACTIVE.get(e.pkg);
                 if (cur != null) {
-                    cur.countingDown = false;
-                    cur.countdownSec = 0;
-                    cur.deadlineElapsed = 0L;
-                    cur.deadlineWall = 0L;
                     cur.rearchiveRunnable = null;
+                    if (isScreenOnKeepEnabled(app) && !isInteractive(app) && cur.retryCount < 3) {
+                        cur.retryCount++;
+                        cur.countingDown = true;
+                        cur.deadlineElapsed = SystemClock.elapsedRealtime() + 30_000L;
+                        cur.deadlineWall = System.currentTimeMillis() + 30_000L;
+                    } else {
+                        cur.countingDown = false;
+                        cur.countdownSec = 0;
+                        cur.deadlineElapsed = 0L;
+                        cur.deadlineWall = 0L;
+                    }
                 }
+                scheduleNearestAlarmLocked(app);
             }
             Log.w(TAG, sec + "s 自动归档失败，将稍后重试: " + e.pkg);
         }

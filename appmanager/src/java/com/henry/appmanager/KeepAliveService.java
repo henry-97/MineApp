@@ -100,6 +100,7 @@ public class KeepAliveService extends Service {
                     if (full) lastFullAt = now;
                     AotKeeper.onBackgroundTick(KeepAliveService.this, service, on);
                     ArchiveShortcut.checkDueDeadlines(KeepAliveService.this);
+                    if (!on) ScreenOffCleaner.checkDue(KeepAliveService.this, service);
                     tickCount++;
                     // 便于验证刷新频率：亮屏应约 3 秒一条，熄屏约 60 秒一条
                     android.util.Log.d("KeepAlive", "tick full=" + full
@@ -163,10 +164,14 @@ public class KeepAliveService extends Service {
 
         // 屏幕亮起时立刻刷一次：熄灭期间是 60 秒才跑一轮，用户点亮屏幕后
         // 不应该还看到熄灭前的旧数字。
+        ScreenOffCleaner.register(this, service);
+        ArchiveShortcut.registerAlarmReceiver(this);
         try {
             screenOnReceiver = new android.content.BroadcastReceiver() {
                 @Override public void onReceive(android.content.Context c, android.content.Intent i) {
                     if (!running) return;
+                    ArchiveShortcut.onScreenOn(KeepAliveService.this);
+                    ScreenOffCleaner.onScreenOn(KeepAliveService.this);
                     handler.removeCallbacks(tick);
                     handler.post(tick);
                 }
@@ -180,6 +185,7 @@ public class KeepAliveService extends Service {
                 @Override public void onReceive(android.content.Context c, android.content.Intent i) {
                     if (!running) return;
                     ArchiveShortcut.onScreenOff(KeepAliveService.this);
+                    ScreenOffCleaner.onScreenOff(KeepAliveService.this, service);
                 }
             };
             registerReceiver(screenOffReceiver,
@@ -470,6 +476,8 @@ public class KeepAliveService extends Service {
             if (screenOffReceiver != null) unregisterReceiver(screenOffReceiver);
         } catch (Throwable ignored) { }
         screenOffReceiver = null;
+        ScreenOffCleaner.unregister(this);
+        ArchiveShortcut.unregisterAlarmReceiver(this);
         super.onDestroy();
     }
 

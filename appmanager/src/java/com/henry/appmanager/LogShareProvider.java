@@ -508,6 +508,12 @@ public class LogShareProvider extends ContentProvider {
                 AdbService svc = AdbService.shared(ctx, null);
                 sb.append("AutoRec  : ").append(AdbAutoRecover.diagnosticSummary(ctx, svc)).append('\n');
             } catch (Throwable ignored) { }
+            try {
+                sb.append("Clean    : ").append(ScreenOffCleaner.diagnosticSummary(ctx))
+                        .append(" pinScreenOnKeep=").append(ArchiveShortcut.isScreenOnKeepEnabled(ctx))
+                        .append(" pinKeepSec=").append(ArchiveShortcut.getKeepAliveSec(ctx))
+                        .append('\n');
+            } catch (Throwable ignored) { }
             sb.append("\n========== App Logcat (Own UID, Last 1500 Lines) ==========\n");
 
             String logcat = readOwnLogcat();

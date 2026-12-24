@@ -1203,6 +1203,32 @@ public class AdbService {
         }
     }
 
+    /**
+     * 静默后台单次 shell（供息屏自动清理使用）：
+     * 仅在当前已有可用通道（Root / Shizuku / 已连 ADB / 可静默直连本地 tcpip 端口）时执行，
+     * 绝不触发无线调试自动恢复弹窗或 mDNS 扫描，避免息屏误唤醒。
+     */
+    boolean runQuietShell(String cmd, int timeoutMs) {
+        try {
+            if (RootShell.active() || ShizukuShell.active() || isLive()) {
+                sh(cmd, timeoutMs, false);
+                return true;
+            }
+            if (!tlsMode && appCtx != null) {
+                int p = tcpPort();
+                AdbClient tcp = tryConnectTcpSilent(p);
+                if (tcp != null) {
+                    switchToTcpChannel(appCtx, this, p, tcp, true);
+                    sh(cmd, timeoutMs, false);
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "静默后台命令失败: " + t);
+        }
+        return false;
+    }
+
     /** 带异常抛出的单次写命令入口（绝不重试），供本机 APK 安装区分断连/超时与 pm 输出。 */
     String shellOrThrow(String cmd, int timeoutMs) throws Exception {
         return sh(cmd, timeoutMs, false);
@@ -2965,6 +2991,12 @@ public class AdbService {
             o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
             o.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             o.put("boot_recover_connected", isLive());
+            o.put("shortcut_screen_on_keep", ArchiveShortcut.isScreenOnKeepEnabled(appCtx));
+            o.put("shortcut_keep_sec", ArchiveShortcut.getKeepAliveSec(appCtx));
+            o.put("screen_off_clean", ScreenOffCleaner.isEnabled(appCtx));
+            o.put("screen_off_clean_min", ScreenOffCleaner.getDelayMin(appCtx));
+            o.put("screen_off_clean_last_at", ScreenOffCleaner.lastCleanAt(appCtx));
+            o.put("screen_off_clean_last_mb", ScreenOffCleaner.lastFreedMb(appCtx));
             boolean freezerSupported = android.os.Build.VERSION.SDK_INT >= 30;
             o.put("freezer_supported", freezerSupported);
             String localFz = freezerSupported ? readLocalFreezerSetting() : "";
@@ -3002,9 +3034,20 @@ public class AdbService {
         return o.toString();
     }
 
-    public String setTuning(String key, boolean on) {
+    public String setTuning(String key, String rawVal) {
+        boolean on = "1".equals(rawVal);
         try {
-            if ("perf".equals(key)) {
+            if ("shortcut_screen_on_keep".equals(key)) {
+                ArchiveShortcut.setScreenOnKeepEnabled(appCtx, on);
+            } else if ("screen_off_clean".equals(key)) {
+                ScreenOffCleaner.setEnabled(appCtx, on);
+            } else if ("screen_off_clean_min".equals(key)) {
+                int mins = ScreenOffCleaner.DEFAULT_DELAY_MIN;
+                if (rawVal != null && !rawVal.trim().isEmpty()) {
+                    try { mins = Integer.parseInt(rawVal.trim()); } catch (Throwable ignored) { }
+                }
+                ScreenOffCleaner.setDelayMin(appCtx, mins);
+            } else if ("perf".equals(key)) {
                 setPerf(on);              // 走互斥逻辑
             } else if (on && ("save".equals(key) || "balanced".equals(key))) {
                 // 🔴 与 setPerf 对称：省电 / 均衡 / 性能三者互斥。

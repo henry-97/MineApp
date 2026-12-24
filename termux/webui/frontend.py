@@ -1193,6 +1193,20 @@ var I18N = {
     tunePerf: '性能模式', tunePerfSub: '关闭省电与均衡，优先性能',
     tuneSave: '省电模式', tuneSaveSub: '限制后台活动以延长续航',
     tuneBal: '均衡模式', tuneBalSub: '默认的功耗与性能折中',
+    tunePinScreenKeep: '建标亮屏保活',
+    tunePinScreenKeepSub: '亮屏期间暂不计时、始终保活，息屏后才按建标保活时长（{s}s）倒计时归档',
+    tunePinScreenKeepOn: '已开启建标亮屏保活（亮屏常保活，息屏 {s}s 后归档）',
+    tunePinScreenKeepOff: '已关闭建标亮屏保活（恢复切到后台即倒计时）',
+    tuneClean: '息屏后清理内存',
+    tuneCleanSub: '息屏超过等待时间后清理可安全回收的后台缓存（不强停音乐/导航/推送）',
+    tuneCleanWait: '等待时间',
+    tuneCleanUnit: '分钟',
+    tuneCleanPreset: '{m}分',
+    tuneCleanOn: '已开启息屏后清理内存（息屏 {m} 分钟后执行）',
+    tuneCleanOff: '已关闭息屏后清理内存',
+    tuneCleanMinSaved: '息屏清理等待时间已设为 {m} 分钟',
+    tuneCleanMinReset: '等待时间已恢复默认 5 分钟',
+    tuneCleanMinBad: '请填 1~180 之间的分钟数',
     tuneGpu: 'GPU 调优', tuneGame: '游戏周期优化',
     tuneGpuSub: '建议保持系统默认设置',
     tuneGameSub: '建议保持系统默认设置',
@@ -1603,6 +1617,20 @@ var I18N = {
     tunePerf: 'Performance mode', tunePerfSub: 'Disable battery saver and balanced mode',
     tuneSave: 'Battery saver', tuneSaveSub: 'Limit background activity to extend battery life',
     tuneBal: 'Balanced mode', tuneBalSub: 'Default power/performance trade-off',
+    tunePinScreenKeep: 'Pin screen-on keep-alive',
+    tunePinScreenKeepSub: 'Keep pinned apps awake while screen is on; start {s}s archive countdown only after screen off',
+    tunePinScreenKeepOn: 'Pin screen-on keep-alive enabled (archives {s}s after screen off)',
+    tunePinScreenKeepOff: 'Pin screen-on keep-alive disabled (resumes background countdown)',
+    tuneClean: 'Clean memory after screen off',
+    tuneCleanSub: 'Clear safe background cached processes after screen-off delay (keeps music/nav/push)',
+    tuneCleanWait: 'Delay',
+    tuneCleanUnit: 'min',
+    tuneCleanPreset: '{m}m',
+    tuneCleanOn: 'Screen-off memory clean enabled ({m} min delay)',
+    tuneCleanOff: 'Screen-off memory clean disabled',
+    tuneCleanMinSaved: 'Screen-off clean delay set to {m} min',
+    tuneCleanMinReset: 'Delay reset to default 5 min',
+    tuneCleanMinBad: 'Enter a value between 1 and 180 minutes',
     tuneGpu: 'GPU tuning', tuneGame: 'Game periodic tuning',
     tuneGpuSub: 'Keep the system default setting',
     tuneGameSub: 'Keep the system default setting',
@@ -5703,6 +5731,37 @@ function renderTune(){
      + 'border-bottom:0.5px solid var(--line)">' + T('perfNote') + '</div>';
   h += trowSwitch('save', T('tuneSave'), T('tuneSaveSub'), d.save);
   h += trowSwitch('balanced', T('tuneBal'), T('tuneBalSub'), d.balanced);
+  var pinSec = parseInt(d.shortcut_keep_sec, 10);
+  if (!pinSec || pinSec < 1) pinSec = 30;
+  h += trowSwitch('shortcut_screen_on_keep', T('tunePinScreenKeep'),
+                  T2('tunePinScreenKeepSub', {s: pinSec}), !!d.shortcut_screen_on_keep);
+  var socOn = !!d.screen_off_clean;
+  var socMin = parseInt(d.screen_off_clean_min, 10);
+  if (!socMin || socMin < 1 || socMin > 180) socMin = 5;
+  var socPresets = [1, 5, 10, 30];
+  var socBtns = '';
+  for (var si = 0; si < socPresets.length; si++) {
+    var pm = socPresets[si];
+    socBtns += '<button type="button" class="seg' + (socMin === pm ? ' on' : '') + '" '
+             + 'data-clean-min="' + pm + '" '
+             + 'style="flex:none;min-height:26px;height:26px;padding:0 8px;font-size:12px">'
+             + T2('tuneCleanPreset', {m: pm}) + '</button>';
+  }
+  h += '<div class="trow" style="border-bottom:0;padding-bottom:8px"><div style="flex:1;min-width:0;padding-right:8px">'
+     + '<div class="tl">' + T('tuneClean') + '</div>'
+     + '<div class="ts">' + T('tuneCleanSub') + '</div></div>'
+     + '<label class="switch"><input type="checkbox" data-tune="screen_off_clean"'
+     + (socOn ? ' checked' : '') + '><span class="slider"></span></label></div>'
+     + '<div class="trow" style="padding:0 0 12px;gap:6px;flex-wrap:wrap' + (socOn ? '' : ';opacity:.68') + '">'
+     + '<span style="font-size:12px;color:var(--ink2);flex:none;white-space:nowrap">' + T('tuneCleanWait') + '</span>'
+     + '<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:1;min-width:0">'
+     +   socBtns
+     +   '<span style="display:inline-flex;align-items:center;gap:4px;margin-left:auto">'
+     +     '<input id="tuneCleanMinIn" type="number" inputmode="numeric" min="1" max="180" value="' + socMin + '" placeholder="5" '
+     +     'style="width:50px;text-align:right;padding:4px 6px;font-size:12.5px;border:0.5px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);outline:none;-webkit-appearance:none">'
+     +     '<span style="font-size:12px;color:var(--ink3);white-space:nowrap">' + T('tuneCleanUnit') + '</span>'
+     +   '</span>'
+     + '</div></div>';
   h += trowSwitch('gpu', T('tuneGpu'), T('tuneGpuSub'), d.gpu);
   h += trowSwitch('game', T('tuneGame'), T('tuneGameSub'), d.game);
   if (d.freezer_supported !== false) {
@@ -5741,6 +5800,27 @@ function renderTune(){
   document.getElementById('tuneBody').innerHTML = h;
   var mo = document.getElementById('milletOpen');
   if (mo) mo.onclick = openMillet;
+  var cmIn = document.getElementById('tuneCleanMinIn');
+  if (cmIn) {
+    cmIn.onkeydown = function(ev){ if (ev.key === 'Enter') cmIn.blur(); };
+    cmIn.onblur = function(){
+      var raw = (cmIn.value || '').trim();
+      var cur = parseInt((tuneData && tuneData.screen_off_clean_min) || 5, 10);
+      if (!cur || cur < 1 || cur > 180) cur = 5;
+      if (raw === '') {
+        saveCleanMin(5, true);
+        return;
+      }
+      var n = parseInt(raw, 10);
+      if (!/^\d+$/.test(raw) || isNaN(n) || n < 1 || n > 180) {
+        cmIn.value = String(cur);
+        toast(T('tuneCleanMinBad'));
+        return;
+      }
+      if (n === cur) return;
+      saveCleanMin(n, false);
+    };
+  }
   var rb = document.getElementById('tuneRebootBtn');
   if (rb) rb.onclick = function(){
     if (d.boot_recover_connected === false){
@@ -5926,6 +6006,23 @@ document.getElementById('tuneClose').onclick = function(){
   document.getElementById('tune').classList.remove('show');
 };
 
+function saveCleanMin(mins, isReset){
+  tunePost('screen_off_clean_min=' + mins).then(function(d){
+    tuneData = d;
+    renderTune();
+    var m = (d && d.screen_off_clean_min) || mins;
+    toast(isReset ? T('tuneCleanMinReset') : T2('tuneCleanMinSaved', {m: m}));
+  }).catch(function(){});
+}
+
+document.getElementById('tuneBody').addEventListener('click', function(e){
+  var b = e.target && e.target.closest ? e.target.closest('[data-clean-min]') : null;
+  if (!b) return;
+  var m = parseInt(b.getAttribute('data-clean-min'), 10);
+  if (!m || m < 1 || m > 180) return;
+  saveCleanMin(m, false);
+});
+
 document.getElementById('tuneBody').addEventListener('change', function(e){
   var cb = e.target.closest('[data-tune]');
   if (!cb) return;
@@ -5954,6 +6051,12 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
       perfWanted = !!d.perf;
       localStorage.setItem('perf', perfWanted ? '1' : '0');
       document.getElementById('perfChk').checked = perfWanted;
+    } else if (key === 'shortcut_screen_on_keep'){
+      var ps = (d && d.shortcut_keep_sec) || 30;
+      toast(cb.checked ? T2('tunePinScreenKeepOn', {s: ps}) : T('tunePinScreenKeepOff'));
+    } else if (key === 'screen_off_clean'){
+      var cm = (d && d.screen_off_clean_min) || 5;
+      toast(cb.checked ? T2('tuneCleanOn', {m: cm}) : T('tuneCleanOff'));
     } else if (key === 'freezer'){
       toast(T('tuneFreezerSaved'));
     } else if (key === 'boot_recover'){

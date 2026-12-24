@@ -4768,7 +4768,7 @@ public class Bridge {
         });
     }
 
-    /** arg: "read" 读取；"key=1/0" 写入 */
+    /** arg: "read" 读取；"key=val" 写入 */
     @JavascriptInterface
     public void tune(final int id, final String arg) {
         dispatch(id, new Task() {
@@ -4776,7 +4776,7 @@ public class Bridge {
             public String run() {
                 int i = arg.indexOf('=');
                 if (i < 0) return service.tuningJson();
-                return service.setTuning(arg.substring(0, i), "1".equals(arg.substring(i + 1)));
+                return service.setTuning(arg.substring(0, i), arg.substring(i + 1));
             }
         });
     }
