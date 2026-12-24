@@ -44,10 +44,6 @@ final class RelayGrant {
         }
     }
 
-    static boolean isGranted(Context c, String pkg) {
-        return pkg != null && all(c).optString(pkg, "").length() > 0;
-    }
-
     /** 授权：记下该应用**当前**的签名指纹 */
     static boolean grant(Context c, String pkg) {
         String d = digest(c, pkg);

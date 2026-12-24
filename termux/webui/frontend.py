@@ -961,7 +961,7 @@ padding-top:10px;border-top:0.5px solid var(--line)}
   <div class="risk-box">
     <h3 data-t="riskTitle">使用前请留意</h3>
     <p data-t="riskBody">本软件通过 ADB 直接调用系统命令，能力很强。请勿随意冻结或限制系统必要组件（时钟、桌面启动器、输入法等），否则可能导致闹钟不响、桌面异常、收不到来电等。</p>
-    <a class="risk-link" id="lnkTerms" href="https://github.com/henry-97/MineApp/blob/main/docs/TERMS.md" data-t="riskLink">查看完整「使用须知」→</a>
+    <a class="risk-link" href="https://github.com/henry-97/MineApp/blob/main/docs/TERMS.md" data-t="riskLink">查看完整「使用须知」→</a>
     <p class="risk-foot" data-t="riskFoot">继续使用本软件，即表示自行承担因使用不当造成的风险。</p>
     <div class="risk-btns">
       <button class="ghost" id="riskQuit" data-t="riskQuit">退出</button>
@@ -1096,7 +1096,7 @@ var I18N = {
     sortDefault: '默认', sortMem: '运存', sortIdle: '闲置', sortName: '名称',
     sortCpu: 'CPU', sortWake: '唤醒',
     archive: '归档', pinShortcut: '建标', release: '还原', restrict: '限制', unrestrict: '解限',
-    empty: '没有匹配的应用', adbOff: '调试未连接', loading: '加载中…', connFail: '连接失败',
+    empty: '没有匹配的应用', adbOff: '调试未连接', connFail: '连接失败',
     battery: '电池', health: '健康', temp: '℃',
     hGood: '良好', hUnknown: '未知', hOverheat: '过热', hDead: '损坏',
     hOverVolt: '过压', hFailure: '故障', hCold: '过冷',
@@ -1116,7 +1116,6 @@ var I18N = {
     procMulti: '多开',
     procLoading: '加载中…',
     procNone: '无进程',
-    bannerOff: '等待调试通道连接后即可刷新应用列表', bannerOffHint: '手机重启后需在电脑上执行：adb tcpip {p}',
     bannerFirst: '首次使用：先建立一次调试通道',
     bannerFirstHint: '推荐开启无障碍，手机内即可自动完成无线 ADB 配对。只需连接任意 WLAN 或热点，无需外网。',
     bannerLegacy: '此系统不支持无线调试',
@@ -1144,10 +1143,7 @@ var I18N = {
     bannerA11yToast: '请在系统设置中开启「MineApp无障碍」，返回后会自动继续配对（若变灰被拒，点应用信息右上角 ⋮ 或页面底部 → 允许受限设置）',
     bannerA11yNotReady: '无障碍已授权，但服务尚未连接。请稍候，或重新打开本应用再试',
     bannerOffSafe: '已设置的归档与限制依然生效，待方便时再授权即可',
-    loadingList: '读取列表中', bannerUnauthHint: '解锁手机，勾选「一律允许使用这台计算机进行调试」再点「允许」',
-    bannerOffline: '设备离线', bannerOfflineHint: '重新执行一次：adb tcpip {p}',
-    bannerErr: '调试通道异常', bannerErrHint: '请按下方指引重新开启',
-    bannerGuide: '查看操作指引 ›',
+    loadingList: '读取列表中',
     guideTitle: '开启调试通道',
     guide1: '设置 → 关于手机 → 连点「版本号」7 次，开启开发者选项',
     guide2: '设置 → 更多设置 → 开发者选项 → 打开「USB 调试」',
@@ -1184,18 +1180,11 @@ var I18N = {
       + '<br><br><b>关于数值波动</b>：首次检测结果可能滞后或有波动，这是系统的学习机制决定的 —— 它需要若干个完整的充放电周期才能收敛。'
       + '<b>日常使用一周左右</b>即可得到比较稳定的值；刚装好时看到的数字仅供参考，不必在意一两天的跳动。',
     tSaved: '已保存 {n} 个应用', tCompiling: '正在编译，请稍候',
-    reverting: '还原中',
     tFail: '操作失败：{m}', tCompiled: '预编译完成 {n}s', tReverted: '已取消预编译 {n}s',
     tAlready: '已经是 AOT 状态，无需重复编译',
     tNotAot: '本来就没有全量编译，无需取消',
     cfmAotTimeout: '「{n}」上次全量编译超时了（系统上限 9.5 分钟，这个应用太大编不完）。\n系统默认的 speed-profile 已经在生效，不影响日常使用。\n再试一次吗？',
     tLowMem: '可用内存只剩 {n}M，全量编译几乎一定失败，请先清理后台',
-    cfmKill: '清理「{n}」的后台进程？仅清理后台，不影响应用自启动。',
-    killDontAsk: '下次不再提示',
-    tKilled: '已清理「{n}」，释放 {m}M · 稍后列表自动刷新',
-    tKilledZero: '已清理「{n}」，未释放运存 · 稍后列表自动刷新',
-    tKillIdle: '「{n}」当前没有后台进程',
-    tKillFail: '清理失败：{m}',
     tCleared: '已清空选择', tConnFail: '无法连接服务：{m}', tAdbOff: '调试未连接',
     tPerfNoAdb: '调试未连接，性能模式未生效',
     tPerfOn: '性能模式已开启', tPerfOff: '性能模式已关闭',
@@ -1296,7 +1285,7 @@ var I18N = {
     langAuto: '自动', langZh: '中文', langEn: 'English',
     perfTip: '性能模式',
     perfNote: '「性能模式」不是费电开关 —— 它只是<b>解除主频上限</b>，并不会让 CPU 一直满血跑。前台活干得快，几秒就回落到低频，比被压着主频慢慢磨更省。<br>真正吃待机的是后台偷偷唤醒、联网、刷新。「省电 / 均衡」压主频，前台同样的事要跑更久、后台该醒还是醒，反而<b>又卡又费电</b>。<br>推荐组合：<b>性能模式 + 限制用不着的应用</b>。前台快、后台静，两头都省。',
-    secTip: '界面提示', tipHelp: '控制界面上那些 ⓘ 提示要不要显示。', tipShow: '显示', tipHide: '隐藏',
+    secTip: '界面提示', tipHelp: '控制界面上那些 ⓘ 提示要不要显示。',
     keepCard: '后台卡片',
     aotKeep: '保持AOT', aotOn: '已开启 AOT 保持', aotOff: '已关闭 AOT 保持',
     aotPending: '待补做 ', aotDone: '已保持 ',
@@ -1304,13 +1293,13 @@ var I18N = {
     keepHidden: '已隐藏后台卡片', keepShown: '已显示后台卡片',
     keepFail: '系统没接受这个设置',
     extRepo: 'GitHub GPL-3.0 开源', extFund: '打赏',
-    updCheck: '检查', updChecking: '检查中…',
+    updCheck: '检查',
     updCurrent: 'v {v}', updLatest: '已是最新版本 {v}',
     updLatestShort: '已是最新', updNewShort: '发现 v {v}',
     updFailShort: '检查失败', updCheckingShort: '检查中', updRestart: '将自动重启',
     updNew: '发现新版本 {v}', updOpen: '去下载', updFail: '检查失败，请检查网络',
     updPermNote: '反馈 QQ 群：106752430',
-    updInstall: '更新', updInstalling: '更新中', updFinishing: '安装中', updDone: '完成',
+    updInstall: '更新', updFinishing: '安装中', updDone: '完成',
     updInstallDone: '安装完成，应用即将重启', updInstallFail: '应用内安装失败，已改为浏览器下载',
     updNeedAllow: '已打开系统安装器，请点「允许」完成安装',
     updOpenIt: '已装好，请从桌面打开新版本',
@@ -1353,7 +1342,7 @@ var I18N = {
     sfFbOk: '感谢反馈！已提交至官网审核',
     sfFbLimit: '提交过于频繁，请稍后再试',
     sfFbFail: '提交失败：{m}',
-    rulesBtn: '规则', rulesTitle: '规则与权限', rulesSearchPh: '搜索包名或中文/英文说明',
+    rulesTitle: '规则与权限', rulesSearchPh: '搜索包名或中文/英文说明',
     rulesTabRules: '规则', rulesTabPerms: '权限',
     rulesAll: '全部', rulesEmpty: '没有匹配的规则', rulesMore: '上滑加载更多…',
     rulesSrcHome: '本机桌面', rulesSrcIme: '本机输入法', rulesSrcBuiltin: '内置', rulesSrcDict: '词典',
@@ -1367,7 +1356,7 @@ var I18N = {
     permsAgoFmt: '{t}前',
     safeAuto: '每周自动检查规则更新',
     safeAutoOn: '已开启每周自动检查规则更新', safeAutoOff: '已关闭每周自动检查规则更新',
-    safeTitle: '应用识别库', safeDownload: '下载', safeUpdate: '更新',
+    safeDownload: '下载', safeUpdate: '更新',
     safeSyncing: '下载中…', safeClear: '清除',
     safeNote: '内置关键系统防变砖红线（离线生效）；按需下载公开识别库，下载后只保留本机已安装包，并显示修剪后的条数和大小。规则仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理。',
     safeStateBuiltin: '仅内置红线（{n} 条）',
@@ -1434,7 +1423,7 @@ var I18N = {
     secIcon: '应用图标', iconExpand: '展开', iconCollapse: '折叠', loading: '读取中…',
     secAgo: ' 秒前', minAgo: ' 分钟前', locating: '正在寻找应用（碰屏幕可停止）',
     locFound: '已找到 {n}', locNotFound: '没找到 {n}',
-    idxTitle: '初始化应用查找', idxStart: '开始', idxRunning: '遍历中…', cancel: '取消',
+    idxTitle: '初始化应用查找', idxStart: '开始', idxRunning: '遍历中…',
     a11yKeep: '保持无障碍', a11yKeepOn: '已开启：有 ADB 时自动维持无障碍权限', a11yKeepOff: '已关闭：需要无障碍时将每次提醒授权',
     idxA11yManualTitle: '需要无障碍权限',
     idxA11yManualBody: '你已关闭「保持无障碍」，本应用不会自动开启无障碍服务。可点击下方按钮通过当前 ADB 单次授权，或前往系统设置手动开启。',
@@ -1446,12 +1435,10 @@ var I18N = {
     a11yRestrictedTip: '若无障碍项变灰被拒（如联想 ZUI / 类原生系统）：先点「打开应用信息」→ 右上角 ⋮（Android 15 在页面最底部）→ 开启「允许受限设置」，再返回打开无障碍。',
     chanTitle: '执行通道',
     bootRecTitle: '重启自恢复 ADB',
-    bootRecStrong: '强烈建议开启',
     bootRecNote: '<b style="color:var(--green)">强烈建议开启</b> · 重启连 WLAN 自动恢复',
     bootRecOsBugNote: 'Android 11/12 系统原生 Bug 会导致重启清空 WLAN 信任记录，需点一次「允许」后自动恢复',
     bootRecReady: '已就绪', bootRecNotReady: '未就绪',
-    bootRecNeedPair: '需先无线配对', bootRecNeedPerm: '连接后自动授权',
-    bootRecUntrusted: '需信任当前 WLAN', bootRecBlocked: '系统限制写入',
+    bootRecUntrusted: '需信任当前 WLAN',
     bootRecBlockedHint: '当前系统限制写入无线调试设置，暂不支持重启自恢复',
     bootRecNeedPermHint: '未就绪：请先保持调试连接以自动授予权限',
     bootRecGuidePair: '重启自恢复 ADB 当前「未就绪」：需要先在「无线 ADB」模式下完成一次无线配对。\n\n配对完成后可随时切回 Shizuku 或其他通道，重启连上已信任 WLAN 仍会自动恢复本地 ADB 5555 并无缝兜底。\n\n是否现在切换到「无线 ADB」并开始自动配对？',
@@ -1462,7 +1449,7 @@ var I18N = {
     rebootNoAdb: '当前调试通道未连接，无法在应用内重启',
     rebooting: '正在重启手机…',
     rebootFail: '重启命令执行失败',
-    szTitle: 'Shizuku 授权', szAsk: '授权', szOk: 'Shizuku 已授权', szOff: 'Shizuku 未运行', szNoPerm: 'Shizuku 未授权',
+    szAsk: '授权', szOk: 'Shizuku 已授权', szNoPerm: 'Shizuku 未授权',
     szNotRunning: 'Shizuku 没在运行：请先打开 Shizuku App，用「无线调试启动」或「root 启动」把它跑起来',
     szAskFail: '申请授权失败，请确认 Shizuku 已启动后重试',
     szGranted: '已获得 Shizuku 授权', szWait: '请在 Shizuku 的弹框里点「允许」',
@@ -1470,7 +1457,6 @@ var I18N = {
     idxHintOff: '不再提示',
     safeHintNone: '尚未下载完整应用识别规则（约 1.7 MB）—— 仅内置核心红线。<b>去下载</b>',
     idxUnsupported: '检测到应用查找暂不支持本系统，建议反馈 issue，以便持续更新',
-    idxNeedA11y: '无障碍没能自动开启（当前没有可用的调试通道）：请到系统设置里手动打开「MineApp无障碍」',
     idxBridgeErr: '接口未注册：{m}（应用装的是旧版或构建异常，请反馈 issue）',
     idxA11yTitle: '无障碍没能自动开启',
     idxA11yBody: '有调试通道时本应用会自己把无障碍服务绑上，无需手动操作。这一次没成功，通常是三条通道（ADB / 无线 ADB / Root）都还没接通——请先在设置页把通道连上，再回来重试；也可以先走经典方式（模拟操作 + 截图解析），速度会慢不少。',
@@ -1503,7 +1489,6 @@ var I18N = {
     tNoArchived: '所选应用中没有已归档的',
     tNoIconShortcut: '所选应用均无桌面图标，无法建标',
     tShortcutSkip: '（跳过 {n} 个无桌面图标）',
-    tShortcutUnsupported: '当前桌面不支持添加快捷方式，或未授予「桌面快捷方式」权限',
     cfmShortcutPerm: '系统拦截了桌面快捷方式创建，请先开启「桌面快捷方式」权限。\n\n是否立即前往本应用权限页开启？',
     tPickRestrict: '请先勾选要限制的应用',
     tPickUnrestrict: '请先勾选要解除限制的应用',
@@ -1524,7 +1509,7 @@ var I18N = {
     sortDefault: 'Default', sortMem: 'RAM', sortIdle: 'Idle', sortName: 'Name',
     sortCpu: 'CPU', sortWake: 'Wakeups',
     archive: 'Archive', pinShortcut: 'Shortcut', release: 'Restore', restrict: 'Restrict', unrestrict: 'Unrestrict',
-    empty: 'No matching apps', adbOff: 'ADB off', loading: 'Loading…', connFail: 'Failed',
+    empty: 'No matching apps', adbOff: 'ADB off', connFail: 'Failed',
     battery: 'Battery', health: 'Health ', temp: '℃',
     hGood: 'Good', hUnknown: 'Unknown', hOverheat: 'Overheat', hDead: 'Dead',
     hOverVolt: 'Over volt', hFailure: 'Failure', hCold: 'Cold',
@@ -1544,7 +1529,6 @@ var I18N = {
     procMulti: 'dual',
     procLoading: 'Loading…',
     procNone: 'No processes',
-    bannerOff: 'Waiting for the ADB channel — the list refreshes once connected', bannerOffHint: 'After reboot, run on a PC: adb tcpip {p}',
     bannerFirst: 'First-time setup: establish a debug channel',
     bannerFirstHint: 'Recommended: enable accessibility to pair ADB over Wi-Fi entirely on the phone. Any WLAN or hotspot is enough; internet access is not required.',
     bannerLegacy: 'Wireless debugging is not available on this Android version',
@@ -1572,10 +1556,7 @@ var I18N = {
     bannerA11yToast: 'Enable "MineApp Accessibility" in Settings; pairing continues automatically when you return (if greyed out, allow restricted settings in App info).',
     bannerA11yNotReady: 'Accessibility is enabled, but the service is not connected yet. Wait a moment or reopen the app.',
     bannerOffSafe: 'Your archives and restrictions stay in effect — re-authorise whenever convenient',
-    loadingList: 'Loading list…', bannerUnauthHint: 'Unlock the phone, tick "Always allow from this computer" then tap Allow',
-    bannerOffline: 'Device offline', bannerOfflineHint: 'Run again: adb tcpip {p}',
-    bannerErr: 'ADB channel error', bannerErrHint: 'Follow the guide below to re-enable',
-    bannerGuide: 'Setup guide ›',
+    loadingList: 'Loading list…',
     guideTitle: 'Enable the ADB channel',
     guide1: 'Settings → About phone → tap "Version" 7 times to unlock Developer options',
     guide2: 'Settings → Additional settings → Developer options → turn on "USB debugging"',
@@ -1609,18 +1590,11 @@ var I18N = {
       + '<br><br><b>About fluctuations</b>: the first reading may lag or bounce around. That is how the system learns — it needs a few complete charge cycles to converge. '
       + 'Expect a stable figure after <b>about a week of normal use</b>; right after installing, treat the number as a rough reference and do not worry about day-to-day jitter.',
     tSaved: 'Saved {n} apps', tCompiling: 'Compiling, please wait',
-    reverting: 'Reverting',
     tFail: 'Failed: {m}', tCompiled: 'Compiled in {n}s', tReverted: 'Reverted in {n}s',
     tAlready: 'Already AOT-compiled, nothing to do',
     tNotAot: 'Not AOT-compiled, nothing to undo',
     cfmAotTimeout: '"{n}" timed out last time (the system cap is 9.5 min; this app is too big).\nThe default speed-profile is already active, so nothing is broken.\nTry again anyway?',
     tLowMem: 'Only {n}M free — full compilation will almost certainly fail. Close some apps first.',
-    cfmKill: 'Clear background processes of "{n}"? Background only — auto-start is unaffected.',
-    killDontAsk: "Don't ask again",
-    tKilled: 'Cleared "{n}", freed {m}M · list refreshes shortly',
-    tKilledZero: 'Cleared "{n}", no memory freed · list refreshes shortly',
-    tKillIdle: '"{n}" has no background processes right now',
-    tKillFail: 'Failed: {m}',
     tCleared: 'Selection cleared', tConnFail: 'Cannot reach service: {m}', tAdbOff: 'ADB not connected',
     tPerfNoAdb: 'ADB not connected, performance mode not applied',
     tPerfOn: 'Performance mode on', tPerfOff: 'Performance mode off',
@@ -1721,7 +1695,7 @@ var I18N = {
     langAuto: 'Auto', langZh: '中文', langEn: 'English',
     perfTip: 'Performance',
     perfNote: "'Performance' sounds like a battery hog, but it isn't — it only <b>lifts the CPU's peak-frequency cap</b>; it does not pin the CPU at full tilt. Foreground work finishes in seconds and the CPU drops back down, which costs less than grinding along under a cap.<br>What actually drains a phone on standby is background apps waking, going online and refreshing. Battery-saver / balanced modes cap the CPU, so the foreground takes longer while the background keeps waking — <b>slower and just as thirsty</b>.<br>Our recommendation: <b>Performance + restrict the apps you don't need</b>. Fast foreground, quiet background — you save on both ends.",
-    secTip: 'Hints', tipHelp: 'Controls whether the little ⓘ hints are shown in the UI.', tipShow: 'Show', tipHide: 'Hide',
+    secTip: 'Hints', tipHelp: 'Controls whether the little ⓘ hints are shown in the UI.',
     keepCard: 'Card',
     aotKeep: 'Keep AOT', aotOn: 'AOT keep enabled', aotOff: 'AOT keep disabled',
     aotPending: 'Pending ', aotDone: 'Kept ',
@@ -1729,13 +1703,13 @@ var I18N = {
     keepHidden: 'Recents card hidden', keepShown: 'Recents card shown',
     keepFail: 'The system refused this setting',
     extRepo: 'GitHub · GPL-3.0', extFund: 'Sponsor',
-    updCheck: 'Check', updChecking: 'Checking…',
+    updCheck: 'Check',
     updCurrent: 'v {v}', updLatest: 'Up to date ({v})',
     updLatestShort: 'Up to date', updNewShort: 'v {v} found',
     updFailShort: 'Check failed', updCheckingShort: 'Checking', updRestart: 'Will restart',
     updNew: 'New version {v} available', updOpen: 'Get it',
     updPermNote: 'Feedback QQ group: 106752430',
-    updInstall: 'Update', updInstalling: 'Updating', updFinishing: 'Installing', updDone: 'Done',
+    updInstall: 'Update', updFinishing: 'Installing', updDone: 'Done',
     updInstallDone: 'Installed — the app will restart', updInstallFail: 'In-app install failed — opening the browser instead',
     updNeedAllow: 'System installer opened — tap Allow to finish',
     updOpenIt: 'Installed — open it from the launcher',
@@ -1779,7 +1753,7 @@ var I18N = {
     sfFbOk: 'Thanks! Feedback submitted to MineApp',
     sfFbLimit: 'Too many submissions — please wait a moment',
     sfFbFail: 'Submission failed: {m}',
-    rulesBtn: 'Rules', rulesTitle: 'Rules & Perms', rulesSearchPh: 'Search package or description',
+    rulesTitle: 'Rules & Perms', rulesSearchPh: 'Search package or description',
     rulesTabRules: 'Rules', rulesTabPerms: 'Perms',
     rulesAll: 'All', rulesEmpty: 'No matching rules', rulesMore: 'Scroll for more…',
     rulesSrcHome: 'Home', rulesSrcIme: 'IME', rulesSrcBuiltin: 'Built-in', rulesSrcDict: 'DB',
@@ -1793,7 +1767,7 @@ var I18N = {
     permsAgoFmt: '{t} ago',
     safeAuto: 'Auto-check rules weekly',
     safeAutoOn: 'Weekly rule auto-update enabled', safeAutoOff: 'Weekly rule auto-update disabled',
-    safeTitle: 'Safety DB', safeDownload: 'Download', safeUpdate: 'Update',
+    safeDownload: 'Download', safeUpdate: 'Update',
     safeSyncing: 'Downloading…', safeClear: 'Clear',
     safeNote: 'Built-in critical redlines work offline. The optional download is pruned to packages installed on this device; the displayed count and size are the local pruned result. Reference only — improper ADB management risks data loss.',
     safeStateBuiltin: 'Built-in redlines only ({n})',
@@ -1860,7 +1834,7 @@ var I18N = {
     secIcon: 'App icon', iconExpand: 'More', iconCollapse: 'Less', loading: 'Loading…',
     secAgo: 's ago', minAgo: 'm ago', locating: 'Looking for app (tap to stop)',
     locFound: 'Found {n}', locNotFound: 'Not found: {n}',
-    idxTitle: 'App lookup index', idxStart: 'Start', idxRunning: 'Scanning…', cancel: 'Cancel',
+    idxTitle: 'App lookup index', idxStart: 'Start', idxRunning: 'Scanning…',
     a11yKeep: 'Keep A11y', a11yKeepOn: 'Enabled: auto-maintain Accessibility when ADB is active', a11yKeepOff: 'Disabled: prompt for Accessibility each time when needed',
     idxA11yManualTitle: 'Accessibility permission needed',
     idxA11yManualBody: '"Keep A11y" is off, so this app will not enable Accessibility automatically. Tap below to grant once via ADB, or enable it manually in Settings.',
@@ -1872,12 +1846,10 @@ var I18N = {
     a11yRestrictedTip: 'If greyed out / blocked (e.g. Lenovo ZUI / stock Android 13–15+): tap "Open app info" → top-right ⋮ (or bottom on Android 15+) → enable "Allow restricted settings", then retry.',
     chanTitle: 'Execution channel',
     bootRecTitle: 'Auto-recover ADB on reboot',
-    bootRecStrong: 'Strongly recommended',
     bootRecNote: '<b style="color:var(--green)">Recommended</b> · Auto-restore on WLAN',
     bootRecOsBugNote: 'Android 11/12 OS bug clears WLAN trust on reboot; tap Allow once to finish restore',
     bootRecReady: 'Ready', bootRecNotReady: 'Not ready',
-    bootRecNeedPair: 'Pair wireless first', bootRecNeedPerm: 'Auto-grants when connected',
-    bootRecUntrusted: 'Trust WLAN once', bootRecBlocked: 'Blocked by ROM',
+    bootRecUntrusted: 'Trust WLAN once',
     bootRecBlockedHint: 'This ROM blocks writing wireless ADB settings; auto-recovery is unavailable',
     bootRecNeedPermHint: 'Not ready: keep a debugging channel connected so permission can be granted automatically',
     bootRecGuidePair: 'Auto-recover ADB is "Not ready" yet: please complete a one-time wireless pairing in "Wireless ADB" mode first.\n\nYou can switch back to Shizuku or another channel afterwards — local ADB 5555 will still auto-recover on reboot over trusted WLAN.\n\nSwitch to "Wireless ADB" and start pairing now?',
@@ -1888,7 +1860,7 @@ var I18N = {
     rebootNoAdb: 'ADB is not connected — cannot reboot from the app',
     rebooting: 'Rebooting device…',
     rebootFail: 'Reboot command failed',
-    szTitle: 'Shizuku permission', szAsk: 'Grant', szOk: 'Shizuku granted', szOff: 'Shizuku not running', szNoPerm: 'Shizuku not granted',
+    szAsk: 'Grant', szOk: 'Shizuku granted', szNoPerm: 'Shizuku not granted',
     szNotRunning: 'Shizuku is not running — open the Shizuku app and start it via wireless debugging or root',
     szAskFail: 'Permission request failed; make sure Shizuku is running and retry',
     szGranted: 'Shizuku permission granted', szWait: 'Tap Allow in the Shizuku dialog',
@@ -1896,7 +1868,6 @@ var I18N = {
     idxHintOff: 'Don\'t show again',
     safeHintNone: 'Full app safety rules (~1.7 MB) not downloaded — built-in redlines only. <b>Download</b>',
     idxUnsupported: 'App lookup is not supported on this launcher yet — please open an issue so we can add it',
-    idxNeedA11y: 'Accessibility could not be auto-enabled (no working debug channel): open Settings and enable "MineApp Accessibility" manually',
     idxBridgeErr: 'Bridge method not exposed: {m} (stale or broken build — please open an issue)',
     idxA11yTitle: 'Accessibility could not be auto-enabled',
     idxA11yBody: 'The app binds the accessibility service itself whenever a debug channel is available — no manual step. This attempt failed, which usually means none of the channels (ADB / wireless ADB / Root) is connected yet. Connect one in Settings and retry, or use the classic path (synthetic input + dump parsing), which is much slower.',
@@ -1930,7 +1901,6 @@ var I18N = {
     tNoArchived: 'None of the selected apps is archived',
     tNoIconShortcut: 'Selected apps have no home-screen icon',
     tShortcutSkip: ' ({n} without icon skipped)',
-    tShortcutUnsupported: 'Launcher does not support pinned shortcuts or permission was denied',
     cfmShortcutPerm: 'Shortcut creation was blocked by the system. Please enable the "Home screen shortcuts" permission for Mine App.\n\nOpen app permission settings now?',
     tPickRestrict: 'Select apps to restrict first',
     tPickUnrestrict: 'Select apps to unrestrict first',
@@ -5026,22 +4996,6 @@ document.getElementById('list').addEventListener('click', function(e){
 });
 
 /* 单应用清理：am kill 只杀后台进程，不动自启动，也不改启用状态 */
-var killNoAsk = 'killNoAsk';
-function doKill(pkg, nm, pss){
-  // 把列表里显示的那个 PSS 一起带上，后端就不用再跑一次全量 meminfo
-  fetch('/api/kill', {method:'POST', headers:{'Content-Type':'application/json'},
-                      body: JSON.stringify({pkg: pkg, pss: pss || 0})})
-    .then(function(r){ return r.json(); })
-    .then(function(d){
-      if (!d.ok){ toast(T2('tKillFail', {m: d.msg || T('tUnknown')})); return; }
-      var freed = Math.round((d.freed_kb || 0) / 1024);
-      // 文案比默认长，多留一会儿
-      toast(freed > 0 ? T2('tKilled', {n: nm, m: freed}) : T2('tKilledZero', {n: nm}), 3200);
-      // 稍等一下再刷新，让系统的运存统计跟上
-      setTimeout(function(){ load(true); }, 800);
-    })
-    .catch(function(){ toast(T2('tKillFail', {m: T('tUnknown')})); });
-}
 document.getElementById('list').addEventListener('click', function(e){
   var kx = e.target.closest('.kill-x');
   if (!kx) return;
@@ -6250,9 +6204,6 @@ document.getElementById('riskQuit').addEventListener('click', function(){
 document.getElementById('tipChk').addEventListener('change', function(){
   showTip = this.checked;
   localStorage.setItem('showTip', showTip ? '1' : '0');
-  // 重新打开「界面提示」时，把「清理不再提示」也一起复位 ——
-  // 否则用户勾过一次之后，就再也没有入口能把它改回来了
-  if (showTip) localStorage.removeItem('killNoAsk');
   applyTip();
   renderSettings();
 });

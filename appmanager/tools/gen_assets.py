@@ -40,92 +40,58 @@ SHIM = r"""
       catch (e) { delete pending[id]; resolve({ok:false, bridgeError:method}); }
     });
   }
+  var NOARG = {list:1,usage:1,aotsync:1,aotstate:1,chanstate:1,recoveradb:1,rebootdev:1,
+    shizukustate:1,shizukuask:1,a11ystate:1,a11ygrant:1,appinfo:1,a11ysettings:1,wifisettings:1,
+    refreshstat:1,riskok:1,riskagree:1,historyclear:1,history:1,relaylist:1,pickapk:1,update:1,
+    notice:1,keepalive:1,installprogress:1,safetystatus:1,exstatus:1,powernow:1,powerstats:1,
+    appopssummary:1,backupstate:1,backuppick:1};
+  var PKGS = {freeze:1,unfreeze:1,shortcut:1,restrict:1,unrestrict:1};
+  var BOOL_ON = {perf:1,aotkeep:1,a11ykeep:1,hiderecents:1};
+  var RAW_JSON = {safetyfeedback:1,backupsave:1,backupshare:1,backuprestore:1};
   window.fetch = function(url, opts){
     var body = {};
     if (opts && opts.body) { try { body = JSON.parse(opts.body); } catch (e) {} }
     var pkgs = JSON.stringify(body.pkgs || []);
     var path = String(url || '').split('?')[0];
+    var ep = path.indexOf('/api/') === 0 ? path.slice(5) : '';
     var p;
-    if (path === '/api/list') p = call('list', '');
-    else if (path === '/api/freeze') p = call('freeze', pkgs);
-    else if (path === '/api/unfreeze') p = call('unfreeze', pkgs);
-    else if (path === '/api/shortcut') p = call('shortcut', pkgs);
-    else if (path === '/api/shortcutkeep') p = call('shortcutkeep', body.sec == null ? '' : String(body.sec));
-    else if (path === '/api/restrict') p = call('restrict', pkgs);
-    else if (path === '/api/unrestrict') p = call('unrestrict', pkgs);
-    else if (path === '/api/perf') p = call('perf', body.on ? '1' : '0');
-    else if (path === '/api/usage') p = call('usage', '');
-    else if (path === '/api/tune') p = call('tune', body.k || '');
-    else if (path === '/api/millet') p = call('millet', body.csv || '');
-    else if (path === '/api/name') p = call('name', body.name || '');
-    else if (path === '/api/icon') p = call('icon', body.key || '');
-    else if (path === '/api/kill') p = call('kill', (body.pkg || '') + '|' + (body.pss || 0));
-    else if (path === '/api/locate') p = call('locate',
+    if (NOARG[ep]) p = call(ep, '');
+    else if (PKGS[ep]) p = call(ep, pkgs);
+    else if (BOOL_ON[ep]) p = call(ep, body.on ? '1' : '0');
+    else if (RAW_JSON[ep]) p = call(ep, JSON.stringify(body || {}));
+    else if (ep === 'battsettings') p = call('battSettings', '');
+    else if (ep === 'shortcutkeep') p = call(ep, body.sec == null ? '' : String(body.sec));
+    else if (ep === 'tune') p = call(ep, body.k || '');
+    else if (ep === 'millet') p = call(ep, body.csv || '');
+    else if (ep === 'name') p = call(ep, body.name || '');
+    else if (ep === 'icon') p = call(ep, body.key || '');
+    else if (ep === 'kill') p = call(ep, (body.pkg || '') + '|' + (body.pss || 0));
+    else if (ep === 'locate') p = call(ep,
         (body.label || '') + '|' + (body.hint || '') + '|' +
         (body.page == null ? -1 : body.page) + '|' +
         (body.found || '') + '|' + (body.nf || '') + '|' + (body.pkg || ''));
-    else if (path === '/api/buildindex') p = call('buildindex', body.classic ? 'classic' : '');
-    else if (path === '/api/jslog') p = call('jslog', String(body.msg || ''));
-    else if (path === '/api/aotsync') p = call('aotsync', '');
-    else if (path === '/api/aotkeep') p = call('aotkeep', body.on ? '1' : '0');
-    else if (path === '/api/aotstate') p = call('aotstate', '');
-    else if (path === '/api/aot') p = call('aot', (body.pkg || '') + '|' + (body.on ? '1' : '0'));
-    else if (path === '/api/setport') p = call('setport', String(body.port == null ? '' : body.port));
-    else if (path === '/api/chanstate') p = call('chanstate', '');
-    else if (path === '/api/setchan') p = call('setchan', body.chan || '');
-    else if (path === '/api/bootrecoverstate') p = call('bootrecoverstate', '');
-    else if (path === '/api/bootrecover') p = call('bootrecover', body.on ? '1' : '0');
-    else if (path === '/api/recoveradb') p = call('recoveradb', '');
-    else if (path === '/api/rebootdev') p = call('rebootdev', '');
-    else if (path === '/api/shizukustate') p = call('shizukustate', '');
-    else if (path === '/api/shizukuask') p = call('shizukuask', '');
-    else if (path === '/api/a11ykeep') p = call('a11ykeep', body.on ? '1' : '0');
-    else if (path === '/api/a11ystate') p = call('a11ystate', '');
-    else if (path === '/api/a11ygrant') p = call('a11ygrant', '');
-    else if (path === '/api/appinfo') p = call('appinfo', '');
-    else if (path === '/api/a11ysettings') p = call('a11ysettings', '');
-    else if (path === '/api/wifisettings') p = call('wifisettings', '');
-    else if (path === '/api/setnight') p = call('setnight', body.dark ? '1' : '0');
-    else if (path === '/api/refreshstat') p = call('refreshstat', '');
-    else if (path === '/api/riskok') p = call('riskok', '');
-    else if (path === '/api/procs') p = call('procs', String(body.pkg || ''));
-    else if (path === '/api/riskagree') p = call('riskagree', '');
-    else if (path === '/api/historylimit') p = call('historylimit', String(body.limit === undefined ? '' : body.limit));
-    else if (path === '/api/historyclear') p = call('historyclear', '');
-    else if (path === '/api/history') p = call('history', '');
-    else if (path === '/api/relaylist') p = call('relaylist', '');
-    else if (path === '/api/relayset') p = call('relayset', String((body.pkg || '') + '|' + (body.on ? '1' : '0')));
-    else if (path === '/api/pickapk') p = call('pickapk', '');
-    else if (path === '/api/update') p = call('update', '');
-    else if (path === '/api/notice') p = call('notice', '');
-    else if (path === '/api/design') p = call('design', String(body.mah || 0));
-    else if (path === '/api/opensetting') p = call('opensetting', String(body.k || ''));
-    else if (path === '/api/battsettings') p = call('battSettings', '');
-    else if (path === '/api/keepalive') p = call('keepalive', '');
-    else if (path === '/api/installupdate') p = call('installupdate', String(body.url || '') + '|' + String(body.sha256 || '') + '|' + String(body.site_url || '') + '|' + String(body.site_sha256 || ''));
-    else if (path === '/api/installprogress') p = call('installprogress', '');
-    else if (path === '/api/hiderecents') p = call('hiderecents', body.on ? '1' : '0');
-    else if (path === '/api/safetystatus') p = call('safetystatus', '');
-    else if (path === '/api/safetyinfo') p = call('safetyinfo', (body.pkg || '') + '|' + (body.lang || 'zh') + '|' + (body.ex ? '1' : '0'));
-    else if (path === '/api/safetyexinfo') p = call('safetyexinfo', (body.pkg || '') + '|' + (body.lang || 'zh'));
-    else if (path === '/api/exstatus') p = call('exstatus', '');
-    else if (path === '/api/safetycheck') p = call('safetycheck', (body.lang || 'zh') + '|' + pkgs);
-    else if (path === '/api/safetysync') p = call('safetysync', body.clear ? 'clear' : '');
-    else if (path === '/api/safetybrowse') p = call('safetybrowse', (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
-    else if (path === '/api/safetyfeedback') p = call('safetyfeedback', JSON.stringify(body || {}));
-    else if (path === '/api/powernow') p = call('powernow', '');
-    else if (path === '/api/powerstats') p = call('powerstats', '');
-    else if (path === '/api/appops') p = call('appops', String(body.pkg || ''));
-    else if (path === '/api/setop') p = call('setop', (body.pkg || '') + '|' + (body.op || '') + '|' + (body.allow ? '1' : '0'));
-    else if (path === '/api/appopssummary') p = call('appopssummary', '');
-    else if (path === '/api/sharelog') p = call('sharelog', body.lang || 'zh');
-    else if (path === '/api/shareapk') p = call('shareapk', String(body.pkg || '') + '|' + String(body.lang || 'zh'));
-    else if (path === '/api/backupstate') p = call('backupstate', '');
-    else if (path === '/api/backupdir') p = call('backupdir', String(body.action || ''));
-    else if (path === '/api/backupsave') p = call('backupsave', JSON.stringify(body || {}));
-    else if (path === '/api/backupshare') p = call('backupshare', JSON.stringify(body || {}));
-    else if (path === '/api/backuppick') p = call('backuppick', '');
-    else if (path === '/api/backuprestore') p = call('backuprestore', JSON.stringify(body || {}));
+    else if (ep === 'buildindex') p = call(ep, body.classic ? 'classic' : '');
+    else if (ep === 'jslog') p = call(ep, String(body.msg || ''));
+    else if (ep === 'aot') p = call(ep, (body.pkg || '') + '|' + (body.on ? '1' : '0'));
+    else if (ep === 'setport') p = call(ep, String(body.port == null ? '' : body.port));
+    else if (ep === 'setchan') p = call(ep, body.chan || '');
+    else if (ep === 'setnight') p = call(ep, body.dark ? '1' : '0');
+    else if (ep === 'procs') p = call(ep, String(body.pkg || ''));
+    else if (ep === 'historylimit') p = call(ep, String(body.limit === undefined ? '' : body.limit));
+    else if (ep === 'relayset') p = call(ep, String((body.pkg || '') + '|' + (body.on ? '1' : '0')));
+    else if (ep === 'design') p = call(ep, String(body.mah || 0));
+    else if (ep === 'opensetting') p = call(ep, String(body.k || ''));
+    else if (ep === 'installupdate') p = call(ep, String(body.url || '') + '|' + String(body.sha256 || '') + '|' + String(body.site_url || '') + '|' + String(body.site_sha256 || ''));
+    else if (ep === 'safetyinfo') p = call(ep, (body.pkg || '') + '|' + (body.lang || 'zh') + '|' + (body.ex ? '1' : '0'));
+    else if (ep === 'safetyexinfo') p = call(ep, (body.pkg || '') + '|' + (body.lang || 'zh'));
+    else if (ep === 'safetycheck') p = call(ep, (body.lang || 'zh') + '|' + pkgs);
+    else if (ep === 'safetysync') p = call(ep, body.clear ? 'clear' : '');
+    else if (ep === 'safetybrowse') p = call(ep, (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
+    else if (ep === 'appops') p = call(ep, String(body.pkg || ''));
+    else if (ep === 'setop') p = call(ep, (body.pkg || '') + '|' + (body.op || '') + '|' + (body.allow ? '1' : '0'));
+    else if (ep === 'sharelog') p = call(ep, body.lang || 'zh');
+    else if (ep === 'shareapk') p = call(ep, String(body.pkg || '') + '|' + String(body.lang || 'zh'));
+    else if (ep === 'backupdir') p = call(ep, String(body.action || ''));
     else p = Promise.resolve({});
     return p.then(function(d){
       return { ok: true, json: function(){ return Promise.resolve(d); } };

@@ -566,11 +566,6 @@ public final class PkgSafety {
     }
 
     private static String httpPostJson(
-            String urlStr, String body, int maxBytes, String installId) throws Exception {
-        return httpPostJson(urlStr, body, maxBytes, installId, null);
-    }
-
-    private static String httpPostJson(
             String urlStr, String body, int maxBytes, String installId,
             Map<String, String> extraHeaders) throws Exception {
         HttpURLConnection c = null;
@@ -720,10 +715,6 @@ public final class PkgSafety {
         return result;
     }
 
-    private static String installedPackagesHash(Context ctx) throws Exception {
-        return installedPackagesHash(installedPackageNames(ctx));
-    }
-
     private static String installedPackagesHash(Set<String> installed) throws Exception {
         List<String> names = new ArrayList<String>(installed);
         Collections.sort(names);
@@ -782,11 +773,6 @@ public final class PkgSafety {
         } catch (Throwable ignored) {
             return null;
         }
-    }
-
-    /** 单个包的完整安全说明 JSON（规则浏览页调用默认不附带独家信息）。 */
-    public static String infoJson(Context ctx, String pkg, boolean zh) {
-        return infoJson(ctx, pkg, zh, false);
     }
 
     /**
@@ -902,19 +888,9 @@ public final class PkgSafety {
         return o.toString();
     }
 
-    /** 用户手动触发：从 www.mineapp.download/rules/ 拉取公开识别库并校验 SHA-256 后落盘。 */
-    public static String download(Context ctx) {
-        return downloadFromBase(ctx, BASE_URL);
-    }
-
     /** 由当前执行通道提供完整包名快照，避免 Android 包可见性把日常 App 过滤掉。 */
     public static String download(Context ctx, Set<String> installed) {
         return downloadFromBase(ctx, BASE_URL, installed);
-    }
-
-    /** 可测试入口：支持本地 HTTP 测试验证公开词典的元数据、解析与 SHA-256 校验链路。 */
-    static String downloadFromBase(Context ctx, String baseUrl) {
-        return downloadFromBase(ctx, baseUrl, null);
     }
 
     private static String downloadFromBase(Context ctx, String baseUrl, Set<String> installedOverride) {

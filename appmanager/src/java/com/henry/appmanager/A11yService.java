@@ -40,7 +40,9 @@ public class A11yService extends AccessibilityService {
     private static final int MODE_IDLE = 0;
     private static final int MODE_ARCHIVE = 1;
     private static final int MODE_AUTOPAIR = 2;
+    private static final int MODE_CONSENT = 3;
     private static volatile int appliedMode = MODE_UNSET;
+    private static volatile boolean consentWindow = false;
     private static final String[] AUTOPAIR_PACKAGES = new String[] {
             "com.android.settings",
             "com.google.android.permissioncontroller",
@@ -52,6 +54,71 @@ public class A11yService extends AccessibilityService {
     /** 服务是否已连接（用户在系统设置里打开之后才是 true）。 */
     static boolean ready() {
         return inst != null;
+    }
+
+    static A11yService activeInstance() {
+        return inst;
+    }
+
+    /** 仅在 AdbAutoRecover 触发系统无线调试授权框后的极短窗口（<=10s）临时开启交互窗口读取。 */
+    static void setConsentWindow(boolean on) {
+        if (consentWindow == on) return;
+        consentWindow = on;
+        refreshEventFilter();
+    }
+
+    /**
+     * 枚举当前屏幕上属于系统包（FLAG_SYSTEM / FLAG_UPDATED_SYSTEM_APP）且非本应用的窗口根节点，
+     * 供 AdbAutoRecover 在自触发的短窗口内校验已信任 BSSID 的无线调试弹窗，杜绝第三方应用伪造。
+     */
+    static java.util.List<AccessibilityNodeInfo> getSystemWindowRoots(Context ctx) {
+        java.util.ArrayList<AccessibilityNodeInfo> out = new java.util.ArrayList<AccessibilityNodeInfo>(4);
+        A11yService s = inst;
+        if (s == null || ctx == null) return out;
+        String selfPkg = ctx.getPackageName();
+        java.util.HashSet<String> seen = new java.util.HashSet<String>();
+        try {
+            AccessibilityNodeInfo active = s.getRootInActiveWindow();
+            addIfSystemRoot(ctx, selfPkg, active, seen, out);
+        } catch (Throwable ignored) { }
+        try {
+            List<android.view.accessibility.AccessibilityWindowInfo> wins = s.getWindows();
+            if (wins != null) {
+                for (android.view.accessibility.AccessibilityWindowInfo w : wins) {
+                    if (w == null) continue;
+                    AccessibilityNodeInfo r = null;
+                    try { r = w.getRoot(); } catch (Throwable ignored) { }
+                    addIfSystemRoot(ctx, selfPkg, r, seen, out);
+                }
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    private static void addIfSystemRoot(Context ctx, String selfPkg, AccessibilityNodeInfo root,
+                                        java.util.Set<String> seen,
+                                        java.util.List<AccessibilityNodeInfo> out) {
+        if (root == null) return;
+        CharSequence p = root.getPackageName();
+        String pkg = p == null ? "" : p.toString();
+        if (pkg.isEmpty() || pkg.equals(selfPkg)) return;
+        if (!isSystemPackage(ctx, pkg)) return;
+        String key = pkg + "#" + root.getWindowId();
+        if (seen.add(key)) out.add(root);
+    }
+
+    private static boolean isSystemPackage(Context ctx, String pkg) {
+        if ("android".equals(pkg) || "com.android.systemui".equals(pkg)
+                || "com.android.settings".equals(pkg)) return true;
+        try {
+            android.content.pm.ApplicationInfo ai =
+                    ctx.getPackageManager().getApplicationInfo(pkg, 0);
+            int mask = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                    | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+            return ai != null && (ai.flags & mask) != 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** 记录用户确实使用过无障碍相关功能，供启动自愈区分“老用户升级掉绑”与“从未用过无障碍”。 */
@@ -168,14 +235,16 @@ public class A11yService extends AccessibilityService {
         final A11yService s = inst;
         if (s == null) return;
         final int target = AutoPair.running() ? MODE_AUTOPAIR
-                : (ArchiveShortcut.hasActiveEntries() ? MODE_ARCHIVE : MODE_IDLE);
+                : (consentWindow ? MODE_CONSENT
+                : (ArchiveShortcut.hasActiveEntries() ? MODE_ARCHIVE : MODE_IDLE));
         if (target == appliedMode) return;
         MAIN.post(new Runnable() {
             @Override public void run() {
                 A11yService cur = inst;
                 if (cur == null) return;
                 int want = AutoPair.running() ? MODE_AUTOPAIR
-                        : (ArchiveShortcut.hasActiveEntries() ? MODE_ARCHIVE : MODE_IDLE);
+                        : (consentWindow ? MODE_CONSENT
+                        : (ArchiveShortcut.hasActiveEntries() ? MODE_ARCHIVE : MODE_IDLE));
                 if (want == appliedMode) return;
                 try {
                     AccessibilityServiceInfo info = cur.getServiceInfo();
@@ -188,6 +257,12 @@ public class A11yService extends AccessibilityService {
                                 | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
                         info.packageNames = AUTOPAIR_PACKAGES;
                         info.notificationTimeout = 200;
+                    } else if (want == MODE_CONSENT) {
+                        // 仍保持零事件订阅（eventTypes=0），仅临时允许 getWindows() 读取系统授权弹窗
+                        info.eventTypes = 0;
+                        info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+                        info.packageNames = null;
+                        info.notificationTimeout = 500;
                     } else if (want == MODE_ARCHIVE) {
                         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
                         info.flags = 0;

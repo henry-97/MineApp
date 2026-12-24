@@ -378,15 +378,6 @@ public class AdbClient {
     /** 执行一条 shell 命令并返回 stdout。每次调用独立 OPEN 一个 shell 服务。 */
     private int nextLocalId = 1;
 
-    public String shell(String command) throws Exception {
-        return shell(command, 30000);
-    }
-
-    /** 编译类命令可能耗时很久，需要单独放宽读超时。 */
-    public String shell(String command, int timeoutMs) throws Exception {
-        return shell(command, timeoutMs, false);
-    }
-
     /**
      * @param raw true 时用 `shell,raw:`（管道）而不是 `shell:`（PTY）。
      *            大输出命令建议用 raw：一旦本端放弃读取，子进程写管道会拿到

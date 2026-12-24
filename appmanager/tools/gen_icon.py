@@ -132,14 +132,6 @@ def build_plate(w=PLATE_W, top=PLATE_TOP, bot=PLATE_BOT):
     return m
 
 
-def build_plate_round(w, h):
-    """椭圆白垫：四叶草版用，比方角矩形更贴合叶瓣的圆润轮廓。"""
-    m = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(m).ellipse(
-        [u(CX - w / 2), u(52.0 - h / 2), u(CX + w / 2), u(52.0 + h / 2)], fill=255)
-    return m
-
-
 def scale_mask(mask, s, cx=CX, cy=52.0, dy=0.0):
     """把蒙版围绕 (cx, cy) 缩放 s 倍，并可选下移 dy（用于给四叶草版单独调锁）。"""
     if abs(s - 1.0) < 1e-6 and abs(dy) < 1e-6:
@@ -249,22 +241,6 @@ def build_clover(shape="cl"):
     return m
 
 
-def recenter(mask):
-    """按不透明区域包围盒把内容挪回画布正中（四叶草上下不对称）。"""
-    bbox = mask.getbbox()
-    if not bbox:
-        return mask
-    cx = (bbox[0] + bbox[2]) / 2.0
-    cy = (bbox[1] + bbox[3]) / 2.0
-    dx = int(round(S / 2.0 - cx))
-    dy = int(round(S / 2.0 - cy))
-    if dx == 0 and dy == 0:
-        return mask
-    out = Image.new("L", (S, S), 0)
-    out.paste(mask, (dx, dy))
-    return out
-
-
 # ---------------- 组装 ----------------
 
 def palette(shape, color):
@@ -328,15 +304,55 @@ def legacy_master(shape, color):
     return bg
 
 
-def save_webp(img, path, size):
+def save_webp_alpha(img, path, size, levels=32):
+    """纯白前景 / 预览图标：固定 RGB=255，按 levels 级平滑量化抗锯齿 Alpha 后写无损 WebP。"""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     im = img.resize((size, size), Image.LANCZOS).convert("RGBA")
     px = im.load()
     w, h = im.size
+    denom = float(levels - 1)
     for y in range(h):
         for x in range(w):
-            if px[x, y][3] == 0:
-                px[x, y] = (0, 0, 0, 0)
+            a = px[x, y][3]
+            qa = int(round(round(a * denom / 255.0) * 255.0 / denom))
+            px[x, y] = (0, 0, 0, 0) if qa <= 0 else (255, 255, 255, min(255, qa))
+    im.save(path, format="WEBP", lossless=True, quality=100, method=6)
+
+
+def save_webp_legacy(img, path, size, bg_color, fg_color, edge_levels=16, blend_levels=24):
+    """Android 7.x 传统图标：沿 bg→fg 精确色线与外缘 Alpha 解析量化后写无损 WebP（零色偏、零白边）。"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    im = img.resize((size, size), Image.LANCZOS).convert("RGBA")
+    px = im.load()
+    w, h = im.size
+    r0, g0, b0 = bg_color[0], bg_color[1], bg_color[2]
+    r1, g1, b1 = fg_color[0], fg_color[1], fg_color[2]
+    dr, dg, db = r1 - r0, g1 - g0, b1 - b0
+    # 选取色差最大的通道反推精确混合系数 t ∈ [0, 1]
+    ch = 0 if abs(dr) >= abs(dg) and abs(dr) >= abs(db) else (1 if abs(dg) >= abs(db) else 2)
+    base_c = (r0, g0, b0)[ch]
+    diff_c = float((dr, dg, db)[ch] or 1)
+    ed = float(edge_levels - 1)
+    bd = float(blend_levels - 1)
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a < 255:
+                qa = int(round(round(a * ed / 255.0) * 255.0 / ed))
+                px[x, y] = (0, 0, 0, 0) if qa <= 0 else (r0, g0, b0, min(255, qa))
+            else:
+                t = ((r, g, b)[ch] - base_c) / diff_c
+                if t < 0.0:
+                    t = 0.0
+                elif t > 1.0:
+                    t = 1.0
+                qt = round(t * bd) / bd
+                px[x, y] = (
+                    int(round(r0 + dr * qt)),
+                    int(round(g0 + dg * qt)),
+                    int(round(b0 + db * qt)),
+                    255,
+                )
     im.save(path, format="WEBP", lossless=True, quality=100, method=6)
 
 
@@ -363,18 +379,18 @@ def main():
     os.makedirs(ad, exist_ok=True)
 
     # 两种造型的前景均为纯白轮廓，与背景色无关：
-    # 1) Android 8+（API 26+）：2 张 xxxhdpi 无损 WebP 前景 + mipmap-anydpi-v26 自适应图标 XML；
-    # 2) Android 7.x（API 24–25）兜底：6 套 xxhdpi（144px）传统圆角底无损 WebP（Android 4.3+ 原生解码），
-    #    避免老系统忽略 -v26 目录导致缺图标闪退。
-    d_xxx = os.path.join(res_out, "mipmap-xxxhdpi")
-    d_legacy = os.path.join(res_out, "mipmap-xxhdpi")
+    # 1) Android 8+（API 26+）：2 张 xxhdpi（324px，32 级 Alpha 量化无损 WebP）前景 + mipmap-anydpi-v26 自适应图标 XML；
+    # 2) Android 7.x（API 24–25）兜底：6 套 xhdpi（96px，解析量化无损 WebP）传统圆角图标，
+    #    <application> 直接复用 @mipmap/ic_launcher_sq_g，消除重复的 ic_launcher.webp/.xml。
+    d_fg = os.path.join(res_out, "mipmap-xxhdpi")
+    d_legacy = os.path.join(res_out, "mipmap-xhdpi")
     for shape in SHAPES:
         fg = foreground(shape, WHITE)
-        save_webp(fg, os.path.join(d_xxx, "ic_launcher_fg_%s.webp" % shape), 432)
+        save_webp_alpha(fg, os.path.join(d_fg, "ic_launcher_fg_%s.webp" % shape), 324, levels=32)
 
-        # 设置页预览图：只打 2 张 128px 纯白无损 WebP，前端按配色叠 CSS 背景色（~2.4 KB 替代 32.4 KB）
+        # 设置页预览图：2 张 128px 纯白无损 WebP（16 级 Alpha 量化，匹配 42dp×3x DPR），前端叠 CSS 背景色
         prev_fg = scaled_content(shape, LEGACY_K.get(shape, 1.0), WHITE)
-        save_webp(prev_fg, os.path.join(assets_out, "icon-%s.webp" % shape), 128)
+        save_webp_alpha(prev_fg, os.path.join(assets_out, "icon-%s.webp" % shape), 128, levels=16)
 
         for cname, color in COLORS:
             key = "%s_%s" % (shape, cname)
@@ -383,14 +399,9 @@ def main():
                       "w", encoding="utf-8", newline="\n") as f:
                 f.write(ADAPTIVE % (bg_key, shape, shape))
 
+            bg_c, fg_c = palette(shape, color)
             leg_img = legacy_master(shape, color)
-            save_webp(leg_img, os.path.join(d_legacy, "ic_launcher_%s.webp" % key), 144)
-
-            if key == "sq_g":
-                with open(os.path.join(ad, "ic_launcher.xml"),
-                          "w", encoding="utf-8", newline="\n") as f:
-                    f.write(ADAPTIVE % ("g", "sq", "sq"))
-                save_webp(leg_img, os.path.join(d_legacy, "ic_launcher.webp"), 144)
+            save_webp_legacy(leg_img, os.path.join(d_legacy, "ic_launcher_%s.webp" % key), 96, bg_c, fg_c)
 
     # 预览大图（不参与打包，供官网/本地核对）
     if not args.skip_out_preview:

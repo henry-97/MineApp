@@ -30,18 +30,14 @@
 }
 
 # 3. 多通道版 Shizuku 通道（经典版不输入 Shizuku JAR，以下规则自动跳过）
--keep public class rikka.shizuku.ShizukuProvider { *; }
+#    仅保留 Manifest Provider 构造、Parcelable BinderContainer、反射调用的 Shizuku.newProcess
+#    以及应用侧回调 Stub；客户端未用到的 IShizukuService / IRemoteProcess 服务端 Stub 与其余 AIDL 方法交由 R8 树摇裁剪。
+-keep public class rikka.shizuku.ShizukuProvider { public <init>(); }
 -keep class moe.shizuku.api.BinderContainer { *; }
 -keepclassmembers class rikka.shizuku.Shizuku {
     *** newProcess(java.lang.String[], java.lang.String[], java.lang.String);
 }
--keep class moe.shizuku.server.IShizukuApplication { *; }
--keep class moe.shizuku.server.IShizukuApplication$** { *; }
--keep class moe.shizuku.server.IShizukuService { *; }
--keep class moe.shizuku.server.IShizukuService$** { *; }
--keep class moe.shizuku.server.IRemoteProcess { *; }
--keep class moe.shizuku.server.IRemoteProcess$** { *; }
--keep class rikka.shizuku.ShizukuRemoteProcess { *; }
+-keep class moe.shizuku.server.IShizukuApplication$Stub { *; }
 
 # 4. Parcelable CREATOR（系统反序列化跨进程对象必需）
 -keepclassmembers class * implements android.os.Parcelable {

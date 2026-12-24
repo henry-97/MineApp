@@ -1,5 +1,6 @@
 package com.henry.appmanager;
 
+import android.app.KeyguardManager;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
@@ -11,15 +12,26 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.accessibility.AccessibilityNodeInfo;
 
 import org.json.JSONObject;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 手机重启后自动恢复本地 ADB 持久端口（默认 5555）：
@@ -45,24 +57,40 @@ final class AdbAutoRecover {
     private static final String KEY_STATUS = "adb_recover_status";
     private static final String KEY_MSG = "adb_recover_msg";
     private static final String KEY_AT = "adb_recover_at";
+    private static final String KEY_TRUSTED_BSSIDS = "adb_trusted_bssids";
+    private static final String KEY_HIST = "adb_recover_hist";
+    private static final int MAX_TRUSTED_BSSIDS = 16;
+    private static final int MAX_HIST_LINES = 24;
     private static final int JOB_ID = 55551;
     private static final long AUTO_COOLDOWN_MS = 8000L;
     /** 自动探测触发系统授权框后 60 秒内不再重复自动弹窗，避免 onResume 刷新形成弹窗循环 */
     private static final long UNTRUSTED_AUTO_COOLDOWN_MS = 60000L;
     /** 手动点「立即恢复」触发系统授权框时，等待用户点击「允许」的最长时间 */
     private static final long MANUAL_ALLOW_WAIT_MS = 25000L;
-    /** 自动触发系统授权框后，后台轻量监听用户点「允许」的最长时间 */
-    private static final long WATCH_ALLOW_MS = 25000L;
+    /** 自动触发系统授权框后，后台轻量监听用户点「允许」的最长时间（覆盖重启后延迟解锁再点允许） */
+    private static final long WATCH_ALLOW_MS = 90000L;
+    /** 仅在本应用主动写入 adb_wifi_enabled=1 后的极短窗口内允许校验已信任 BSSID 并自动放行 */
+    private static final long AUTO_CONFIRM_WINDOW_MS = 10000L;
+    /** 触发过系统弹窗后 10 分钟内若无线通道成功升级 5555，自动回收残留的 adb_wifi_enabled=1 */
+    private static final long PROMPT_CLEANUP_WINDOW_MS = 10 * 60_000L;
+
+    private static final Pattern MAC_RE =
+            Pattern.compile("(?i)\\b([0-9a-f]{2}(?::[0-9a-f]{2}){5})\\b");
+    private static final Pattern WIFI_INFO_BSSID_RE =
+            Pattern.compile("(?i)(?:WifiInfo:|mWifiInfo)[^\\n]*?BSSID:\\s*([0-9a-f]{2}(?::[0-9a-f]{2}){5})");
 
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static final AtomicLong WATCH_GEN = new AtomicLong(0L);
     private static final AtomicInteger HOST_PAUSE_SEQ = new AtomicInteger(0);
     private static final AtomicInteger HOST_RESUME_SEQ = new AtomicInteger(0);
+    private static final Object HIST_LOCK = new Object();
     private static volatile boolean hostResumed = false;
     private static volatile long lastHostResumeAt = 0L;
     private static volatile long lastAutoAttemptAt = 0L;
     private static volatile long lastUntrustedAutoAt = 0L;
+    private static volatile long lastPromptedAt = 0L;
     private static volatile long lastPermGrantTryAt = 0L;
+    private static volatile long lastTrustSyncAt = 0L;
 
     private AdbAutoRecover() { }
 
@@ -197,8 +225,14 @@ final class AdbAutoRecover {
     static void ensurePermissionAsync(final Context ctx) {
         if (!supported() || ctx == null) return;
         final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-        if (hasWriteSecureSettings(app)) return;
+        final boolean alreadyGranted = hasWriteSecureSettings(app);
         long now = System.currentTimeMillis();
+        if (alreadyGranted) {
+            if (now - lastTrustSyncAt >= 60000L && AdbService.isWifiConnected(app)) {
+                syncTrustedWifiAsync(app, null, false);
+            }
+            return;
+        }
         if (now - lastPermGrantTryAt < 15000L) return;
         lastPermGrantTryAt = now;
         new Thread(new Runnable() {
@@ -209,10 +243,274 @@ final class AdbAutoRecover {
                     });
                     if ("ok".equals(svc.state())) {
                         ensurePermission(app, svc);
+                        syncTrustedWifiAsync(app, svc, false);
                     }
                 } catch (Throwable ignored) { }
             }
         }, "adb-wss-grant").start();
+    }
+
+    static boolean wasRecentlyPrompted() {
+        long at = lastPromptedAt;
+        return at > 0L && (System.currentTimeMillis() - at) < PROMPT_CLEANUP_WINDOW_MS;
+    }
+
+    /** 无线调试成功升级为持久 tcpip:5555 后的收尾：记录当前已授权 BSSID，并回收由本应用触发残留的 adb_wifi_enabled=1。 */
+    static void onWirelessPromoted(Context ctx, AdbService svc) {
+        if (!supported() || ctx == null) return;
+        Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        syncTrustedWifiAsync(app, svc, true);
+        if (!RUNNING.get() && wasRecentlyPrompted() && hasWriteSecureSettings(app)) {
+            try {
+                ContentResolver cr = app.getContentResolver();
+                if (Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1) {
+                    if (Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0) != 1) {
+                        Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1);
+                    }
+                    Settings.Global.putInt(cr, "adb_wifi_enabled", 0);
+                    lastPromptedAt = 0L;
+                    appendHistory(app, "promote", "wifi_closed", "recycled dangling adb_wifi_enabled=1");
+                    Log.i(TAG, "无线升级 tcpip 完成后已自动回收残留的 adb_wifi_enabled=0");
+                }
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    static boolean isValidMac(String mac) {
+        if (mac == null) return false;
+        String m = mac.trim().toLowerCase(Locale.ROOT);
+        if (m.length() != 17) return false;
+        if ("00:00:00:00:00:00".equals(m) || "02:00:00:00:00:00".equals(m)
+                || "ff:ff:ff:ff:ff:ff".equals(m)) return false;
+        for (int i = 0; i < 17; i++) {
+            char c = m.charAt(i);
+            if (i % 3 == 2) {
+                if (c != ':') return false;
+            } else {
+                boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                if (!hex) return false;
+            }
+        }
+        return true;
+    }
+
+    static String maskMac(String mac) {
+        if (!isValidMac(mac)) return "";
+        String m = mac.trim().toLowerCase(Locale.ROOT);
+        return m.substring(0, 8) + ":**:**:**";
+    }
+
+    static Set<String> getTrustedBssids(Context ctx) {
+        LinkedHashSet<String> set = new LinkedHashSet<String>();
+        if (ctx == null) return set;
+        try {
+            String raw = ctx.getSharedPreferences("app", 0).getString(KEY_TRUSTED_BSSIDS, "");
+            if (raw != null && !raw.isEmpty()) {
+                String[] parts = raw.split(",");
+                for (String p : parts) {
+                    String m = p.trim().toLowerCase(Locale.ROOT);
+                    if (isValidMac(m)) set.add(m);
+                }
+            }
+        } catch (Throwable ignored) { }
+        return set;
+    }
+
+    static void rememberTrustedBssid(Context ctx, String bssid) {
+        if (ctx == null || !isValidMac(bssid)) return;
+        String m = bssid.trim().toLowerCase(Locale.ROOT);
+        Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        synchronized (HIST_LOCK) {
+            LinkedHashSet<String> set = new LinkedHashSet<String>(getTrustedBssids(app));
+            set.remove(m);
+            set.add(m);
+            while (set.size() > MAX_TRUSTED_BSSIDS) {
+                String first = set.iterator().next();
+                set.remove(first);
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String item : set) {
+                if (sb.length() > 0) sb.append(',');
+                sb.append(item);
+            }
+            try {
+                app.getSharedPreferences("app", 0).edit()
+                        .putString(KEY_TRUSTED_BSSIDS, sb.toString()).apply();
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    /** 通过已连接的 ADB shell 读取当前主 Wi-Fi 的真实 BSSID（无需定位权限）。 */
+    static String queryCurrentWifiBssid(AdbService svc) {
+        if (svc == null || !svc.isLive()) return "";
+        String out = null;
+        try {
+            out = svc.shellQuick("cmd wifi status", 2500);
+        } catch (Throwable ignored) { }
+        String bssid = parseWifiBssidFromText(out);
+        if (!bssid.isEmpty()) return bssid;
+        try {
+            out = svc.shellQuick("dumpsys wifi | grep -m 3 mWifiInfo", 3000);
+        } catch (Throwable ignored) { }
+        return parseWifiBssidFromText(out);
+    }
+
+    private static String parseWifiBssidFromText(String text) {
+        if (text == null || text.isEmpty()) return "";
+        Matcher m = WIFI_INFO_BSSID_RE.matcher(text);
+        while (m.find()) {
+            String mac = m.group(1).toLowerCase(Locale.ROOT);
+            if (isValidMac(mac)) return mac;
+        }
+        return "";
+    }
+
+    /**
+     * 解析 `dumpsys adb` 输出的 keystore（兼容 Android 11 明文 XML 与 Android 12-17 二进制 ABX XML，
+     * 含 ABX 字符串池复用导致的第 2+ 条 wifiAP 标签省略标签名的情况）。
+     */
+    static List<String> parseKeystoreWifiApBssids(String dumpsysAdb) {
+        ArrayList<String> out = new ArrayList<String>();
+        if (dumpsysAdb == null || dumpsysAdb.isEmpty()) return out;
+        int ksIdx = dumpsysAdb.indexOf("keystore=");
+        if (ksIdx < 0) return out;
+        int endIdx = dumpsysAdb.indexOf("adb_wifi=", ksIdx);
+        String ks = endIdx > ksIdx ? dumpsysAdb.substring(ksIdx, endIdx) : dumpsysAdb.substring(ksIdx);
+        int apIdx = ks.indexOf("wifiAP");
+        if (apIdx < 0) return out;
+        String tail = ks.substring(apIdx);
+        LinkedHashSet<String> uniq = new LinkedHashSet<String>();
+        Matcher m = MAC_RE.matcher(tail);
+        while (m.find()) {
+            String mac = m.group(1).toLowerCase(Locale.ROOT);
+            if (isValidMac(mac)) uniq.add(mac);
+        }
+        out.addAll(uniq);
+        return out;
+    }
+
+    /**
+     * 异步同步已信任 WLAN BSSID：
+     *  - 总是同步系统 adb_temp_keys.xml 里已存在的 <wifiAP> 条目；
+     *  - 仅在 trustCurrentWifi=true（刚经由无线调试授权成功）或当前 adb_wifi_enabled==1 时，
+     *    才把当前连着的 Wi-Fi BSSID 记入本地白名单（绝不在仅 USB 调试状态下误收陌生 Wi-Fi）。
+     */
+    static void syncTrustedWifiAsync(final Context ctx, final AdbService maybeSvc,
+                                     final boolean trustCurrentWifi) {
+        if (!supported() || ctx == null) return;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        long now = System.currentTimeMillis();
+        if (!trustCurrentWifi && now - lastTrustSyncAt < 10000L) return;
+        lastTrustSyncAt = now;
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    AdbService svc = maybeSvc != null ? maybeSvc : AdbService.shared(app, null);
+                    if (svc == null || !svc.isLive()) return;
+                    String dump = svc.shellQuick("dumpsys adb", 3000);
+                    List<String> osBssids = parseKeystoreWifiApBssids(dump);
+                    for (String b : osBssids) {
+                        rememberTrustedBssid(app, b);
+                    }
+                    boolean wifiAdbNow = false;
+                    try {
+                        wifiAdbNow = Settings.Global.getInt(
+                                app.getContentResolver(), "adb_wifi_enabled", 0) == 1;
+                    } catch (Throwable ignored) { }
+                    if (trustCurrentWifi || wifiAdbNow) {
+                        String cur = queryCurrentWifiBssid(svc);
+                        if (isValidMac(cur)) {
+                            rememberTrustedBssid(app, cur);
+                            boolean inOs = osBssids.contains(cur);
+                            Log.i(TAG, "已记录可信无线调试 BSSID=" + maskMac(cur)
+                                    + " os_wifiAP=" + inOs + " os_count=" + osBssids.size());
+                        }
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }, "adb-trust-sync");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void appendHistory(Context ctx, String reason, String status, String detail) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        String ts = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date());
+        String line = ts + " [" + (reason == null ? "?" : reason) + "] "
+                + (status == null ? "" : status)
+                + (detail == null || detail.isEmpty() ? "" : (" | " + detail));
+        synchronized (HIST_LOCK) {
+            try {
+                SharedPreferences sp = app.getSharedPreferences("app", 0);
+                String old = sp.getString(KEY_HIST, "");
+                ArrayList<String> lines = new ArrayList<String>(MAX_HIST_LINES + 2);
+                if (old != null && !old.isEmpty()) {
+                    for (String s : old.split("\n")) {
+                        if (!s.isEmpty()) lines.add(s);
+                    }
+                }
+                lines.add(line);
+                while (lines.size() > MAX_HIST_LINES) lines.remove(0);
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < lines.size(); i++) {
+                    if (i > 0) sb.append('\n');
+                    sb.append(lines.get(i));
+                }
+                sp.edit().putString(KEY_HIST, sb.toString()).apply();
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    static String historyTail(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            String s = ctx.getSharedPreferences("app", 0).getString(KEY_HIST, "");
+            return s == null ? "" : s;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** 供导出诊断日志写入：采集重启恢复状态、系统无线调试开关及脱敏后的 OS wifiAP 信任核验结果。 */
+    static String diagnosticSummary(Context ctx, AdbService svc) {
+        JSONObject o = stateJson(ctx, svc);
+        try {
+            ContentResolver cr = ctx.getContentResolver();
+            o.put("adb_enabled", Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, -1));
+            o.put("adb_wifi_enabled", Settings.Global.getInt(cr, "adb_wifi_enabled", -1));
+            o.put("adb_auth_timeout_ms",
+                    Settings.Global.getLong(cr, "adb_allowed_connection_time", -1L));
+            Set<String> localTrusted = getTrustedBssids(ctx);
+            o.put("app_trusted_bssid_count", localTrusted.size());
+            if (svc != null && svc.isLive() && Looper.myLooper() != Looper.getMainLooper()) {
+                String tlsProp = svc.shellQuick("getprop persist.adb.tls_server.enable", 1500);
+                if (tlsProp != null) o.put("persist_tls_enable", tlsProp.trim());
+                String curBssid = queryCurrentWifiBssid(svc);
+                if (!curBssid.isEmpty()) {
+                    o.put("cur_bssid_masked", maskMac(curBssid));
+                    o.put("in_app_trusted", localTrusted.contains(curBssid));
+                }
+                String dump = svc.shellQuick("dumpsys adb", 2500);
+                if (dump != null && !dump.isEmpty()) {
+                    List<String> osBssids = parseKeystoreWifiApBssids(dump);
+                    o.put("os_wifiap_count", osBssids.size());
+                    if (!curBssid.isEmpty()) {
+                        o.put("in_os_keystore", osBssids.contains(curBssid));
+                    }
+                    int aw = dump.indexOf("adb_wifi=");
+                    if (aw >= 0) {
+                        int awEnd = dump.indexOf('}', aw);
+                        if (awEnd > aw) {
+                            String blk = dump.substring(aw, Math.min(awEnd + 1, aw + 260))
+                                    .replace('\n', ' ').replaceAll("\\s+", " ");
+                            o.put("os_adb_wifi", blk);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return o.toString();
     }
 
     /**
@@ -252,16 +550,6 @@ final class AdbAutoRecover {
             JobScheduler js = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js != null) js.cancel(JOB_ID);
         } catch (Throwable ignored) { }
-    }
-
-    static void tryRecoverAsync(final Context ctx, final String reason, final boolean force) {
-        if (ctx == null) return;
-        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-        new Thread(new Runnable() {
-            @Override public void run() {
-                recoverBlocking(app, reason, force);
-            }
-        }, "adb-auto-recover").start();
     }
 
     /**
@@ -349,7 +637,9 @@ final class AdbAutoRecover {
             } catch (Throwable ignored) { }
 
             boolean fromDialogAllow = "dialog-allow".equals(reason);
+            boolean closeWifiAfter = fromDialogAllow || (prevWifiAdb == 1 && wasRecentlyPrompted());
             boolean turnedWifiAdbOn = fromDialogAllow;
+            boolean usedWireless = false;
             boolean ok = false;
             try {
                 // 🔴 必须先确保 adb_enabled=1：
@@ -361,17 +651,25 @@ final class AdbAutoRecover {
                 }
                 if (prevWifiAdb != 1) {
                     if ("boot".equals(reason)) {
-                        // 开机瞬间 Wi-Fi 可能刚连上、BSSID 尚未就绪：先温和等 1.5s 再单次写入，
-                        // 绝不连续写两次 adb_wifi_enabled=1，避免在未信任网络上叠弹两个系统确认框。
+                        // 开机瞬间 Wi-Fi 可能刚连上、BSSID 或无障碍绑定尚未就绪：先温和等 1.5s，
+                        // 若用户已启用无障碍但刚开机尚未完成绑定，再额外等最多 2.5s。
                         sleepQuiet(1500);
+                        if (A11yService.configured(app) && !A11yService.ready()) {
+                            long waitA11yEnd = System.currentTimeMillis() + 2500L;
+                            while (!A11yService.ready() && System.currentTimeMillis() < waitA11yEnd) {
+                                sleepQuiet(250);
+                            }
+                        }
                         if (!AdbService.isWifiConnected(app)) {
                             recordState(app, "waiting_wifi", "等待连接 WLAN");
+                            appendHistory(app, reason, "waiting_wifi", "boot settle lost wifi");
                             if (isEnabled(app)) scheduleWhenWifiConnected(app);
                             return false;
                         }
                     }
                     int pauseBefore = HOST_PAUSE_SEQ.get();
                     int resumeBefore = HOST_RESUME_SEQ.get();
+                    long writeAt = System.currentTimeMillis();
                     Log.i(TAG, "[" + reason + "] 临时打开 adb_wifi_enabled=1");
                     Settings.Global.putInt(cr, "adb_wifi_enabled", 1);
                     turnedWifiAdbOn = true;
@@ -379,39 +677,66 @@ final class AdbAutoRecover {
                     // 等待系统处理 MSG_ADBDWIFI_ENABLE；若立即弹回 0，通常是系统弹出了「允许通过此网络进行调试」
                     boolean stayedOn = waitWifiAdbStaysOn(cr, 1100);
                     if (!stayedOn) {
+                        lastPromptedAt = System.currentTimeMillis();
+                        // 若用户此前已授权过当前路由器 BSSID 且已开无障碍，在自触发的短窗口内尝试自动放行
+                        // （兜底 Android 11/12 及重启忘掉 wifiAP 信任记录的 OEM ROM，陌生 Wi-Fi 绝不放行）
+                        String autoMatched = tryAutoConfirmTrustedDialogOnce(app, reason);
+                        if (autoMatched != null) {
+                            stayedOn = waitWifiAdbTurnsOn(cr, 3200);
+                            appendHistory(app, reason, stayedOn ? "auto_allow_ok" : "auto_allow_wait",
+                                    "bssid=" + maskMac(autoMatched));
+                        }
+                    }
+                    if (!stayedOn) {
                         if (force) {
-                            // 用户手动点击「立即恢复」：不再写第二次避免叠弹窗，而是等待用户点「允许」后自动续接
+                            // 用户手动点击「立即恢复」：不再写第二次避免叠弹窗，等待用户（或延迟出现的弹窗自动放行）点「允许」
                             Log.i(TAG, "[" + reason + "] adb_wifi_enabled 被系统弹回 0，等待用户确认系统无线调试弹窗");
-                            stayedOn = waitForUserAllow(app, cr, MANUAL_ALLOW_WAIT_MS, pauseBefore, resumeBefore);
+                            stayedOn = waitForUserAllow(app, cr, MANUAL_ALLOW_WAIT_MS,
+                                    pauseBefore, resumeBefore, writeAt, reason);
                         } else {
                             // 后台自动触发（boot/job/conn）：不阻塞主锁，启动后台轻量监听，用户点「允许」后自动续接
                             turnedWifiAdbOn = false;
                             lastUntrustedAutoAt = System.currentTimeMillis();
                             recordState(app, "untrusted_wifi", untrustedMsg());
+                            appendHistory(app, reason, "untrusted_wifi",
+                                    "prevW=" + prevWifiAdb + " a11y=" + (A11yService.ready() ? 1 : 0)
+                                    + " trusted=" + getTrustedBssids(app).size());
                             Log.w(TAG, "[" + reason + "] adb_wifi_enabled 被系统弹回 0（需信任当前 WLAN 或确认弹窗），启动后台监听");
-                            watchDialogApprovalAsync(app);
+                            watchDialogApprovalAsync(app, writeAt);
                             return false;
                         }
                     }
                     if (!stayedOn) {
                         turnedWifiAdbOn = false;
                         recordState(app, "untrusted_wifi", untrustedMsg());
+                        appendHistory(app, reason, "untrusted_wifi", "manual_wait_expired");
                         Log.w(TAG, "[" + reason + "] 未等到系统无线调试授权通过（用户取消或系统拦截）");
                         return false;
                     }
                 }
 
                 // 3) 现查最新的 _adb-tls-connect 端口（绝不复用重启前缓存的旧端口）
-                int freshPort = svc.discoverFreshWirelessPort(9000);
+                usedWireless = true;
+                int freshPort = svc.discoverFreshWirelessPort(
+                        Build.VERSION.SDK_INT >= 37 && turnedWifiAdbOn ? 4000 : 9000);
                 if (freshPort < AdbService.PORT_MIN) {
                     int cur = Settings.Global.getInt(cr, "adb_wifi_enabled", 0);
                     if (cur == 1) {
+                        // Android 17+ 未信任 WLAN 不会把 adb_wifi_enabled 弹回 0，而是保持 1 并等待弹窗确认
+                        if (Build.VERSION.SDK_INT >= 37 && turnedWifiAdbOn) {
+                            lastPromptedAt = System.currentTimeMillis();
+                            tryAutoConfirmTrustedDialogOnce(app, reason);
+                        }
                         Log.i(TAG, "[" + reason + "] 首轮 mDNS 未命中，复查一次");
-                        freshPort = svc.discoverFreshWirelessPort(6000);
+                        freshPort = svc.discoverFreshWirelessPort(7000);
                     }
                 }
                 if (freshPort < AdbService.PORT_MIN) {
-                    recordState(app, "mdns_timeout", "未发现无线调试端口");
+                    String msg = Build.VERSION.SDK_INT >= 37
+                            ? "未发现无线调试端口（可能仍在等待系统网络授权弹窗）"
+                            : "未发现无线调试端口";
+                    recordState(app, "mdns_timeout", msg);
+                    appendHistory(app, reason, "mdns_timeout", "prevW=" + prevWifiAdb);
                     Log.w(TAG, "[" + reason + "] 已开无线调试但未发现 _adb-tls-connect 端口");
                     return false;
                 }
@@ -421,23 +746,28 @@ final class AdbAutoRecover {
                 if (ok) {
                     cancelScheduled(app);
                     lastUntrustedAutoAt = 0L;
+                    lastPromptedAt = 0L;
                     recordState(app, "ok", "");
+                    appendHistory(app, reason, "ok", "tls=" + freshPort + "->tcp=" + targetPort);
                     Log.i(TAG, "[" + reason + "] 重启自动恢复 tcpip:" + targetPort + " 成功！");
                 } else {
                     recordState(app, "promote_failed", "TLS 握手或 tcpip:" + targetPort + " 未就绪");
+                    appendHistory(app, reason, "promote_failed", "tls=" + freshPort);
                     Log.w(TAG, "[" + reason + "] promoteWirelessToTcpip 返回 false");
                 }
                 return ok;
             } catch (SecurityException se) {
                 recordState(app, "write_blocked", "系统拒绝写入 adb_wifi_enabled: " + se.getMessage());
+                appendHistory(app, reason, "write_blocked", String.valueOf(se.getMessage()));
                 Log.w(TAG, "[" + reason + "] 写入 adb_wifi_enabled 被拒: " + se);
                 return false;
             } catch (Throwable t) {
                 recordState(app, "failed", String.valueOf(t.getMessage()));
+                appendHistory(app, reason, "failed", String.valueOf(t.getMessage()));
                 Log.w(TAG, "[" + reason + "] 自动恢复异常: " + t);
                 return false;
             } finally {
-                if (turnedWifiAdbOn) {
+                if (turnedWifiAdbOn || (closeWifiAfter && ok)) {
                     try {
                         // 再次确认 adb_enabled=1，防止关掉无线调试时触发 stopAdbd() 误杀 5555
                         if (Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0) != 1) {
@@ -448,6 +778,9 @@ final class AdbAutoRecover {
                     } catch (Throwable ignored) { }
                 }
                 if (ok) {
+                    if (usedWireless) {
+                        syncTrustedWifiAsync(app, svc, true);
+                    }
                     Bridge.notifyRecovered();
                 }
             }
@@ -457,12 +790,74 @@ final class AdbAutoRecover {
     }
 
     /**
+     * 仅在亮屏已解锁且已开无障碍的前提下，枚举系统弹窗并核对弹窗内 BSSID 是否在本地已授权白名单；
+     * 命中则单次点击放行并立即恢复无障碍 IDLE 模式。
+     */
+    private static String tryAutoConfirmTrustedDialogOnce(Context app, String reason) {
+        if (app == null || !isEnabled(app) || !A11yService.ready()) return null;
+        Set<String> trusted = getTrustedBssids(app);
+        if (trusted.isEmpty()) return null;
+        if (!isScreenUnlockedInteractive(app)) return null;
+        A11yService svc = A11yService.activeInstance();
+        if (svc == null) return null;
+        A11yService.setConsentWindow(true);
+        try {
+            // 等待主线程 setServiceInfo 生效（极轻量 120ms）
+            sleepQuiet(120);
+            List<AccessibilityNodeInfo> roots = A11yService.getSystemWindowRoots(app);
+            for (AccessibilityNodeInfo root : roots) {
+                String matched = AutoPair.confirmTrustedWifiConsent(svc, root, trusted);
+                if (matched != null) {
+                    Log.i(TAG, "[" + reason + "] 已通过无障碍自动放行已信任 WLAN 弹窗 bssid="
+                            + maskMac(matched));
+                    return matched;
+                }
+            }
+            return null;
+        } catch (Throwable t) {
+            Log.w(TAG, "[" + reason + "] 自动放行已信任弹窗异常: " + t);
+            return null;
+        } finally {
+            A11yService.setConsentWindow(false);
+        }
+    }
+
+    private static boolean isScreenUnlockedInteractive(Context app) {
+        try {
+            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return false;
+            KeyguardManager km = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) return false;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean waitWifiAdbTurnsOn(ContentResolver cr, long maxMs) {
+        long end = System.currentTimeMillis() + maxMs;
+        while (System.currentTimeMillis() < end) {
+            sleepQuiet(250);
+            try {
+                if (Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1) return true;
+            } catch (Throwable ignored) { }
+        }
+        try {
+            return Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
      * 手动点「立即恢复」后系统弹出网络授权框时，轮询等待用户点「允许」（adb_wifi_enabled 变 1）。
      * 若系统弹窗把 MainActivity 暂停后又关闭恢复前台且超过 1.5 秒仍为 0，说明用户点了「取消」，提前退出。
      */
     private static boolean waitForUserAllow(Context app, ContentResolver cr,
-                                            long maxWaitMs, int pauseBefore, int resumeBefore) {
+                                            long maxWaitMs, int pauseBefore, int resumeBefore,
+                                            long writeAt, String reason) {
         long end = System.currentTimeMillis() + maxWaitMs;
+        boolean autoClicked = false;
         while (System.currentTimeMillis() < end) {
             sleepQuiet(300);
             try {
@@ -472,6 +867,14 @@ final class AdbAutoRecover {
             } catch (Throwable ignored) { }
             if (!AdbService.isWifiConnected(app)) {
                 return false;
+            }
+            if (!autoClicked && System.currentTimeMillis() - writeAt <= AUTO_CONFIRM_WINDOW_MS) {
+                String matched = tryAutoConfirmTrustedDialogOnce(app, reason);
+                if (matched != null) {
+                    autoClicked = true;
+                    appendHistory(app, reason, "auto_allow_manual", "bssid=" + maskMac(matched));
+                    if (waitWifiAdbTurnsOn(cr, 3000)) return true;
+                }
             }
             if (HOST_PAUSE_SEQ.get() > pauseBefore
                     && HOST_RESUME_SEQ.get() > resumeBefore
@@ -492,18 +895,22 @@ final class AdbAutoRecover {
     }
 
     /**
-     * 自动探测（boot/job/conn）触发了系统无线调试确认框后，后台轻量监听最多 25 秒：
-     * 一旦用户在系统弹窗点了「允许」（adb_wifi_enabled 变 1），立刻接续完成 tcpip:5555 升级并关闭无线调试。
+     * 自动探测（boot/job/conn）触发了系统无线调试确认框后，后台轻量监听最多 90 秒：
+     *  - 前 10 秒若系统弹窗延迟出现且命中本地已信任 BSSID，仍可单次无障碍自动放行；
+     *  - 一旦用户在系统弹窗点了「允许」（adb_wifi_enabled 变 1），立刻接续完成 tcpip:5555 升级并关闭无线调试。
      */
-    private static void watchDialogApprovalAsync(final Context app) {
+    private static void watchDialogApprovalAsync(final Context app, final long writeAt) {
         if (app == null || !AdbService.isWifiConnected(app)) return;
         final long gen = WATCH_GEN.incrementAndGet();
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 ContentResolver cr = app.getContentResolver();
-                long end = System.currentTimeMillis() + WATCH_ALLOW_MS;
+                long started = System.currentTimeMillis();
+                long end = started + WATCH_ALLOW_MS;
+                boolean autoClicked = false;
                 while (System.currentTimeMillis() < end) {
-                    sleepQuiet(350);
+                    long elapsed = System.currentTimeMillis() - started;
+                    sleepQuiet(elapsed < 15000L ? 350 : 1000);
                     if (WATCH_GEN.get() != gen || RUNNING.get()) return;
                     if (!AdbService.isWifiConnected(app)) return;
                     int v = 0;
@@ -514,6 +921,13 @@ final class AdbAutoRecover {
                         Log.i(TAG, "[watch] 检测到用户已在系统弹窗允许无线调试，自动续接恢复 tcpip");
                         recoverBlocking(app, "dialog-allow", true);
                         return;
+                    }
+                    if (!autoClicked && System.currentTimeMillis() - writeAt <= AUTO_CONFIRM_WINDOW_MS) {
+                        String matched = tryAutoConfirmTrustedDialogOnce(app, "watch");
+                        if (matched != null) {
+                            autoClicked = true;
+                            appendHistory(app, "watch", "auto_allow_watch", "bssid=" + maskMac(matched));
+                        }
                     }
                 }
             }

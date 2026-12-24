@@ -556,6 +556,7 @@ public class AdbService {
                 switchToTcpChannel(c, s, targetPort, tcp, keepChannel);
                 Log.i(TAG, "tcpip:" + targetPort + " 静默认证成功（第 " + (i + 1)
                         + " 次探测），" + (keepChannel ? "已就绪为保活通道" : "已切到持久本地 ADB 通道"));
+                AdbAutoRecover.onWirelessPromoted(c, s);
                 Bridge.notifyRecovered();
                 return true;
             }
@@ -1222,14 +1223,6 @@ public class AdbService {
      */
     private String sh(String cmd, int timeoutMs, boolean retry) throws Exception {
         return sh4(cmd, timeoutMs, retry, false, true);
-    }
-
-    /**
-     * @param raw true 时强制走 `shell,raw:`（管道），绕过 PTY 输出路径。
-     *            Android 17 / HyperOS 4 上实测 PTY 可能在保留尾部哨兵的同时丢掉正文。
-     */
-    private String sh(String cmd, int timeoutMs, boolean retry, boolean raw) throws Exception {
-        return sh4(cmd, timeoutMs, retry, raw, true);
     }
 
     /** 强制走 legacy 路径，供包快照做 v2/raw/PTY 三路交叉验证。 */

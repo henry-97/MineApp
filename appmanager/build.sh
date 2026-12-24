@@ -120,7 +120,7 @@ if [ -d "$BASE/src/java-compile-only" ]; then
   find "$BASE/src/java-compile-only" -name "*.java" > "$BUILD/compile_only_sources.txt"
   if [ -s "$BUILD/compile_only_sources.txt" ]; then
     mkdir -p "$BUILD/compile_only_classes"
-    "$JAVAC" -source 8 -target 8 -encoding UTF-8 \
+    "$JAVAC" -g:none -source 8 -target 8 -encoding UTF-8 \
       -bootclasspath "$PLATFORM" \
       -d "$BUILD/compile_only_classes" \
       @"$BUILD/compile_only_sources.txt"
@@ -129,11 +129,7 @@ if [ -d "$BASE/src/java-compile-only" ]; then
   fi
 fi
 
-# 剔除已废弃的跨包迁移类（Migrate / ApkPkg / ApkProvider）
-find "$BASE/src/java" -name "*.java" \
-  | grep -v '/Migrate\.java$' \
-  | grep -v '/ApkPkg\.java$' \
-  | grep -v '/ApkProvider\.java$' > "$BUILD/sources.txt"
+find "$BASE/src/java" -name "*.java" > "$BUILD/sources.txt"
 
 CP_ARGS=()
 R8_EXTRA_JARS=()
@@ -159,7 +155,7 @@ else
 fi
 find "$BUILD/gen" -name "*.java" >> "$BUILD/sources.txt"
 
-"$JAVAC" -source 8 -target 8 -encoding UTF-8 \
+"$JAVAC" -g:none -source 8 -target 8 -encoding UTF-8 \
   -bootclasspath "$PLATFORM" \
   ${CP_ARGS[@]+"${CP_ARGS[@]}"} \
   -d "$BUILD/classes" \

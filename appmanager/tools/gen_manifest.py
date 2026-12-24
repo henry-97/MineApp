@@ -45,8 +45,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="378"
-    android:versionName="6.7.8">
+    android:versionCode="380"
+    android:versionName="7.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
 
@@ -65,8 +65,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 __SHIZUKU_PERM__
     <application
         android:label="Mine App"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_launcher_sq_g"
+        android:roundIcon="@mipmap/ic_launcher_sq_g"
         android:theme="@style/AppTheme"
         android:allowBackup="false"
         __CLEARTEXT__>

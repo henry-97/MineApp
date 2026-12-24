@@ -69,7 +69,6 @@ public class Bridge {
                 }
             }
         }, "a11y-heal").start();
-        cleanupLegacyPackages();       // 清掉历史包及其旧无障碍入口
         // 通知栏那个「停止」按钮按下来时，走广播把两个停止标志立起来。
         // 光靠「前台不是桌面就停」不够：用户只是想滑动桌面看看、或者把图标拖一下，
         // 前台一直是桌面，检测不到，所以必须给一个能按的开关。
@@ -3385,78 +3384,6 @@ public class Bridge {
         });
     }
 
-    /**
-     * 清除旧迁移包，避免无障碍设置里残留 "MineApp应用查找" 历史项。
-     *
-     * 只有真正拿到 shell 通道后才动手；没有通道时静默等待，不影响应用启动。
-     */
-    private void cleanupLegacyPackages() {
-        final String[] legacy = {
-                "com.henry.appmanager.next",
-                "com.henry.appmanager.mig1",
-                "com.henry.appmanager.mig2"
-        };
-        final android.content.Context ctx = web.getContext();
-        final android.content.SharedPreferences sp = ctx.getSharedPreferences("app", 0);
-        if (sp.getBoolean("legacy_packages_cleaned", false)) return;
-
-        new Thread(new Runnable() {
-            @Override public void run() {
-                for (int round = 0; round < 20; round++) {
-                    boolean hasChannel = false;
-                    try {
-                        String enabled = service.shellQuick(
-                                "settings get secure enabled_accessibility_services", 5000).trim();
-                        if (!enabled.isEmpty() && !"null".equals(enabled)) {
-                            hasChannel = true;
-                            java.util.ArrayList<String> kept = new java.util.ArrayList<String>();
-                            boolean changed = false;
-                            for (String item : enabled.split(":")) {
-                                String value = item.trim();
-                                boolean old = false;
-                                for (String pkg : legacy) {
-                                    if (value.startsWith(pkg + "/")) {
-                                        old = true;
-                                        break;
-                                    }
-                                }
-                                if (!value.isEmpty()) {
-                                    if (old) changed = true;
-                                    else kept.add(value);
-                                }
-                            }
-                            if (changed) {
-                                service.shellQuick("settings put secure enabled_accessibility_services '"
-                                        + android.text.TextUtils.join(":", kept) + "'", 5000);
-                                android.util.Log.i("Migrate", "已从无障碍列表移除历史包组件");
-                            }
-                        }
-                    } catch (Throwable ignored) { }
-
-                    boolean allGone = true;
-                    for (String pkg : legacy) {
-                        String result = service.shellQuick(
-                                "pm uninstall --user 0 " + pkg, 20000);
-                        if (!result.contains("Success")
-                                && !result.contains("not installed")
-                                && !result.contains("Unknown package")) {
-                            allGone = false;
-                        }
-                    }
-                    if (hasChannel && allGone) {
-                        sp.edit().putBoolean("legacy_packages_cleaned", true).apply();
-                        android.util.Log.i("Migrate", "历史迁移包清理完成");
-                        return;
-                    }
-                    try { Thread.sleep(3000); } catch (InterruptedException ignored) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
-                }
-            }
-        }, "legacy-package-cleanup").start();
-    }
-
     /** 真正去弹 Shizuku 授权框（调用前请自行确认 alive 且未授权） */
     private void requestShizukuPermission() {
         ShizukuShell.requestPermission(main, new Runnable() {
@@ -3523,28 +3450,6 @@ public class Bridge {
             o.put("shizuku", ShizukuShell.granted());
         } catch (Exception ignored) { }
         replyNow(id, o.toString());
-    }
-
-    /** 重启后自动恢复 ADB 5555 的状态快照（微秒级同步读取）。 */
-    @JavascriptInterface
-    public void bootrecoverstate(int id, String arg) {
-        replyNow(id, AdbAutoRecover.stateJson(web.getContext(), service).toString());
-    }
-
-    /** 开关「重启自恢复」：打开时若有可用调试通道则顺手补授 WRITE_SECURE_SETTINGS。 */
-    @JavascriptInterface
-    public void bootrecover(int id, String arg) {
-        final boolean on = "1".equals(arg);
-        dispatch(id, new Task() {
-            @Override public String run() {
-                android.content.Context ctx = web.getContext();
-                AdbAutoRecover.setEnabled(ctx, on);
-                if (on && service != null && "ok".equals(service.state())) {
-                    AdbAutoRecover.ensurePermission(ctx, service);
-                }
-                return AdbAutoRecover.stateJson(ctx, service).toString();
-            }
-        });
     }
 
     /** 立即尝试通过 WRITE_SECURE_SETTINGS + 无线配对密钥恢复本地 ADB 5555。
@@ -4473,26 +4378,6 @@ public class Bridge {
             }
         });
         replyNow(id, "{\"ok\":true}");
-    }
-
-    /**
-     * 更新检查查哪个标签。三条互不干扰的轨道：
-     *
-     *   next     —— 迁移入口。旧包名（com.henry.appmanager / .multi）查这里，
-     *               发的是**同包名迁移包**（5.4），靠 pm install -r 覆盖安装溜进来。
-     *   next6pre —— 落地包。迁移包从这里取「要装成什么样」的 .next APK。
-     *   next6x   —— 正式车道。已经是 .next 的用户查这里，6.0 / 6.1 … 都往这里发。
-     *
-     * 🔴 为什么要拆三个：把 6.0 直接放 next 的话，还没迁移的旧用户点更新会拿到 6.0，
-     *    而 5.3 那套安装逻辑只会覆盖同包名 —— 新包装不上、数据也带不过去。
-     *    旧用户只能先拿迁移包，由迁移包（新代码）去完成换包。
-     */
-    private String updateTag() {
-        try {
-            String pn = web.getContext().getPackageName();
-            if (pn != null && pn.endsWith(".next")) return "next6x";
-        } catch (Throwable ignored) { }
-        return "next";
     }
 
     /**

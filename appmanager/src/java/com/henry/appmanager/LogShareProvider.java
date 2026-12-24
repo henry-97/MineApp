@@ -504,6 +504,10 @@ public class LogShareProvider extends ContentProvider {
                 st.put("channel", sp.getString("execChannel", "adb"));
                 sb.append("Index    : ").append(st).append('\n');
             } catch (Throwable ignored) { }
+            try {
+                AdbService svc = AdbService.shared(ctx, null);
+                sb.append("AutoRec  : ").append(AdbAutoRecover.diagnosticSummary(ctx, svc)).append('\n');
+            } catch (Throwable ignored) { }
             sb.append("\n========== App Logcat (Own UID, Last 1500 Lines) ==========\n");
 
             String logcat = readOwnLogcat();
@@ -520,6 +524,12 @@ public class LogShareProvider extends ContentProvider {
             } else {
                 sb.append(ring);
                 if (!ring.endsWith("\n")) sb.append('\n');
+            }
+            String recHist = AdbAutoRecover.historyTail(ctx);
+            if (!recHist.isEmpty()) {
+                sb.append("\n========== AdbAutoRecover History (Last 24) ==========\n");
+                sb.append(recHist);
+                if (!recHist.endsWith("\n")) sb.append('\n');
             }
             File locLog = null;
             try {

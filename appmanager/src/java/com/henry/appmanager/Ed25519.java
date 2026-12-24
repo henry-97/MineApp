@@ -73,11 +73,6 @@ final class Ed25519 {
                 f.multiply(g).mod(P), e.multiply(h).mod(P));
     }
 
-    /** 标量乘：k 个小端字节 */
-    static Point mul(byte[] k, Point p) {
-        return mul(new BigInteger(1, reverse(k)), p);
-    }
-
     static Point mul(BigInteger k, Point p) {
         Point r = Point.identity();
         for (int i = k.bitLength() - 1; i >= 0; i--) {

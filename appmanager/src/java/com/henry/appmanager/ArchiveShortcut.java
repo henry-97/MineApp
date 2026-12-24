@@ -301,10 +301,6 @@ public final class ArchiveShortcut {
         return null;
     }
 
-    static boolean hasLauncherIcon(Context ctx, String pkg) {
-        return findLauncherEntry(ctx, pkg) != null || AdbService.isUninstalledLaunchable(pkg);
-    }
-
     /** 从 codePath（可能是目录或单个 .apk 路径）解析可读的系统 APK 文件路径。 */
     static String findApkFile(String codePath) {
         if (codePath == null) return null;

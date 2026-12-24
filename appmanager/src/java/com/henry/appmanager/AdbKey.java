@@ -9,13 +9,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
-import java.net.InetAddress;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.security.Signature;
@@ -24,11 +20,7 @@ import java.security.cert.X509Certificate;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 
-import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLServerSocket;
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import android.util.Base64;
 
@@ -137,34 +129,15 @@ final class AdbKey {
 
     /**
      * adb 协议里的公钥格式：524 字节小端结构，再 base64 并追加 " name\0"。
-     * 结构见 system/core/libcrypto_utils/android_pubkey.c。
+     * 直接复用 AdbClient.androidPubKeyBlob，避免重复维护两套蒙哥马利大数运算。
      */
     static byte[] adbPublicKey(RSAPublicKey k, String name) throws Exception {
-        BigInteger n = k.getModulus();
-        BigInteger r32 = BigInteger.ONE.shiftLeft(32);
-        BigInteger n0inv = n.mod(r32).modInverse(r32).negate().mod(r32);
-        BigInteger rr = BigInteger.ONE.shiftLeft(2048).modPow(BigInteger.valueOf(2), n);
-
-        ByteBuffer buf = ByteBuffer.allocate(524).order(ByteOrder.LITTLE_ENDIAN);
-        buf.putInt(64);
-        buf.putInt(n0inv.intValue());
-        putLittle(buf, n);
-        putLittle(buf, rr);
-        buf.putInt(k.getPublicExponent().intValue());
-
-        byte[] b64 = Base64.encode(buf.array(), Base64.NO_WRAP);
+        byte[] b64 = Base64.encode(AdbClient.androidPubKeyBlob(k), Base64.NO_WRAP);
         byte[] nm = (" " + name + "\u0000").getBytes("UTF-8");
         byte[] out = new byte[b64.length + nm.length];
         System.arraycopy(b64, 0, out, 0, b64.length);
         System.arraycopy(nm, 0, out, b64.length, nm.length);
         return out;
-    }
-
-    private static void putLittle(ByteBuffer buf, BigInteger v) {
-        byte[] be = v.toByteArray();
-        byte[] le = new byte[256];
-        for (int i = 0; i < be.length && i < 256; i++) le[i] = be[be.length - 1 - i];
-        buf.put(le);
     }
 
     /** 客户端 SSLContext：带我们的证书，对端证书一律信任（防 MITM 靠 SPAKE2） */
@@ -317,78 +290,6 @@ final class AdbKey {
     private static void writeAll(File f, byte[] data) throws Exception {
         try (OutputStream out = new FileOutputStream(f)) {
             out.write(data);
-        }
-    }
-
-    /**
-     * 自检：本地起一个要求客户端证书的 TLS 服务端，用我们的自签证书完成双向握手。
-     * 验证「文件密钥 + 手写证书」能否被 TLS 栈接受。返回 null 表示通过。
-     */
-    static String tlsSelftest(File dir) {
-        SSLServerSocket server = null;
-        try {
-            KeyPair kp = ensureKey(dir);
-            RSAPublicKey pub = (RSAPublicKey) kp.getPublic();
-
-            KeyStore ks = KeyStore.getInstance("PKCS12");
-            ks.load(null, null);
-            char[] pw = "adb".toCharArray();
-            ks.setKeyEntry("k", kp.getPrivate(), pw,
-                    new java.security.cert.Certificate[]{cert(dir)});
-            KeyManagerFactory kmf = KeyManagerFactory.getInstance("X509");
-            kmf.init(ks, pw);
-            SSLContext sc = SSLContext.getInstance("TLS");
-            sc.init(kmf.getKeyManagers(), new TrustManager[]{TRUST_ALL}, new SecureRandom());
-
-            server = (SSLServerSocket) sc.getServerSocketFactory()
-                    .createServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
-            server.setNeedClientAuth(true);
-            int port = server.getLocalPort();
-
-            final String[] verdict = new String[1];
-            final SSLServerSocket srv = server;
-            Thread t = new Thread(new Runnable() {
-                @Override public void run() {
-                    try {
-                        SSLSocket s = (SSLSocket) srv.accept();
-                        s.startHandshake();
-                        java.security.cert.Certificate[] chain = s.getSession().getPeerCertificates();
-                        String got = ((RSAPublicKey) ((X509Certificate) chain[0]).getPublicKey())
-                                .getModulus().toString(16);
-                        verdict[0] = got.equals(pub.getModulus().toString(16))
-                                ? "ok" : "客户端证书公钥与服务端预期不一致";
-                        s.getInputStream().read();
-                        s.getOutputStream().write(1);
-                        s.getOutputStream().flush();
-                        s.close();
-                    } catch (Throwable e) {
-                        verdict[0] = "服务端异常: " + e;
-                    }
-                }
-            });
-            t.start();
-
-            String clientErr = null;
-            try {
-                SSLContext cc = clientContext(dir);
-                SSLSocket cs = (SSLSocket) cc.getSocketFactory().createSocket("127.0.0.1", port);
-                cs.startHandshake();
-                cs.getOutputStream().write(1);
-                cs.getOutputStream().flush();
-                cs.getInputStream().read();
-                cs.close();
-            } catch (Throwable e) {
-                clientErr = String.valueOf(e);
-            }
-            t.join(4000);
-
-            if (verdict[0] == null) return "服务端无结论（握手卡住）客户端=" + clientErr;
-            if (!"ok".equals(verdict[0])) return "服务端: " + verdict[0] + " | 客户端: " + clientErr;
-            return clientErr == null ? null : "客户端异常: " + clientErr;
-        } catch (Throwable e) {
-            return "异常: " + e;
-        } finally {
-            try { if (server != null) server.close(); } catch (Throwable ignored) { }
         }
     }
 }

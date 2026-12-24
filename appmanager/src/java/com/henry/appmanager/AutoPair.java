@@ -504,7 +504,9 @@ final class AutoPair {
                                 ? "已通过无线调试自动开启持久 tcpip 通道"
                                 : "保持无线调试 TLS 通道");
                         if (AdbAutoRecover.isEnabled(ctx)) {
-                            AdbAutoRecover.ensurePermission(ctx, AdbService.shared(ctx, null));
+                            AdbService svc = AdbService.shared(ctx, null);
+                            AdbAutoRecover.ensurePermission(ctx, svc);
+                            AdbAutoRecover.syncTrustedWifiAsync(ctx, svc, true);
                         }
                         backToApp(ctx, null);
                     }
@@ -700,16 +702,115 @@ final class AutoPair {
                 "一律允许在此网络上");
         if (always != null) {
             AccessibilityNodeInfo target = findCheckable(always);
+            boolean toggled = false;
             if (target != null) {
-                if (!target.isChecked()) click(svc, target);
+                if (!target.isChecked()) toggled = click(svc, target);
             } else if (!always.isSelected()) {
-                click(svc, always);
+                toggled = click(svc, always);
+            }
+            if (toggled) {
+                try { Thread.sleep(120); } catch (InterruptedException ignored) { }
             }
         }
 
         AccessibilityNodeInfo allow = findButton(root, "Allow", "允许");
         if (allow == null) return false;
         return click(svc, allow);
+    }
+
+    private static final Pattern DIALOG_MAC_RE =
+            Pattern.compile("(?i)\\b([0-9a-f]{2}(?::[0-9a-f]{2}){5})\\b");
+
+    /**
+     * 供 AdbAutoRecover 在自触发的短窗口内自动放行「用户此前已授权过的同一 BSSID」系统无线调试弹窗
+     * （用于兜底 Android 11/12 系统 Bug 236299256 及部分 OEM 重启清空/未持久化 wifiAP 信任记录的情况）。
+     *
+     * 多重硬安全门禁：
+     *   1. 严格排除任何含 USB / RSA / 密钥指纹 / 计算机字样的弹窗（绝不误点电脑 USB 调试授权）；
+     *   2. 必须包含无线调试网络授权特征词；
+     *   3. 弹窗展示的 BSSID 必须精确命中本地已信任白名单 trustedBssids，陌生 Wi-Fi 一律不自动放行；
+     *   4. 勾选「始终允许」仅在明确拿到 CheckBox 且未勾选时点击，绝不把默认已勾选项反点取消；
+     *   5. 确认按钮严格精确匹配「允许 / Allow」且排除 CheckBox/Switch。
+     *
+     * @return 成功点击放行时返回命中的小写 BSSID，否则返回 null。
+     */
+    static String confirmTrustedWifiConsent(
+            AccessibilityService svc, AccessibilityNodeInfo root, java.util.Set<String> trustedBssids) {
+        if (svc == null || root == null || trustedBssids == null || trustedBssids.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(512);
+        collectWindowText(root, sb, 0, 4096);
+        String raw = sb.toString();
+        if (raw.isEmpty()) return null;
+        String low = raw.toLowerCase(java.util.Locale.ROOT);
+
+        // 1) 硬拒 USB 调试 / RSA 密钥授权框
+        if (low.contains("usb") || low.contains("rsa")
+                || low.contains("密钥指纹") || low.contains("fingerprint")
+                || low.contains("这台计算机") || low.contains("this computer")) {
+            return null;
+        }
+
+        // 2) 必须具备无线调试网络确认特征
+        boolean looksWifiConsent = low.contains("bssid")
+                || low.contains("wlan 地址")
+                || low.contains("wi-fi address")
+                || low.contains("始终允许通过此网络")
+                || low.contains("始终允许通过此 wlan")
+                || low.contains("always allow on this network")
+                || low.contains("无线调试")
+                || low.contains("wireless debugging");
+        if (!looksWifiConsent) return null;
+
+        // 3) 精确核对弹窗里显示的 BSSID 是否在用户已授权白名单内
+        String matched = null;
+        Matcher m = DIALOG_MAC_RE.matcher(low);
+        while (m.find()) {
+            String mac = m.group(1);
+            if (trustedBssids.contains(mac)) {
+                matched = mac;
+                break;
+            }
+        }
+        if (matched == null) return null;
+
+        // 4) 必须找到精确的「允许 / Allow」按钮
+        AccessibilityNodeInfo allow = findButton(root, "Allow", "允许");
+        if (allow == null) return null;
+
+        // 5) 仅在明确拿到 CheckBox 且当前未勾选时勾选「始终允许」，绝不误反点默认已勾选项
+        AccessibilityNodeInfo always = findAny(root,
+                "Always allow on this network",
+                "始终允许通过此网络进行调试",
+                "始终允许通过此 WLAN 网络进行调试",
+                "始终允许在此网络上",
+                "始终允许连接此网络",
+                "一律允许通过此网络进行调试",
+                "一律允许在此网络上");
+        if (always != null) {
+            AccessibilityNodeInfo cb = findCheckable(always);
+            if (cb != null && !cb.isChecked()) {
+                if (click(svc, cb)) {
+                    try { Thread.sleep(150); } catch (InterruptedException ignored) { }
+                }
+            }
+        }
+
+        return click(svc, allow) ? matched : null;
+    }
+
+    private static void collectWindowText(AccessibilityNodeInfo node, StringBuilder out,
+                                          int depth, int maxLen) {
+        if (node == null || depth > 24 || out.length() >= maxLen) return;
+        CharSequence t = node.getText();
+        if (t != null && t.length() > 0) out.append(t).append('\n');
+        CharSequence d = node.getContentDescription();
+        if (d != null && d.length() > 0) out.append(d).append('\n');
+        int cnt = node.getChildCount();
+        for (int i = 0; i < cnt && out.length() < maxLen; i++) {
+            collectWindowText(node.getChild(i), out, depth + 1, maxLen);
+        }
     }
 
     // ---- 节点工具 ----
@@ -764,11 +865,18 @@ final class AutoPair {
     private static AccessibilityNodeInfo findButton(AccessibilityNodeInfo node, String... labels) {
         if (node == null) return null;
         CharSequence cls = node.getClassName();
-        if (isOnScreen(node)
+        String clsStr = cls == null ? "" : cls.toString();
+        // 严格排除 CheckBox / Switch / RadioButton：它们继承自 Button 且文案常含「允许 / allow」，
+        // 若用子串匹配会误把「始终允许」复选框当成「允许」按钮再点一次导致反取消！
+        boolean isToggle = node.isCheckable()
+                || clsStr.contains("CheckBox")
+                || clsStr.contains("Switch")
+                || clsStr.contains("RadioButton");
+        if (!isToggle
+                && isOnScreen(node)
                 && node.isEnabled()
-                && (node.isClickable()
-                    || (cls != null && cls.toString().contains("Button")))
-                && matchesLabels(node, labels)) {
+                && (node.isClickable() || clsStr.contains("Button"))
+                && matchesExactLabels(node, labels)) {
             return node;
         }
         for (int i = 0; i < node.getChildCount(); i++) {
@@ -776,6 +884,20 @@ final class AutoPair {
             if (result != null) return result;
         }
         return null;
+    }
+
+    private static boolean matchesExactLabels(AccessibilityNodeInfo node, String... labels) {
+        if (node == null || labels == null) return false;
+        CharSequence text = node.getText();
+        CharSequence desc = node.getContentDescription();
+        String ts = text == null ? null : text.toString().trim();
+        String ds = desc == null ? null : desc.toString().trim();
+        for (String label : labels) {
+            if (label == null) continue;
+            if (ts != null && ts.equalsIgnoreCase(label)) return true;
+            if (ds != null && ds.equalsIgnoreCase(label)) return true;
+        }
+        return false;
     }
 
     /** 找无线调试的总开关：系统设置里是一个 android.widget.Switch（checkable=true）。 */

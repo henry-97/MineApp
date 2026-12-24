@@ -61,15 +61,6 @@ final class AotKeeper {
 
     private AotKeeper() { }
 
-    static boolean isEnabled(Context ctx) {
-        if (ctx == null) return false;
-        try {
-            return sp(ctx).getBoolean(KEY_KEEP, false);
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
     /**
      * 切换「保持 AOT」开关。
      * 关闭：清空全部基线名单、待补队列与失败计数；
