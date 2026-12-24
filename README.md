@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-7.0.1-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-7.0.2-0F6E56">
   <img alt="APK" src="https://img.shields.io/badge/APK-253%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-24-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
@@ -137,7 +137,7 @@ screen off.**
 |---|---|
 | **On-device wireless pairing & Boot Auto-Recover** (6.0–7.0) | Pure-Java RFC 8446 TLS 1.3 pairing (64–101 ms, 0 `.so`) pairs Android 11+ Wireless debugging in ~6–7 s and promotes to persistent `127.0.0.1:5555`; optional Boot Auto-Recover restores `5555` once Wi-Fi connects after reboot (7.0 adds a strict 5-gate trusted-BSSID allowlist fallback inside a 10 s recovery window for Android 11/12 & OEM ROMs that drop `<wifiAP>` trust, hard-rejecting USB/RSA dialogs) |
 | **Anti-brick redlines, 105k DB & Exclusive Feedback** (6.1–6.5.1) | Built-in live Home/IME guard + cross-ROM anti-brick redlines (offline), plus an optional on-demand public DB (105,096 apps, SHA-256 verified, zero telemetry). **After download, the DB is pruned strictly to packages installed on this device** so un-installed rules waste zero storage. Includes **Exclusive User Feedback** (`ExclusiveClient`, Keystore P-256 signed per-package lookups, human-reviewed community overrides) and full Android 7–17 back-gesture support |
-| **Live battery power & drain ranking** (6.1–6.6.9) | Native `BatteryManager` live power readout (0 shell, skipped when screen is off) shown beside temperature and in the notification (`Power / Chg / Full`); Battery details modal adds a ~0.6 s on-demand per-app power drain ranking and persistent custom design-capacity calibration |
+| **Live battery power & drain ranking** (6.1–7.0.2) | Native `BatteryManager` live power readout (0 shell, skipped when screen is off, with 7.0.2 physics-based `µA/mA` auto-calibration for ColorOS/Oplus/Samsung HALs) shown beside temperature and in the notification (`Power / Chg / Full`); Battery details modal adds a ~0.6 s on-demand per-app power drain ranking and persistent custom design-capacity calibration |
 | **AppOps controls & activity timeline** (6.1) | Tap inline **Perms** to toggle 5 background/wake ops and audit recent sensitive access; the **Rules & Perms → Perms** tab reads `dumpsys appops` on demand (~0.6 s, zero background cost) for a newest-first device-wide access/block timeline |
 | **4-tier automatic escalation Archive (`L1 → L2 → L3 → L4`)** (6.7+) | OS-agnostic, outcome-driven escalation without hardcoding ROMs: **L1** `pm disable-user --user 0` (all apps, keeps APK & data); fail-closed system-only **L2** `pm uninstall --user 0`; fail-closed system-only **L3** direct Binder `IPackageManager.deletePackageVersioned` via bundled `BinderUninstaller` + `app_process` (bypasses OEM CLI blocks such as HyperOS 4 on ADB/Shizuku, restorable via `cmd package install-existing`); and **L4** universal non-destructive fallback `am force-stop` + `cmd package suspend --user 0` (`Suspended` badge, one-tap `unsuspend` restore) |
 | **Archive Shortcut & Pin screen-on keep-alive** (6.0–7.0.1) | Pin a lock-badged shortcut for any archived app on your home screen; tap to thaw & launch; auto re-archives after leaving/locking (30 s default, configurable 1 s–6 h). Enable opt-in **Pin screen-on keep-alive** (7.0.1) under Performance Tuning to keep shortcut-launched apps awake while the screen is on (zero foreground polling / `MODE_IDLE`), starting the countdown only after screen off via inexact `AlarmManager.setAndAllowWhileIdle` and cancelling on early wake |
@@ -250,8 +250,8 @@ screen off.**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic Edition (Recommended)** | `com.henry.appmanager`<br>`MineApp-7.0.1.apk` | Pure Wireless ADB / Local ADB with zero external dependencies; **stress-tested authorization stability**, restrictions survive reboots, and **smallest APK footprint (253 KB)** | **Most users (default choice)** looking for maximum stability and minimal size |
-| **Multi-Channel Edition (Compatibility Build)** | `com.henry.appmanager.multi`<br>`MineApp-7.0.1-multi.apk` | Shipped as a dedicated compatibility edition: keeps Wireless ADB while adding **Shizuku** and **Root** authorization support (**261 KB**) | Users who already run **Root** or prefer **Shizuku** and want to stick with their existing workflow |
+| **Classic Edition (Recommended)** | `com.henry.appmanager`<br>`MineApp-7.0.2.apk` | Pure Wireless ADB / Local ADB with zero external dependencies; **stress-tested authorization stability**, restrictions survive reboots, and **smallest APK footprint (253 KB)** | **Most users (default choice)** looking for maximum stability and minimal size |
+| **Multi-Channel Edition (Compatibility Build)** | `com.henry.appmanager.multi`<br>`MineApp-7.0.2-multi.apk` | Shipped as a dedicated compatibility edition: keeps Wireless ADB while adding **Shizuku** and **Root** authorization support (**265 KB**) | Users who already run **Root** or prefer **Shizuku** and want to stick with their existing workflow |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).

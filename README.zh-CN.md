@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-7.0.1-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-7.0.2-0F6E56">
   <img alt="APK" src="https://img.shields.io/badge/APK-253%20KB-0F6E56">
   <img alt="minSdk" src="https://img.shields.io/badge/minSdk-24-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
@@ -125,7 +125,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 |---|---|
 | **本机无线自动配对 & 重启自恢复加固**（6.0–7.0） | Android 11+ 内置纯 Java RFC 8446 TLS 1.3 配对（64–101 ms，0 原生 `.so`），手机内约 6–7 秒自动配对并切到持久 `127.0.0.1:5555`；开启「重启自恢复 ADB」后重启连 Wi-Fi 自动拉回通道，7.0 新增可信无线调试 BSSID 本地白名单与 10 秒短窗口五重安全门禁兜底（解决 Android 11/12 及部分 OEM 重启丢信任反复弹窗，硬拒 USB/RSA 弹窗） |
 | **防变砖红线、10 万+ 查询库 & 独家反馈**（6.1–6.5.1） | 内置本机桌面/输入法运行时保护 + 跨 ROM 防变砖红线（离线生效），并可按需下载公开识别库（105,096 款应用，SHA-256 校验，零遥测）；**下载后本地只保留本机已安装的应用，其余规则一概不保存，绝不白白占用存储**；内置「独家反馈机制」（`ExclusiveClient`，Keystore P-256 签名按包查询，人工核验持续更新），并原生适配 Android 7–17 系统返回手势 |
-| **实时电池功率 & 耗电排行**（6.1–6.6.9） | 原生 `BatteryManager` 直读实时功率（0 shell，熄屏跳过零开销），温度后常显 `充电 x.xW` / `x.xW`，通知栏精简为 `功率` / `充电`；电池详情弹窗支持 0.6 秒按需查看应用耗电排行及持久化手动电池设计容量校准 |
+| **实时电池功率 & 耗电排行**（6.1–7.0.2） | 原生 `BatteryManager` 直读实时功率（0 shell，熄屏跳过零开销，7.0.2 新增跨厂商 `µA/mA` 物理自校准兼容 ColorOS/三星等内核），温度后常显 `充电 x.xW` / `x.xW`，通知栏精简为 `功率` / `充电`；电池详情弹窗支持 0.6 秒按需查看应用耗电排行及持久化手动电池设计容量校准 |
 | **AppOps 权限开关 & 调用时间轴**（6.1） | 列表行内点击「权限」可按需微调 5 项后台/唤醒开关并审计 6 项敏感权限近期记录；「规则与权限 → 权限」页签按需读取 `dumpsys appops` 生成全机调用/拦截时间轴（零后台监听） |
 | **跨系统四级自动升级归档（`L1 → L2 → L3 → L4`）**（6.7+） | 不写死任何系统/厂商版本号，按真实结果自动逐级升级：**L1** 全应用 `pm disable-user --user 0`（保留数据与 APK）；fail-closed 仅系统应用 **L2** `pm uninstall --user 0`；fail-closed 仅系统应用 **L3** 通过内嵌 `BinderUninstaller` + `app_process` 直调 Binder `IPackageManager.deletePackageVersioned`（绕过 HyperOS 4 等厂商 CLI 拦截，支持 `cmd package install-existing` 还原）；以及全应用无损兜底 **L4** `am force-stop` + `cmd package suspend --user 0`（「已暂停」徽章，一键 `unsuspend` 还原） |
 | **桌面建标 & 建标亮屏保活**（6.0–7.0.1） | 给归档应用在桌面建带小锁头的快捷方式，点开即解冻并启动；退回桌面或锁屏后默认 30 秒自动重新归档（支持 1 秒–6 小时）。7.0.1 在性能调优新增 **「建标亮屏保活」**（默认关闭）：开启后亮屏期间不倒计时、始终保活（零前台轮询、无障碍零事件），直到息屏后才通过非精确单次闹钟开始倒计时归档，提前亮屏即刻撤销 |
@@ -234,8 +234,8 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（首选推荐）** | `com.henry.appmanager`<br>`MineApp-7.0.1.apk` | 纯无线 ADB / 本地 ADB 通道，无任何外部依赖；**授权保持经过反复压力测试，运行最稳定**，重启不丢限制，且**安装包体积最小（253 KB）** | **绝大多数用户（默认首选）**，追求省心耐用与极致轻量 |
-| **多通道版（独立兼容版）** | `com.henry.appmanager.multi`<br>`MineApp-7.0.1-multi.apk` | 作为独立兼容版本发布：在完整保留无线 ADB 通道的同时，额外兼容 **Shizuku 授权** 与 **Root 授权**（**261 KB**） | 已 Root 或日常习惯使用 Shizuku 授权的用户，可按各自习惯灵活切换 |
+| **经典版（首选推荐）** | `com.henry.appmanager`<br>`MineApp-7.0.2.apk` | 纯无线 ADB / 本地 ADB 通道，无任何外部依赖；**授权保持经过反复压力测试，运行最稳定**，重启不丢限制，且**安装包体积最小（253 KB）** | **绝大多数用户（默认首选）**，追求省心耐用与极致轻量 |
+| **多通道版（独立兼容版）** | `com.henry.appmanager.multi`<br>`MineApp-7.0.2-multi.apk` | 作为独立兼容版本发布：在完整保留无线 ADB 通道的同时，额外兼容 **Shizuku 授权** 与 **Root 授权**（**265 KB**） | 已 Root 或日常习惯使用 Shizuku 授权的用户，可按各自习惯灵活切换 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。

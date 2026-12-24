@@ -3,9 +3,12 @@ package com.henry.appmanager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.BatteryManager;
+import android.os.Build;
+import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -82,22 +85,108 @@ public final class AppOpsPower {
     private static final Pattern PAREN_AGO = Pattern.compile("\\((-?[0-9a-zA-Z.]+)\\)");
     private static final Pattern DUR_PAT = Pattern.compile("duration=([+-]?[0-9a-zA-Z.]+)");
 
+    private static final String KEY_PWR_UNIT = "pwr_cur_unit";
+    private static final String KEY_PWR_UNIT_FP = "pwr_cur_unit_fp";
+    private static volatile String cachedUnit = "";
+    private static volatile boolean unitLoaded = false;
+
     private AppOpsPower() { }
 
     /**
      * 归一化 BatteryManager 电流读数到非负 mA（绝对值），方向完全由 BatteryManager 的
-     * status / plugged 决定，彻底杜绝各家内核正负号相反或低电流 µA 被误判为 mA（导致 -30W 假值）的问题。
-     *
-     * AOSP API 21+ 规范中 BATTERY_PROPERTY_CURRENT_NOW 单位为 µA；
-     * 仅极少数老旧 Android 7/8 内核可能报 mA：通过 API 级别 + chargeCounter 单位共同判定。
+     * status / plugged 决定，彻底杜绝各家内核正负号相反或单位混用导致 0.0W / 假 30W 的问题。
      */
     static double normalizeAbsCurrentMa(int raw, boolean microUnit) {
         if (raw == Integer.MIN_VALUE || raw == 0) return 0.0;
         double abs = Math.abs((double) raw);
-        if (microUnit || abs >= 10000.0) {
-            return abs / 1000.0;
+        return microUnit ? (abs / 1000.0) : abs;
+    }
+
+    /**
+     * 跨厂商电流单位自校准（不写死品牌、不盲信 SDK_INT 或 chargeCounter 单位）：
+     *
+     * 很多 OPPO / OnePlus / Realme（ColorOS/Oplus）与三星/部分联发科内核在 Android 12–15 上
+     * 仍直接用 mA 上报 BATTERY_PROPERTY_CURRENT_NOW（同时 chargeCounter 却是 µAh），
+     * 若盲目 ÷1000 会把 500–1499 mA 亮屏功耗压成 1 mA / 0.0W；
+     * 而标准 µA 机型在充满涓流时可能读到 6800 µA (6.8 mA)，若简单按 <10000 判 mA 又会爆出假 30W。
+     *
+     * 返回值："ua!" / "ma!"（高置信度，写入按 Build.FINGERPRINT 隔离的持久化缓存）
+     *       | "ua" / "ma"（沿用缓存或保守/临时判定，不覆写持久化缓存）。
+     */
+    static String resolveCurrentUnit(int rawNow, int rawAvg, boolean discharging, boolean charging,
+                                     boolean full, boolean isPlugged, int level, boolean screenOn,
+                                     String prevCachedUnit) {
+        double aNow = rawNow == Integer.MIN_VALUE ? 0.0 : Math.abs((double) rawNow);
+        double aAvg = rawAvg == Integer.MIN_VALUE ? 0.0 : Math.abs((double) rawAvg);
+        double maxAbs = Math.max(aNow, aAvg);
+        int chosen = (rawNow != 0 && rawNow != Integer.MIN_VALUE) ? rawNow
+                : ((rawAvg != 0 && rawAvg != Integer.MIN_VALUE) ? rawAvg : 0);
+        double absChosen = Math.abs((double) chosen);
+
+        // 1. 铁证 µA：手机单路燃料计不可能 >= 25 A（25000 mA），涵盖 67W–240W 快充且零误伤
+        if (maxAbs >= 25000.0) {
+            return "ua!";
         }
-        return abs;
+        // 2. 沿用同 ROM 指纹已确认的单位缓存（免疫充满涓流 6800 µA、弱充过零与超级快充）
+        if ("ua".equals(prevCachedUnit)) {
+            // 自愈：若曾误缓 "ua"，但亮屏放电持续读出 [30, 15000)（物理上亮屏放电不可能仅 0.03–15 mA）
+            if (screenOn && discharging && absChosen >= 30.0 && maxAbs < 15000.0) {
+                return "ma!";
+            }
+            return "ua";
+        }
+        if ("ma".equals(prevCachedUnit)) {
+            return "ma";
+        }
+        // 3. 尚未缓存时的物理判别：
+        //    (a) 亮屏放电（未插电且未充满）：智能手机亮屏功耗物理下限远超 30 mA，
+        //        [30, 15000) 不可能是 µA（0.03–15 mA），直接确认为 mA 并锁定缓存
+        if (screenOn && discharging && absChosen >= 30.0 && maxAbs < 15000.0) {
+            return "ma!";
+        }
+        //    (b) 非涓流活跃充电（未满且电量 <92%）：[80, 25000) 临时按 mA 展示，
+        //        不急于落盘（防极罕见弱充过零误锁），待下次亮屏放电或 >=25000 自动锁定
+        if (charging && !full && level >= 0 && level < 92 && absChosen >= 80.0 && maxAbs < 25000.0) {
+            return "ma";
+        }
+        // 4. 充满涓流 / 高电量涓流 (>=92%) / 熄屏深睡 / 极小噪声 (<30)：保守按 µA，防假 30W
+        return "ua";
+    }
+
+    private static String loadCachedUnit(Context ctx) {
+        if (unitLoaded) return cachedUnit;
+        String u = "";
+        if (ctx != null) {
+            try {
+                SharedPreferences sp = ctx.getApplicationContext()
+                        .getSharedPreferences("app", Context.MODE_PRIVATE);
+                String fp = sp.getString(KEY_PWR_UNIT_FP, "");
+                String curFp = Build.FINGERPRINT == null ? "" : Build.FINGERPRINT;
+                if (curFp.equals(fp)) {
+                    String saved = sp.getString(KEY_PWR_UNIT, "");
+                    if ("ua".equals(saved) || "ma".equals(saved)) u = saved;
+                }
+            } catch (Throwable ignored) { }
+        }
+        cachedUnit = u;
+        unitLoaded = true;
+        return u;
+    }
+
+    private static void saveCachedUnit(Context ctx, String unit) {
+        if (!"ua".equals(unit) && !"ma".equals(unit)) return;
+        cachedUnit = unit;
+        unitLoaded = true;
+        if (ctx == null) return;
+        try {
+            String curFp = Build.FINGERPRINT == null ? "" : Build.FINGERPRINT;
+            ctx.getApplicationContext()
+                    .getSharedPreferences("app", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_PWR_UNIT, unit)
+                    .putString(KEY_PWR_UNIT_FP, curFp)
+                    .apply();
+        } catch (Throwable ignored) { }
     }
 
     /** 读取实时充/放电功率（纯系统 API，不跑 shell，无后台耗电）。 */
@@ -131,27 +220,32 @@ public final class AppOpsPower {
             boolean isPlugged = plugged != 0 || charging;
             boolean discharging = !isPlugged && !full;
 
+            boolean screenOn = true;
+            try {
+                PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) screenOn = pm.isInteractive();
+            } catch (Throwable ignored) { }
+
             int rawNow = 0;
             int rawAvg = 0;
-            int chargeCounter = 0;
             try {
                 BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
                 if (bm != null) {
                     int n = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
                     int a = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
-                    int cc = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
                     if (n != Integer.MIN_VALUE) rawNow = n;
                     if (a != Integer.MIN_VALUE) rawAvg = a;
-                    if (cc != Integer.MIN_VALUE) chargeCounter = cc;
                 }
             } catch (Throwable ignored) { }
 
-            // Android 9+ (API 28+) 或 chargeCounter 为 µAh (>100000) 时，燃料计一律按 µA 换算，
-            // 避免充满涓流如 6800 µA (6.8 mA) 被误当成 6800 mA (30 W)！
-            boolean microUnit = android.os.Build.VERSION.SDK_INT >= 28
-                    || chargeCounter > 100000
-                    || Math.abs((double) rawNow) >= 10000.0
-                    || Math.abs((double) rawAvg) >= 10000.0;
+            String prevUnit = loadCachedUnit(ctx);
+            String dec = resolveCurrentUnit(rawNow, rawAvg, discharging, charging,
+                    full, isPlugged, level, screenOn, prevUnit);
+            boolean microUnit = dec.startsWith("ua");
+            if (dec.endsWith("!")) {
+                String locked = microUnit ? "ua" : "ma";
+                if (!locked.equals(prevUnit)) saveCachedUnit(ctx, locked);
+            }
 
             int chosen = rawNow != 0 ? rawNow : rawAvg;
             double absMa = normalizeAbsCurrentMa(chosen, microUnit);
@@ -173,6 +267,9 @@ public final class AppOpsPower {
             o.put("full", full);
             o.put("discharging", discharging);
             o.put("plugged", plugged);
+            o.put("raw_now", rawNow);
+            o.put("raw_avg", rawAvg);
+            o.put("unit", microUnit ? "ua" : "ma");
             if (level >= 0) o.put("level", level);
             if (temp > 0) o.put("temp", temp);
             o.put("ts", System.currentTimeMillis());
