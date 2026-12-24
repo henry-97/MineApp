@@ -16,9 +16,9 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-6.7.1-0F6E56">
-  <img alt="APK" src="https://img.shields.io/badge/APK-209%20KB-0F6E56">
-  <img alt="minSdk" src="https://img.shields.io/badge/minSdk-26-0F6E56">
+  <img alt="version" src="https://img.shields.io/badge/version-7.0.1-0F6E56">
+  <img alt="APK" src="https://img.shields.io/badge/APK-253%20KB-0F6E56">
+  <img alt="minSdk" src="https://img.shields.io/badge/minSdk-24-0F6E56">
   <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-0F6E56">
 </p>
@@ -29,12 +29,12 @@
 
 > **Mine App（中文名「应用管理器」）是一款专让卡顿安卓设备焕发活力的纯净应用管理器。**
 >
-> - **真·零依赖、极致轻量**：不引入 AndroidX 等任何第三方库，只用系统 API 与纯 Java RFC 8446 TLS 1.3 —— **经典版仅 201 KB（多通道版 217 KB），0 个原生 `.so` 库、仅 16 个 APK 条目**，含本地数据总计不足 10 MB。构建侧不依赖 Gradle，使用侧无需 Root，也无需常驻 Shizuku。
-> - **免电脑无线配对 · 重启自恢复**：Android 11+ 可在手机本机约 6–7 秒自动完成无线调试配对并接管本地 `5555` 通道；开启「重启自恢复 ADB」后，手机重启连上任意常用 Wi-Fi 即可自动拉回通道，户外无网时静默等待零耗电。
+> - **真·零依赖、极致轻量**：不引入 AndroidX 等任何第三方库，只用系统 API 与纯 Java RFC 8446 TLS 1.3 —— **经典版仅 253 KB（多通道版 261 KB），0 个原生 `.so` 库、仅 21 个 APK 条目**，支持 **Android 7.0（API 24）至 Android 17 与 HyperOS 4**，含本地数据总计不足 10 MB。构建侧不依赖 Gradle，使用侧无需 Root，也无需常驻 Shizuku。
+> - **免电脑无线配对 · 重启自恢复加固**：Android 11+ 可在手机本机约 6–7 秒自动完成无线调试配对并接管本地 `5555` 通道；开启「重启自恢复 ADB」（7.0 新增可信 BSSID 白名单兜底）后，手机重启连上常用 Wi-Fi 即可自动拉回通道，户外无网时静默等待零耗电。
 > - **重启不丢限制**：**一次限制，永久生效**。归档与限制都写在系统状态里，**手机重启后依然生效**，不需要重新设置；哪怕未启用重启自恢复，已经限制、归档的应用也不会放开。
-> - **增效提速·低打扰**：通过「归档冻结 / 桌面建标」「三层深度后台限制」「安卓原生墓碑开关」封锁流氓进程与冗余唤醒；**动态零事件无障碍**平时 `99.9%` 时间零屏幕事件订阅、不刷隐私记录；读内存走系统 API 不跑 shell，熄屏自动降频，后台 45 秒内零次 shell 调用。
+> - **增效提速·低打扰**：跨系统 **四级自动升级归档（L1–L4）** + **桌面建标**（支持 **建标亮屏保活** 与 **息屏后清理内存**）、三层深度后台限制与原生墓碑开关；**动态零事件无障碍**平时 `99.9%` 时间零屏幕事件订阅、不刷隐私记录；读内存与实时功率均走系统 API 不跑 shell，熄屏自动降频，后台 45 秒内零次 shell 调用。
 > - **性能模式不费电**：它只解除 CPU 峰值主频上限，不会让 CPU 一直满血跑——前台任务干完就回落低频。真正吃掉待机的是后台偷偷唤醒，所以推荐「**性能模式 + 限制后台**」，比压主频的「均衡」更快也更省。
-> - **底层级加速**：原生支持 AOT Speed 单应用/批量静态预编译，并支持「夜间 AOT 保持」（仅凌晨 02:00–05:00 满电息屏时给更新过的应用补编，绝不覆盖手动关闭的项）。
+> - **底层级加速与日常刚需**：原生支持 AOT Speed 单应用/批量静态预编译 + **夜间 AOT 保持**（仅凌晨 02:00–05:00 满电息屏补编）、10 万+ 应用风险库（仅保留本机已安装应用，不占存储）与独家反馈、零拷贝即时分享 APK、本地 `.apk/.apk.1` ADB 直装，以及免权限归档/限制列表备份与恢复。
 
 ---
 
@@ -48,15 +48,15 @@ Mine App 换了个思路 —— **在保持极致轻量的前提下，做到单 
 **手机自己连自己的 adbd，6.0 起连电脑都不必碰。**
 
 - **Android 11+（首选）**：App 内置纯 Java RFC 8446 TLS 1.3 配对客户端（`PairTls.java`，实机握手 64–101 ms、0 个原生 `.so`），在手机本机约 6–7 秒即可自动完成无线调试配对并拉起本地 `127.0.0.1:5555` 持久通道；在「性能调优」里打开 **「重启自恢复 ADB」** 后，重启手机连上 Wi-Fi 即可自动恢复通道。
-- **Android 8–10 或不便开无障碍**：在首次安装时用电脑执行一次 `adb tcpip 5555`（数据线或无线调试均可，见下文 **首次配置**）即可。
+- **Android 7–10 或不便开无障碍**：在首次安装时用电脑执行一次 `adb tcpip 5555`（数据线或无线调试均可，见下文 **首次配置**）即可。
 
-App 内置精简 ADB 客户端，用私有目录里的 RSA 密钥完成认证，之后直接下发 `pm` / `am` / `cmd` 命令。
+App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里的 RSA 密钥完成认证，之后直接下发 `pm` / `am` / `cmd` 命令。
 密钥存在私有目录，覆盖安装时原样保留 —— **软件更新后授权自动继承，无需再次配置**。
 
-**从此电脑彻底退场** —— 归档、桌面建标、深度限制、墓碑开关、AOT 预编译、性能档位，全部在手机屏幕上点几下完成。
+**从此电脑彻底退场** —— L1–L4 四级归档、桌面建标、息屏清理、深度限制、墓碑开关、AOT 预编译、本地直装 APK 与性能档位，全部在手机屏幕上点几下完成。
 即便重启后暂未连入 Wi-Fi 或未启用重启自恢复，所有已设限制与归档依然永久有效，只是暂不能刷新应用列表。
 
-**装一个 App，就这一件事。** 经典版仅 **201 KB**（多通道版 **217 KB**），零第三方依赖、0 原生 `.so`：不装 Shizuku、不装冰箱、
+**装一个 App，就这一件事。** 经典版仅 **253 KB**（多通道版 **261 KB**），零第三方依赖、0 原生 `.so`：不装 Shizuku、不装冰箱、
 不装黑洞，没有第三方守护进程，不申请多余权限 —— 只有一个常驻通知栏服务，用来显示电池和内存。
 
 <p align="center">
@@ -97,7 +97,7 @@ App 内置精简 ADB 客户端，用私有目录里的 RSA 密钥完成认证，
 | 依赖 Shizuku | **否 ✓** | 否 | 是 | 是 |
 | 自带 ADB 客户端 | **是（含纯 Java 无线配对） ✓** | — | 否（走 Shizuku） | 否（走 Shizuku） |
 | 需要常驻后台服务 | **仅通知栏 ✓** | 否 | 是（Shizuku 常驻） | 是（Shizuku 常驻） |
-| APK 体积 | **201 KB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
+| APK 体积 | **253 KB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
 | 批量冻结 / 解冻 | **支持** | — | 支持 | 支持 |
 | 桌面建标 + 自动回档 | **支持 ✓** | — | 部分支持 | 部分支持 |
 | 冻结后重启仍有效 | **是（支持重启自恢复通道） ✓** | 否 | 是 | 是 |
@@ -114,7 +114,7 @@ App 内置精简 ADB 客户端，用私有目录里的 RSA 密钥完成认证，
 ## 项目采用与维护
 
 - **GitHub Releases 累计下载 9,000+ 次**，不含官网直链下载。
-- **250+ GitHub Stars，250+ 次提交。**
+- **250+ GitHub Stars，270+ 次提交。**
 - **持续维护**：频繁发布、真实设备测试与社区支持。
 - **免费开源**，采用 GPL-3.0 协议。
 - **面向资源受限 Android 设备**，目标是提升可用性与延长使用寿命。
@@ -123,13 +123,17 @@ App 内置精简 ADB 客户端，用私有目录里的 RSA 密钥完成认证，
 
 | 功能 | 说明 |
 |---|---|
-| **本机无线自动配对 & 重启自恢复**（6.0） | Android 11+ 内置纯 Java RFC 8446 TLS 1.3 配对（64–101 ms，0 原生 `.so`），手机内约 6–7 秒自动配对并切到持久 `127.0.0.1:5555`；开启「重启自恢复 ADB」后重启连 Wi-Fi 自动拉回通道，户外无网静默零耗电 |
-| **防变砖红线、识别库 & 社区反馈**（6.1–6.2） | 内置本机桌面/输入法运行时保护 + 跨 ROM 防变砖红线（离线生效），并可在「规则与权限」按需下载公开识别库（SHA-256 校验，零遥测）；100000 条公开活跃应用种子提供「网络公开信息 / 可管」兜底，下载后只按本机已安装包修剪并显示实际条数/大小；未收录普通应用为「进阶」、未收录系统应用为「谨慎」，支持一键反馈；全界面原生接入 Android 8–17 系统返回手势，逐层返回不误退 |
-| **实时电池功率 & 耗电排行**（6.1） | 原生 `BatteryManager` 直读实时功率（0 shell，熄屏跳过零开销），温度后常显 `充电 x.xW` / `x.xW`，通知栏精简为 `功率` / `充电`；电池详情弹窗支持 0.6 秒按需查看应用耗电排行 |
+| **本机无线自动配对 & 重启自恢复加固**（6.0–7.0） | Android 11+ 内置纯 Java RFC 8446 TLS 1.3 配对（64–101 ms，0 原生 `.so`），手机内约 6–7 秒自动配对并切到持久 `127.0.0.1:5555`；开启「重启自恢复 ADB」后重启连 Wi-Fi 自动拉回通道，7.0 新增可信无线调试 BSSID 本地白名单与 10 秒短窗口五重安全门禁兜底（解决 Android 11/12 及部分 OEM 重启丢信任反复弹窗，硬拒 USB/RSA 弹窗） |
+| **防变砖红线、10 万+ 查询库 & 独家反馈**（6.1–6.5.1） | 内置本机桌面/输入法运行时保护 + 跨 ROM 防变砖红线（离线生效），并可按需下载公开识别库（105,096 款应用，SHA-256 校验，零遥测）；**下载后本地只保留本机已安装的应用，其余规则一概不保存，绝不白白占用存储**；内置「独家反馈机制」（`ExclusiveClient`，Keystore P-256 签名按包查询，人工核验持续更新），并原生适配 Android 7–17 系统返回手势 |
+| **实时电池功率 & 耗电排行**（6.1–6.6.9） | 原生 `BatteryManager` 直读实时功率（0 shell，熄屏跳过零开销），温度后常显 `充电 x.xW` / `x.xW`，通知栏精简为 `功率` / `充电`；电池详情弹窗支持 0.6 秒按需查看应用耗电排行及持久化手动电池设计容量校准 |
 | **AppOps 权限开关 & 调用时间轴**（6.1） | 列表行内点击「权限」可按需微调 5 项后台/唤醒开关并审计 6 项敏感权限近期记录；「规则与权限 → 权限」页签按需读取 `dumpsys appops` 生成全机调用/拦截时间轴（零后台监听） |
-| **归档（冻结）** | `pm disable-user`，应用彻底不跑、不出现在最近任务，**桌面图标直接消失**（MIUI / HyperOS 不显示变灰态） |
-| **桌面建标（归档快捷方式）** | 给归档应用在桌面建带小锁头的快捷方式，平时点开即解冻并启动；退回桌面或锁屏后默认 30 秒自动重新归档（支持 1 秒–6 小时自由调节，提示仅弹一次，后面静默倒计时） |
-| **限制** | 三步一起做：把它**移出系统的电池优化白名单** → 写系统的**最严后台档**（`set-standby-bucket restricted`）→ 再补四条后台权限（后台运行 / 任意后台运行 / 启动前台服务 / 唤醒锁）。只写权限不踢白名单是无效的：白名单应用的分组恒为 `EXEMPTED`，任何写操作都**静默失败**。点开时**同一个进程原地复活**，状态不丢。比归档温和：应用照常打开、桌面图标也还在。少数刚用过的应用系统会拒绝降档，此时靠后台权限兜底，见「已知限制」 |
+| **跨系统四级自动升级归档（`L1 → L2 → L3 → L4`）**（6.7+） | 不写死任何系统/厂商版本号，按真实结果自动逐级升级：**L1** 全应用 `pm disable-user --user 0`（保留数据与 APK）；fail-closed 仅系统应用 **L2** `pm uninstall --user 0`；fail-closed 仅系统应用 **L3** 通过内嵌 `BinderUninstaller` + `app_process` 直调 Binder `IPackageManager.deletePackageVersioned`（绕过 HyperOS 4 等厂商 CLI 拦截，支持 `cmd package install-existing` 还原）；以及全应用无损兜底 **L4** `am force-stop` + `cmd package suspend --user 0`（「已暂停」徽章，一键 `unsuspend` 还原） |
+| **桌面建标 & 建标亮屏保活**（6.0–7.0.1） | 给归档应用在桌面建带小锁头的快捷方式，点开即解冻并启动；退回桌面或锁屏后默认 30 秒自动重新归档（支持 1 秒–6 小时）。7.0.1 在性能调优新增 **「建标亮屏保活」**（默认关闭）：开启后亮屏期间不倒计时、始终保活（零前台轮询、无障碍零事件），直到息屏后才通过非精确单次闹钟开始倒计时归档，提前亮屏即刻撤销 |
+| **息屏后清理内存**（7.0.1） | 性能调优页新增独立开关（默认关闭，支持 `1–180` 分钟自定义等待，`1/5/10/30` 分钟快捷预设，默认 5 分钟）。仅在息屏后登记一次不精确闹钟，提前亮屏立即撤销；执行安全 `am kill-all` 清理后台缓存，绝不强停音乐、导航、VPN、闹钟、推送及 MineApp 自身，也不拉起无线调试弹窗或打断 AOT 编译 |
+| **限制** | 三步一起做：把它**移出系统的电池优化白名单** → 写系统的**最严后台档**（`set-standby-bucket restricted`，`< API 28` 自动跳过）→ 再补四条后台权限（后台运行 / 任意后台运行 / 启动前台服务 / 唤醒锁），Android 7–9 内置纯 Java `dumpsys appops` 解析降级（不依赖 `awk`）。点开时**同一个进程原地复活**，状态不丢 |
+| **即时分享安装包（APK / APKS）**（6.7.5–6.7.6） | 勾选任意应用（含系统/已归档应用）后，该行原定位按钮自动切换为同款线框风 **「分享」** 按钮：单包经 `LogShareProvider` 零拷贝直出、完全不占额外存储，多包拆分应用自动无压缩打包为 `.apks` 分享；每次版本升级时自动清理临时分享/安装缓存（6.7.7） |
+| **本地 `.apk` / `.apk.1` ADB 直装**（6.7.3–6.7.5） | 设置页「应用安装与授权」新增本机安装包选择（走 SAF 无需存储权限），支持标准 `.apk` 与微信/QQ `.apk.1`，内置 ZIP 与 `AndroidManifest.xml` 完整性校验，经 `pm install -r` 直装（Android 14+ 自动补带 `--bypass-low-target-sdk-block`）避开部分 ROM 拦截，安装结果 5 秒后自动清除 |
+| **归档与限制列表备份与恢复**（6.7.5） | 设置页「操作历史」顶部支持免存储权限一键备份至 `Download/MineApp/`（支持自定义 SAF 目录与系统分享），可从任意位置导入备份 JSON，展示逐项明细并自动排除本应用自身后一键批量恢复 |
 | **原生墓碑机制开关**（6.0+） | 性能调优内免 Root 切换系统「暂停执行已缓存的应用（Cached Apps Freezer）」，跨 Android 11–17 精准识别状态，关闭时显式写入 `disabled` 防反弹，并坦诚提示「部分ROM会强制覆盖此项」（如 HyperOS / MIUI Millet） |
 | **动态零事件无障碍**（6.0） | `99.9%` 空闲时间零屏幕事件订阅（`eventTypes = 0`），仅在自动配对或建标回档的那几十秒临时开启、用完立刻归零，不在系统隐私记录里刷出几万条读取屏幕 |
 | **进程明细 & 周唤醒**（5.0+） | 时间后面标 `N进程 ›`，点开看每个子进程名、累计 CPU 时间、RSS 内存、系统 oom 档位、每周唤醒次数，以及哪个还在活动。应用双开 / 手机分身进程标 `·多开`。**只在点开时查询，后台不刷新** |
@@ -217,9 +221,9 @@ App 内置精简 ADB 客户端，用私有目录里的 RSA 密钥完成认证，
 
 ## 环境要求
 
-- Android 8.0（API 26）及以上，targetSdk 35（实测兼容至 Android 17）
+- Android 7.0（API 24）及以上，targetSdk 35（实测兼容 Android 7.0、AOSP Android 17 与 HyperOS 4）
 - Android 11+：开启开发者选项即可在手机本机直接无线自动配对（无需电脑）
-- Android 8–10：开启开发者选项 → **USB 调试**（首次需电脑执行一次 `adb tcpip 5555`）
+- Android 7–10：开启开发者选项 → **USB 调试**（首次需电脑执行一次 `adb tcpip 5555`）
 - 不需要 root
 
 ## 安装与版本选择
@@ -230,8 +234,8 @@ App 内置精简 ADB 客户端，用私有目录里的 RSA 密钥完成认证，
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（首选推荐）** | `com.henry.appmanager`<br>`MineApp-6.5.2.apk` | 纯无线 ADB / 本地 ADB 通道，无任何外部依赖；**授权保持经过反复压力测试，运行最稳定**，重启不丢限制，且**安装包体积最小** | **绝大多数用户（默认首选）**，追求省心耐用与极致轻量 |
-| **多通道版（独立兼容版）** | `com.henry.appmanager.multi`<br>`MineApp-6.5.2-multi.apk` | 作为独立兼容版本发布：在完整保留无线 ADB 通道的同时，额外兼容 **Shizuku 授权** 与 **Root 授权**，安装包体积稍大 | 已 Root 或日常习惯使用 Shizuku 授权的用户，可按各自习惯灵活切换 |
+| **经典版（首选推荐）** | `com.henry.appmanager`<br>`MineApp-7.0.1.apk` | 纯无线 ADB / 本地 ADB 通道，无任何外部依赖；**授权保持经过反复压力测试，运行最稳定**，重启不丢限制，且**安装包体积最小（253 KB）** | **绝大多数用户（默认首选）**，追求省心耐用与极致轻量 |
+| **多通道版（独立兼容版）** | `com.henry.appmanager.multi`<br>`MineApp-7.0.1-multi.apk` | 作为独立兼容版本发布：在完整保留无线 ADB 通道的同时，额外兼容 **Shizuku 授权** 与 **Root 授权**（**261 KB**） | 已 Root 或日常习惯使用 Shizuku 授权的用户，可按各自习惯灵活切换 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。
@@ -253,11 +257,11 @@ App 连的是**本机 5555 端口的 adbd**（同时也支持自定义其他端�
 > **遇到无障碍变灰 /「系统已拒绝向此应用授予访问权限」？**（常见于联想 ZUI、Pixel、一加、三星等 Android 13–15+ 侧载安装）
 > 这是 Android 13+ 原生「受限设置」保护，并非软件故障，30 秒即可解封：先在无障碍页点一下灰掉的「MineApp无障碍」触发一次拒绝弹窗 → 打开 **系统设置 → 应用管理 → 应用管理器（MineApp）** → 点右上角 `⋮`（**Android 15+ 移至页面最底部**）→ 打开 **「允许受限设置」** → 返回无障碍页即可正常启用。
 
-> **6.0 架构说明：纯 Java TLS 1.3 本机无线配对** —— 早期版本曾因原生 TLS 库体积过大（wolfSSL `libpairtls.so` 达 554 KB）而搁置本机直连方案。6.0 起改用纯 Java + Android 原生 Conscrypt 实现了 RFC 8446 TLS 1.3 握手与 RFC 5705 密钥导出（`PairTls.java`，实机仅 **64–101 ms**、**0 原生 `.so`**），配合 R8 裁剪与无损 WebP 图标，既实现了免电脑本机无线配对与重启自恢复，又将经典版整包反降至 **181 KB**。
+> **架构说明：纯 Java TLS 1.3 本机无线配对与极致体积控制** —— 早期版本曾因原生 TLS 库体积过大（wolfSSL `libpairtls.so` 达 554 KB）而搁置本机直连方案。6.0 起改用纯 Java + Android 原生 Conscrypt 实现了 RFC 8446 TLS 1.3 握手与 RFC 5705 密钥导出（`PairTls.java`，实机仅 **64–101 ms**、**0 原生 `.so`**），当时将 6.0 经典版压缩至 181 KB；即使在 6.x–7.0.1 陆续扩充至 Android 7.0+ 兼容、四级 L1–L4 归档、独家反馈、APK 分享/直装、列表备份恢复与息屏清理后，经典版整包依然稳稳控制在 **253 KB**。
 
-#### 经典兼容授权路径（电脑授权 · Android 8–10 或不便开无障碍）
+#### 经典兼容授权路径（电脑授权 · Android 7–10 或不便开无障碍）
 
-如果设备为 Android 8–10，或不方便开启无障碍，可继续沿用以下三条经典电脑授权路径（核心只需执行一次 `adb tcpip 5555`）：
+如果设备为 Android 7–10，或不方便开启无障碍，可继续沿用以下三条经典电脑授权路径（核心只需执行一次 `adb tcpip 5555`）：
 
 ##### 路径 A：让 AI Agent 帮你配（零门槛，推荐新手）
 
@@ -377,8 +381,8 @@ adb tcpip 5555
 
 #### 手机重启后
 
-- **Android 11+ 已开启「重启自恢复 ADB」（推荐）**：手机重启后只要连上任意常用 Wi-Fi，App 会通过系统网络回调自动恢复本地 `5555` 通道（约 2 秒完成），全程无需连电脑或手动重配；户外未连 Wi-Fi 时仅静默待机，零后台轮询耗电。
-- **Android 8–10 或未开启重启自恢复**：重启后 `5555` 端口会关闭（非 root 无法写入 `persist.adb.tcp.port`），在 App 内点击自动配对或补做一次 `adb tcpip 5555` 即可。
+- **Android 11+ 已开启「重启自恢复 ADB」（推荐）**：手机重启后只要连上任意常用 Wi-Fi，App 会通过系统网络回调自动恢复本地 `5555` 通道（约 2 秒完成；7.0 新增可信 BSSID 白名单兜底应对部分 ROM 重启清空 `<wifiAP>` 信任），全程无需连电脑或手动重配；户外未连 Wi-Fi 时仅静默待机，零后台轮询耗电。
+- **Android 7–10 或未开启重启自恢复**：重启后 `5555` 端口会关闭（非 root 无法写入 `persist.adb.tcp.port`），在 App 内点击自动配对或补做一次 `adb tcpip 5555` 即可。
 
 **无论是否立即恢复通道，已经设置的限制和归档都是永久生效的**：它们写在系统状态里，重启一次、十次都一样有效，断掉的只是「读取/修改列表」这条通道。
 
@@ -425,26 +429,31 @@ MineApp/
 ├── appmanager/                         Android 工程（无 Gradle）
 │   ├── build.sh                        aapt2 → javac → R8/d8 → zipalign → apksigner（支持 main / multi）
 │   ├── src/java/com/henry/appmanager/
-│   │   ├── AdbClient.java              ADB 协议实现（CNXN/AUTH/OPEN/WRTE/OKAY/CLSE）
+│   │   ├── AdbClient.java              ADB 协议实现（CNXN/AUTH/OPEN/WRTE/OKAY/CLSE + shell v2）
 │   │   ├── AdbKey.java / AdbPty.java   私有 RSA 密钥管理（线程安全）与常驻 PTY 通道
 │   │   ├── PairTls.java                纯 Java RFC 8446 TLS 1.3 + RFC 5705 密钥导出（0 原生 .so）
 │   │   ├── PairClient.java / Spake2.java / Ed25519.java / Mdns.java
 │   │   │                               无线调试 SPAKE2 配对与局域网 mDNS 发现
 │   │   ├── AutoPair.java               Android 11+ 本机自动无线配对编排
 │   │   ├── AdbAutoRecover.java / AdbRecoverJobService.java / BootReceiver.java
-│   │   │                               重启后连 Wi-Fi 自动恢复本地 5555 通道
-│   │   ├── AdbService.java             业务层：列表、归档、三层限制、墓碑、AOT、电池、内存、进程明细
+│   │   │                               重启后连 Wi-Fi 自动恢复本地 5555 通道与可信 BSSID 兜底
+│   │   ├── AdbService.java             业务层：列表、L1–L4 归档、三层限制、墓碑、AOT、电池、内存、进程明细
+│   │   ├── BinderUninstaller.java      L3 系统应用 Binder 直连归档助手（经 app_process 挂载）
 │   │   ├── ArchiveShortcut.java / LaunchProxyActivity.java
-│   │   │                               桌面建标快捷方式与离开后静默自动回档
+│   │   │                               桌面建标快捷方式、亮屏保活与息屏自动回档
+│   │   ├── ScreenOffCleaner.java       息屏后自动清理内存（单次不精确闹钟 + 安全 am kill-all）
+│   │   ├── AppOpsPower.java            实时 BatteryManager 功率、耗电排行与 AppOps 时间轴
+│   │   ├── PkgSafety.java / ExclusiveClient.java
+│   │   │                               10 万+ 公开风险库（仅留本机已装）与 P-256 签名独家反馈
+│   │   ├── BackupStore.java / LogShareProvider.java
+│   │   │                               免权限列表备份/恢复与零拷贝 APK/日志分享
 │   │   ├── AotKeeper.java              夜间（02:00–05:00 满电息屏）AOT 自动保持
 │   │   ├── MineAppAccessibilityService.java / A11yService.java
 │   │   │                               动态零事件无障碍（自动配对 / 建标回档 / 桌面查找）
 │   │   ├── RootShell.java / ShizukuShell.java / BuildCfg.java
 │   │   │                               多通道版可选执行通道（经典版编译期替换为轻量 stub）
-│   │   ├── Bridge.java                 JS ↔ Java 桥，双线程池（普通 / 长任务分开）
-│   │   ├── MainActivity.java           WebView 宿主
-│   │   ├── OpHistory.java / MiniSqlite.java / AppNames.java
-│   │   └── KeepAliveService.java       常驻通知 + 限制补做
+│   │   ├── Bridge.java / MainActivity.java / OpHistory.java / MiniSqlite.java / AppNames.java
+│   │   └── KeepAliveService.java       常驻通知、限制补做与亮/息屏事件分发
 │   ├── res/                            静态资源（values / xml；无损 WebP 图标由 tools/gen_icon.py 生成）
 │   ├── assets/                         打包进 APK 的精简前端（生成物，不要手改）
 │   └── tools/
@@ -486,7 +495,7 @@ MineApp/
 ## 已知限制
 
 - **关于重启后 5555 端口恢复**：非 root 下系统重启会关闭 `5555` 端口（SELinux 拦截 shell 写 `persist.adb.tcp.port`）。
-  Android 11+ 在「性能调优」中开启 **「重启自恢复 ADB」** 后，重启连上 Wi-Fi 会自动拉回通道；Android 8–10 或未启用时可按需重配。
+  Android 11+ 在「性能调优」中开启 **「重启自恢复 ADB」** 后，重启连上 Wi-Fi 会自动拉回通道（7.0 同步增加可信 BSSID 本地白名单兜底应对部分系统重启清信任）；Android 7–10 或未启用时可按需重配。
   **且这不影响已生效的限制与归档**：哪怕重启后暂未重连通道，已设置的限制和归档**依然全部生效**。
 - **关于原生墓碑机制开关**：部分厂商 ROM（如 HyperOS / MIUI 开机启动内置 Millet 墓碑引擎）会在开机时强制重置 AOSP `cached_apps_freezer` 以免冲突，属系统级行为边界，App 界面已明确标注「部分ROM会强制覆盖此项」。
 - **AOT 全量编译很吃内存**：dex2oat 峰值可占到 2GB 以上，可用内存不足 2.5GB 时 App 会直接拦下并说明原因；
@@ -564,8 +573,8 @@ MineApp/
 # 限制后解限（包名只写一次）
 adb shell 'P=<包名>; am set-standby-bucket $P active; cmd appops set $P RUN_ANY_IN_BACKGROUND allow; cmd appops set $P START_FOREGROUND default; cmd appops set $P WAKE_LOCK default; cmd appops set $P RUN_IN_BACKGROUND allow'
 
-# 归档后还原（包名只写一次）
-adb shell 'P=<包名>; pm enable $P; cmd package install-existing $P'
+# 归档后还原（同时覆盖 L1 禁用、L2/L3 系统应用卸载与 L4 暂停归档）
+adb shell 'P=<包名>; pm enable $P; cmd package install-existing $P; cmd package unsuspend --user 0 $P'
 ```
 
 > **解限为什么要清三层**：`set-standby-bucket active` 把待机分组放回活跃档（解除冻结），
