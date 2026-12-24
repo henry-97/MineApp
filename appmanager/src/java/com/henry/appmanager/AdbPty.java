@@ -2,6 +2,7 @@ package com.henry.appmanager;
 
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -46,6 +47,11 @@ final class AdbPty {
     private int localId = 1;
     private int remoteId = -1;
     private int seq = 0;
+    // 流式 shell,v2 帧解析状态：单个 A_WRTE 可能拼有多帧，单帧也可能跨多个 A_WRTE。
+    private final byte[] v2Hdr = new byte[5];
+    private int v2HdrPos = 0;
+    private int v2CurSid = -1;
+    private int v2CurRem = 0;
 
     private AdbPty() { }
 
@@ -109,11 +115,20 @@ final class AdbPty {
         if (remoteId < 0) throw new IllegalStateException("未收到 OKAY");
         Log.i(TAG, "常驻 shell 就绪 remote=" + remoteId);
         readUntilMarker(null, 800);   // 吃掉首个提示符
+        // 关掉 PTY 回显与 mksh 80 列行编辑横滚，避免长命令输出大量 '\r ... <' 干扰流控与回显。
+        // 即使老机型没有 stty，exec() 仍用引号拆分起止标记隔离回显，双保险。
+        try {
+            exec("stty -echo 2>/dev/null; set +o emacs 2>/dev/null; set +o vi 2>/dev/null", 3000);
+        } catch (Exception initErr) {
+            Log.w(TAG, "PTY 初始化静默回显失败（继续沿用标记隔离）: " + initErr);
+        }
     }
 
     /** 执行一条命令，返回 stdout（已去掉回显与提示符）。 */
     String exec(String cmd, int timeoutMs) throws Exception {
-        String mark = "__M" + (++seq) + "__";
+        int id = ++seq;
+        String bMark = "__B" + id + "__";
+        String eMark = "__M" + id + "__";
         // 🔴 必须剥掉结尾的 ';'：上层有若干处按 `xxx;` 循环拼接（补做限制、清任务、
         //    strictBucket 迁移），拼完必然以 ';' 结尾。若直接接 "; echo ..." 会得到
         //    "restricted;; echo __M5__$?"，mksh 在**交互模式**下把顶层的 ';;' 判为语法错误，
@@ -122,8 +137,9 @@ final class AdbPty {
         String c = cmd.trim();
         while (c.endsWith(";")) c = c.substring(0, c.length() - 1).trim();
         if (c.length() == 0) c = ":";   // 全被剥空时用空命令占位，避免又拼出 "; echo"
-        // 回显里出现的是字面 "$?"，真实输出里是数字 —— 用「标记 + 数字」作为判据
-        String line = c + "; echo " + mark + "$?\r";
+        // 用引号拆分起止标记：命令回显里是字面 `"__B"5"__"` / `"__M"5"__$?"`，
+        // 不会命中真实的 `__B5__` / `__M5__0`，彻底杜绝 80 列横滚多 '\r' 导致的回显泄漏。
+        String line = "echo \"__B\"" + id + "\"__\"; " + c + "; echo \"__M\"" + id + "\"__$?\"\r";
         byte[] body = line.getBytes("UTF-8");
 
         // 🔴 分包写入 stdin：终端输入缓冲（n_tty 行缓冲 4096B）容量有限，
@@ -147,20 +163,15 @@ final class AdbPty {
             }
         }
 
-        String rawOut = readUntilMarker(mark, timeoutMs > 0 ? timeoutMs : 8000);
+        String rawOut = readUntilMarker(eMark, timeoutMs > 0 ? timeoutMs : 8000);
         if (rawOut == null) throw new IllegalStateException("等待标记超时");
-        int idx = indexOfMarkerWithDigit(rawOut, mark);
-        if (idx < 0) throw new IllegalStateException("未找到标记");
-        String text = rawOut.substring(0, idx);
-        // 去掉第一行的命令回显
-        int nl = text.indexOf('\r');
-        if (nl >= 0) text = text.substring(nl + 1);
-        text = text.replace("\r\n", "\n").replace("\r", "\n").trim();
-        return text;
+        String extracted = extractBetweenMarkers(rawOut, bMark, eMark);
+        if (extracted == null) throw new IllegalStateException("未找到标记");
+        return extracted;
     }
 
     private String readUntilMarker(String mark, int timeoutMs) throws Exception {
-        StringBuilder sb = new StringBuilder();
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
             Msg m = readMsg(5000);
@@ -172,26 +183,90 @@ final class AdbPty {
                 }
                 continue;
             }
-            if (m.data.length >= 5) {
-                int sid = m.data[0] & 0xff;
-                int n = le32(m.data, 1);
-                if (sid == 1 || sid == 2) {
-                    int end = Math.min(5 + n, m.data.length);
-                    sb.append(new String(m.data, 5, end - 5, "UTF-8"));
-                }
+            if (m.data.length > 0) {
+                feedShellV2(m.data, 0, m.data.length, outBuf);
             }
             // 流控：必须回 OKAY，否则 adbd 不再处理后续 stdin
             out.write(packet(A_OKAY, localId, remoteId, new byte[0]));
             out.flush();
             if (mark == null) {
-                if (sb.length() > 0) return sb.toString();
-            } else if (indexOfMarkerWithDigit(sb.toString(), mark) >= 0) {
-                return sb.toString();
+                if (outBuf.size() > 0) return outBuf.toString("UTF-8");
+            } else {
+                String cur = outBuf.toString("UTF-8");
+                if (indexOfMarkerWithDigit(cur, mark) >= 0) return cur;
             }
         }
-        Log.w(TAG, "标记超时 mark=" + mark + " 已收 " + sb.length() + " 字节: "
-                + sb.toString().replace("\r", "\\r").replace("\n", "\\n"));
+        String partial = outBuf.toString("UTF-8");
+        Log.w(TAG, "标记超时 mark=" + mark + " 已收 " + partial.length() + " 字节: "
+                + partial.replace("\r", "\\r").replace("\n", "\\n"));
         return null;
+    }
+
+    /**
+     * 流式解析 shell,v2 字节流：正确处理「单 A_WRTE 含多条子帧」与「单条子帧跨多个 A_WRTE」。
+     * 旧版只按 offset=0 读第一条子帧并丢弃尾部，快输出时直接把 __Mxxx__0 标记吞掉。
+     */
+    void feedShellV2(byte[] data, int off, int len, ByteArrayOutputStream dst) {
+        int pos = off;
+        int end = off + len;
+        while (pos < end) {
+            if (v2CurRem == 0) {
+                int need = 5 - v2HdrPos;
+                int take = Math.min(need, end - pos);
+                System.arraycopy(data, pos, v2Hdr, v2HdrPos, take);
+                v2HdrPos += take;
+                pos += take;
+                if (v2HdrPos == 5) {
+                    v2CurSid = v2Hdr[0] & 0xff;
+                    v2CurRem = le32(v2Hdr, 1);
+                    v2HdrPos = 0;
+                    if (v2CurRem < 0 || v2CurRem > (4 << 20)) {
+                        throw new IllegalStateException("shell v2 帧长异常: " + v2CurRem);
+                    }
+                    if (v2CurSid == 3 && v2CurRem == 0) {
+                        throw new IllegalStateException("shell 已退出");
+                    }
+                }
+            } else {
+                int take = Math.min(v2CurRem, end - pos);
+                if (v2CurSid == 1 || v2CurSid == 2) {
+                    if (dst.size() + take <= (4 << 20)) {
+                        dst.write(data, pos, take);
+                    }
+                } else if (v2CurSid == 3) {
+                    throw new IllegalStateException("shell 已退出");
+                }
+                pos += take;
+                v2CurRem -= take;
+            }
+        }
+    }
+
+    /** 仅测试用构造（不连 socket），用于桌面单测 feedShellV2。 */
+    static AdbPty newForTest() {
+        return new AdbPty();
+    }
+
+    /** 从原始输出中截取 bMark 与 eMark+<数字> 之间的正文，彻底剥离回显与提示符。 */
+    static String extractBetweenMarkers(String rawOut, String bMark, String eMark) {
+        if (rawOut == null || eMark == null) return null;
+        int endIdx = indexOfMarkerWithDigit(rawOut, eMark);
+        if (endIdx < 0) return null;
+        int start = 0;
+        if (bMark != null && !bMark.isEmpty()) {
+            int bi = rawOut.indexOf(bMark);
+            if (bi >= 0 && bi < endIdx) {
+                start = bi + bMark.length();
+                while (start < endIdx && (rawOut.charAt(start) == '\r' || rawOut.charAt(start) == '\n')) {
+                    start++;
+                }
+            } else {
+                int nl = rawOut.indexOf('\r');
+                if (nl >= 0 && nl < endIdx) start = nl + 1;
+            }
+        }
+        String text = rawOut.substring(start, endIdx);
+        return text.replace("\r\n", "\n").replace("\r", "\n").trim();
     }
 
     /** 找到「标记 + 数字」的位置；回显里的字面 "$?" 不会命中。 */
