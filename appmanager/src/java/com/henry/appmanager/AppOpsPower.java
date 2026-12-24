@@ -905,4 +905,415 @@ public final class AppOpsPower {
         }
         return o.toString();
     }
+
+    // =========================================================================
+    // 单应用当前实时功率估算（零 Root、零后台轮询、夹心短窗差分）
+    //   1. 优先：/proc/uid_time_in_state（按集群频点分桶）× 本机 power_profile 电流表
+    //   2. 兜底：部分 GKI 6.1+ 缺失该节点时自动退回 /proc/<pid>/stat 差分 × 单核估算电流
+    //   3. 纠偏：双电芯电压折半、共享 UID 按 PID CPU 增量拆摊（防 system_server 污染）、
+    //           放电态用 BatteryManager 真实整机功耗扣基底做有界闭环校准
+    // =========================================================================
+
+    static final class CpuPowerModel {
+        final List<double[]> clusters;
+        final double[] flatMa;
+        final double avgCoreMa;
+        final double screenOnMa;
+        final double screenFullMa;
+        final double cpuAwakeMa;
+
+        CpuPowerModel(List<double[]> clusters, double[] flatMa, double avgCoreMa,
+                      double screenOnMa, double screenFullMa, double cpuAwakeMa) {
+            this.clusters = clusters;
+            this.flatMa = flatMa;
+            this.avgCoreMa = avgCoreMa;
+            this.screenOnMa = screenOnMa;
+            this.screenFullMa = screenFullMa;
+            this.cpuAwakeMa = cpuAwakeMa;
+        }
+    }
+
+    static final class UidFreqSnap {
+        final long tsMs;
+        final long[] freqsKhz;
+        final Map<Integer, long[]> ticksByUid;
+
+        UidFreqSnap(long tsMs, long[] freqsKhz, Map<Integer, long[]> ticksByUid) {
+            this.tsMs = tsMs;
+            this.freqsKhz = freqsKhz;
+            this.ticksByUid = ticksByUid;
+        }
+    }
+
+    private static final Pattern PP_CLUSTER = Pattern.compile(
+            "^cpu\\.core_power\\.cluster(\\d+)\\s*=\\s*\\[([^\\]]+)\\]");
+    private static final Pattern PP_ACTIVE = Pattern.compile(
+            "^cpu\\.active\\s*=\\s*\\[([^\\]]+)\\]");
+    private static volatile CpuPowerModel cachedCpuModel = null;
+    private static volatile boolean cpuModelLoaded = false;
+
+    private static double[] parseDoubleArray(String csv) {
+        if (csv == null) return new double[0];
+        String[] parts = csv.split(",");
+        List<Double> vals = new ArrayList<Double>(parts.length);
+        for (String p : parts) {
+            String t = p.trim();
+            if (t.isEmpty()) continue;
+            try {
+                double v = Double.parseDouble(t);
+                if (v >= 0.0 && !Double.isNaN(v) && !Double.isInfinite(v)) {
+                    vals.add(Double.valueOf(v));
+                }
+            } catch (Throwable ignored) { }
+        }
+        double[] out = new double[vals.size()];
+        for (int i = 0; i < vals.size(); i++) out[i] = vals.get(i).doubleValue();
+        return out;
+    }
+
+    private static double parseKvDouble(String line, double fallback) {
+        int eq = line.indexOf('=');
+        if (eq < 0) return fallback;
+        try {
+            double v = Double.parseDouble(line.substring(eq + 1).trim());
+            if (v > 0.0 && !Double.isNaN(v) && !Double.isInfinite(v)) return v;
+        } catch (Throwable ignored) { }
+        return fallback;
+    }
+
+    /** 解析 `dumpsys batterystats --power-profile` 输出。 */
+    static CpuPowerModel parsePowerProfile(String raw) {
+        java.util.TreeMap<Integer, double[]> byCluster = new java.util.TreeMap<Integer, double[]>();
+        double[] legacyActive = new double[0];
+        double screenOn = 0.0;
+        double screenFull = 0.0;
+        double cpuAwake = 0.0;
+        if (raw != null && !raw.isEmpty()) {
+            for (String line : raw.split("\n")) {
+                String t = line.trim();
+                if (t.isEmpty()) continue;
+                Matcher mc = PP_CLUSTER.matcher(t);
+                if (mc.find()) {
+                    try {
+                        int idx = Integer.parseInt(mc.group(1));
+                        double[] arr = parseDoubleArray(mc.group(2));
+                        if (arr.length > 0) byCluster.put(Integer.valueOf(idx), arr);
+                    } catch (Throwable ignored) { }
+                    continue;
+                }
+                Matcher ma = PP_ACTIVE.matcher(t);
+                if (ma.find()) {
+                    double[] arr = parseDoubleArray(ma.group(1));
+                    if (arr.length > 0) legacyActive = arr;
+                    continue;
+                }
+                if (t.startsWith("screen.on.display0=") || (t.startsWith("screen.on=") && screenOn <= 0)) {
+                    screenOn = parseKvDouble(t, screenOn);
+                } else if (t.startsWith("screen.full.display0=") || (t.startsWith("screen.full=") && screenFull <= 0)) {
+                    screenFull = parseKvDouble(t, screenFull);
+                } else if (t.startsWith("cpu.awake=")) {
+                    cpuAwake = parseKvDouble(t, cpuAwake);
+                }
+            }
+        }
+        List<double[]> clusters = new ArrayList<double[]>();
+        if (!byCluster.isEmpty()) {
+            clusters.addAll(byCluster.values());
+        } else if (legacyActive.length > 0) {
+            clusters.add(legacyActive);
+        }
+        int totalLen = 0;
+        for (double[] c : clusters) totalLen += c.length;
+        double[] flat = new double[totalLen];
+        int pos = 0;
+        for (double[] c : clusters) {
+            System.arraycopy(c, 0, flat, pos, c.length);
+            pos += c.length;
+        }
+        double avgCore = 180.0;
+        if (flat.length > 0) {
+            double[] sorted = flat.clone();
+            java.util.Arrays.sort(sorted);
+            // 取 65% 分位作为兜底单核典型活跃电流（避免被最低频拉太低或被超大核峰值拉爆）
+            int idx = Math.min(sorted.length - 1, (int) Math.round((sorted.length - 1) * 0.65));
+            if (sorted[idx] > 10.0) avgCore = sorted[idx];
+        }
+        return new CpuPowerModel(clusters, flat, avgCore, screenOn, screenFull, cpuAwake);
+    }
+
+    /** 懒加载并缓存本机 power_profile（每进程只读一次，零常驻开销）。 */
+    static CpuPowerModel getCpuPowerModel(AdbService svc) {
+        if (cpuModelLoaded) return cachedCpuModel;
+        CpuPowerModel m = null;
+        try {
+            if (svc != null) {
+                String raw = svc.shDiag("dumpsys batterystats --power-profile 2>/dev/null", 8000);
+                m = parsePowerProfile(raw);
+            }
+        } catch (Throwable ignored) { }
+        if (m == null) m = parsePowerProfile("");
+        cachedCpuModel = m;
+        cpuModelLoaded = true;
+        return m;
+    }
+
+    /** 解析 `/proc/uid_time_in_state` 快照。 */
+    static UidFreqSnap parseUidTimeInState(String raw, long tsMs) {
+        if (raw == null || raw.isEmpty()) return null;
+        long[] freqs = null;
+        Map<Integer, long[]> map = new HashMap<Integer, long[]>();
+        for (String line : raw.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (freqs == null) {
+                if (t.startsWith("uid:")) {
+                    String[] parts = t.substring(4).trim().split("\\s+");
+                    long[] f = new long[parts.length];
+                    int n = 0;
+                    for (String p : parts) {
+                        if (p.isEmpty()) continue;
+                        try { f[n++] = Long.parseLong(p); } catch (Throwable ignored) { }
+                    }
+                    if (n == 0) return null;
+                    freqs = (n == f.length) ? f : java.util.Arrays.copyOf(f, n);
+                }
+                continue;
+            }
+            int colon = t.indexOf(':');
+            if (colon <= 0) continue;
+            int uid;
+            try {
+                uid = Integer.parseInt(t.substring(0, colon).trim());
+            } catch (Throwable e) {
+                continue;
+            }
+            String rest = t.substring(colon + 1).trim();
+            if (rest.isEmpty()) continue;
+            String[] parts = rest.split("\\s+");
+            if (parts.length < freqs.length) continue;
+            long[] ticks = new long[freqs.length];
+            boolean ok = true;
+            for (int i = 0; i < freqs.length; i++) {
+                try {
+                    ticks[i] = Long.parseLong(parts[i]);
+                } catch (Throwable e) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) map.put(Integer.valueOf(uid), ticks);
+        }
+        if (freqs == null || map.isEmpty()) return null;
+        return new UidFreqSnap(tsMs, freqs, map);
+    }
+
+    /** 读取一次 `/proc/uid_time_in_state`；若内核已移除该节点（如部分 GKI 6.1+）返回 null。 */
+    static UidFreqSnap readUidTimeInState(AdbService svc) {
+        if (svc == null) return null;
+        try {
+            String raw = svc.shDiag("cat /proc/uid_time_in_state 2>/dev/null", 6000);
+            if (raw == null || raw.isEmpty() || !raw.contains("uid:")) return null;
+            return parseUidTimeInState(raw, android.os.SystemClock.elapsedRealtime());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 为 `/proc/uid_time_in_state` 的每个频点列解析对应核心电流（mA）。 */
+    static double[] resolveColumnCurrentMa(long[] freqsKhz, CpuPowerModel model) {
+        int m = freqsKhz == null ? 0 : freqsKhz.length;
+        if (m == 0) return new double[0];
+        if (model != null && model.flatMa.length == m) {
+            return model.flatMa;
+        }
+        // 从 uid: 表头频率折返点切分小/中/大核集群（f[i] <= f[i-1] 即新集群起点）
+        List<int[]> segs = new ArrayList<int[]>();
+        int start = 0;
+        for (int i = 1; i < m; i++) {
+            if (freqsKhz[i] <= freqsKhz[i - 1]) {
+                segs.add(new int[]{start, i});
+                start = i;
+            }
+        }
+        segs.add(new int[]{start, m});
+
+        double[] out = new double[m];
+        if (model != null && model.clusters.size() == segs.size()) {
+            for (int c = 0; c < segs.size(); c++) {
+                int s = segs.get(c)[0], e = segs.get(c)[1];
+                int len = e - s;
+                double[] src = model.clusters.get(c);
+                for (int i = 0; i < len; i++) {
+                    if (src.length == 1 || len == 1) {
+                        out[s + i] = src[0];
+                    } else {
+                        double pos = i * (double) (src.length - 1) / (double) (len - 1);
+                        int lo = (int) Math.floor(pos);
+                        int hi = Math.min(src.length - 1, lo + 1);
+                        double frac = pos - lo;
+                        out[s + i] = src[lo] * (1.0 - frac) + src[hi] * frac;
+                    }
+                }
+            }
+            return out;
+        }
+        // 无 power_profile 时的通用 ARM 频率曲线兜底
+        for (int c = 0; c < segs.size(); c++) {
+            int s = segs.get(c)[0], e = segs.get(c)[1];
+            long fMax = 1;
+            for (int i = s; i < e; i++) if (freqsKhz[i] > fMax) fMax = freqsKhz[i];
+            double baseMa = 28.0 + c * 75.0;
+            double spanMa = 80.0 + c * 220.0;
+            for (int i = s; i < e; i++) {
+                double r = Math.max(0.15, Math.min(1.0, (double) freqsKhz[i] / (double) fMax));
+                out[i] = baseMa + spanMa * Math.pow(r, 1.8);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 计算各包当前实时功率（单位 W，保留 3 位小数）。
+     * 优先使用 /proc/uid_time_in_state 频点加权差分，缺失时无缝退回 /proc/<pid>/stat 差分；
+     * 放电态叠加 BatteryManager 整机实测功耗有界校准。
+     */
+    static Map<String, Double> estimateAppPowerWatts(
+            UidFreqSnap snap0, UidFreqSnap snap1,
+            Map<String, Long> deltaCpuMsByPkg, long statDtMs,
+            Map<String, Integer> pkgToUid, CpuPowerModel model, JSONObject livePower) {
+        int voltageMv = livePower != null ? livePower.optInt("voltage_mv", 0) : 0;
+        boolean supported = livePower != null && livePower.optBoolean("supported");
+        boolean discharging = livePower != null && livePower.optBoolean("discharging");
+        double liveWatts = livePower != null ? livePower.optDouble("watts", 0.0) : 0.0;
+        return estimateAppPowerWatts(snap0, snap1, deltaCpuMsByPkg, statDtMs, pkgToUid, model,
+                voltageMv, supported, discharging, liveWatts);
+    }
+
+    static Map<String, Double> estimateAppPowerWatts(
+            UidFreqSnap snap0, UidFreqSnap snap1,
+            Map<String, Long> deltaCpuMsByPkg, long statDtMs,
+            Map<String, Integer> pkgToUid, CpuPowerModel model,
+            int voltageMv, boolean liveSupported, boolean discharging, double liveWatts) {
+        Map<String, Double> out = new HashMap<String, Double>();
+        double vEff;
+        if (voltageMv > 5200) {
+            // 双电芯串联电池上报 ~7.7-8.8V，折半回单芯等效电压以对齐 power_profile 单芯电流
+            vEff = voltageMv / 2000.0;
+        } else if (voltageMv >= 2800) {
+            vEff = voltageMv / 1000.0;
+        } else {
+            vEff = 3.85;
+        }
+
+        Map<Integer, List<String>> uidToPkgs = new HashMap<Integer, List<String>>();
+        if (pkgToUid != null) {
+            for (Map.Entry<String, Integer> e : pkgToUid.entrySet()) {
+                Integer u = e.getValue();
+                if (u == null) continue;
+                List<String> list = uidToPkgs.get(u);
+                if (list == null) {
+                    list = new ArrayList<String>(2);
+                    uidToPkgs.put(u, list);
+                }
+                list.add(e.getKey());
+            }
+        }
+
+        Map<String, Double> rawByPkg = new HashMap<String, Double>();
+        double totalRawWatts = 0.0;
+        boolean usedUidFreq = snap0 != null && snap1 != null
+                && snap1.tsMs > snap0.tsMs
+                && snap0.freqsKhz.length > 0
+                && snap0.freqsKhz.length == snap1.freqsKhz.length;
+
+        if (usedUidFreq) {
+            double dtSec = Math.max(0.2, (snap1.tsMs - snap0.tsMs) / 1000.0);
+            double[] colMa = resolveColumnCurrentMa(snap1.freqsKhz, model);
+            for (Map.Entry<Integer, long[]> e : snap1.ticksByUid.entrySet()) {
+                Integer uidObj = e.getKey();
+                long[] t1 = e.getValue();
+                long[] t0 = snap0.ticksByUid.get(uidObj);
+                // 仅对 t0 已存在的 UID 做差分，防止新出现 UID 把开机累计 ticks 误当成 1 秒增量
+                if (t0 == null || t0.length != t1.length) continue;
+                double maSec = 0.0;
+                double uidDeltaSec = 0.0;
+                for (int k = 0; k < t1.length; k++) {
+                    long dt = t1[k] - t0[k];
+                    if (dt > 0) {
+                        double sec = dt * 0.01;
+                        uidDeltaSec += sec;
+                        maSec += sec * colMa[k];
+                    }
+                }
+                if (maSec <= 0.0) continue;
+                double uidW = (maSec / dtSec) * (vEff / 1000.0);
+                totalRawWatts += uidW;
+
+                List<String> pkgs = uidToPkgs.get(uidObj);
+                if (pkgs == null || pkgs.isEmpty()) continue;
+                int uid = uidObj.intValue();
+                if (pkgs.size() == 1 && uid >= 10000) {
+                    rawByPkg.put(pkgs.get(0), Double.valueOf(uidW));
+                } else if (deltaCpuMsByPkg != null && !deltaCpuMsByPkg.isEmpty()) {
+                    // 共享 UID 或系统 UID(<10000，如 uid 1000 与 system_server 共享)：
+                    // 按本窗口各包实测 /proc/<pid>/stat CPU 增量比例切分，并以 uidDeltaSec 为分母下限，
+                    // 彻底防止 system_server 的功耗全摊到同 UID 的某一个系统 App 头上。
+                    double sumPkgSec = 0.0;
+                    for (String p : pkgs) {
+                        Long dm = deltaCpuMsByPkg.get(p);
+                        if (dm != null && dm.longValue() > 0) sumPkgSec += dm.longValue() / 1000.0;
+                    }
+                    double denom = Math.max(uidDeltaSec, sumPkgSec);
+                    if (denom > 0.0 && sumPkgSec > 0.0) {
+                        for (String p : pkgs) {
+                            Long dm = deltaCpuMsByPkg.get(p);
+                            if (dm != null && dm.longValue() > 0) {
+                                double share = (dm.longValue() / 1000.0) / denom;
+                                rawByPkg.put(p, Double.valueOf(uidW * share));
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (deltaCpuMsByPkg != null && !deltaCpuMsByPkg.isEmpty() && statDtMs > 0) {
+            // GKI 6.1+ 无 /proc/uid_time_in_state 时的兜底：/proc/<pid>/stat 差分 × 典型单核活跃功耗
+            double dtSec = Math.max(0.2, statDtMs / 1000.0);
+            double coreMa = (model != null && model.avgCoreMa > 10.0) ? model.avgCoreMa : 180.0;
+            double coreW = (coreMa / 1000.0) * vEff;
+            for (Map.Entry<String, Long> e : deltaCpuMsByPkg.entrySet()) {
+                long dm = e.getValue() == null ? 0L : e.getValue().longValue();
+                if (dm <= 0L) continue;
+                double w = ((dm / 1000.0) / dtSec) * coreW;
+                rawByPkg.put(e.getKey(), Double.valueOf(w));
+                totalRawWatts += w;
+            }
+        }
+
+        // 放电态整机燃料计有界闭环校准（充电态不乘，保留物理模型值）
+        double scale = 1.0;
+        double devCapW = 0.0;
+        if (liveSupported && discharging) {
+            double devW = Math.abs(liveWatts);
+            if (devW >= 0.15) {
+                devCapW = devW;
+                double sOn = (model != null && model.screenOnMa > 0) ? model.screenOnMa : 75.0;
+                double sFull = (model != null && model.screenFullMa > sOn) ? model.screenFullMa : 280.0;
+                double awake = (model != null && model.cpuAwakeMa > 0) ? model.cpuAwakeMa : 12.0;
+                double baseW = Math.min(devW * 0.65,
+                        ((sOn + (sFull - sOn) * 0.35 + awake) / 1000.0) * vEff);
+                double dynW = Math.max(0.05, devW - baseW);
+                if (totalRawWatts >= 0.10) {
+                    scale = Math.max(0.70, Math.min(1.50, dynW / totalRawWatts));
+                }
+            }
+        }
+
+        for (Map.Entry<String, Double> e : rawByPkg.entrySet()) {
+            double w = e.getValue().doubleValue() * scale;
+            if (devCapW > 0.0 && w > devCapW) w = devCapW;
+            double rounded = Math.round(w * 1000.0) / 1000.0;
+            if (rounded > 0.0) out.put(e.getKey(), Double.valueOf(rounded));
+        }
+        return out;
+    }
 }

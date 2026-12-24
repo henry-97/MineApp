@@ -1843,6 +1843,55 @@ public class AdbService {
         final Set<String> active = new HashSet<String>();
         /** 累计 CPU 时间（毫秒）= 该包所有进程 utime + stime 之和 */
         final Map<String, Long> cpuMs = new HashMap<String, Long>();
+        /** PID → 包名（供夹心二次 /proc/<pid>/stat 采样复用） */
+        final Map<Integer, String> pkgByPid = new HashMap<Integer, String>();
+        /** 首拍各 PID 累计 CPU 时间（毫秒） */
+        final Map<Integer, Long> pidCpuMs = new HashMap<Integer, Long>();
+        /** 首拍时间戳（elapsedRealtime） */
+        long cpuSampleTsMs = 0L;
+    }
+
+    /** 分批单次读取给定 PID 集合的 /proc/<pid>/stat，返回 PID → (utime+stime) 毫秒。 */
+    private Map<Integer, Long> readPidCpuMs(Set<Integer> pids) {
+        Map<Integer, Long> out = new HashMap<Integer, Long>();
+        if (pids == null || pids.isEmpty()) return out;
+        try {
+            List<Integer> list = new ArrayList<Integer>(pids);
+            for (int off = 0; off < list.size(); off += 150) {
+                int end = Math.min(off + 150, list.size());
+                StringBuilder cmd = new StringBuilder("cat");
+                int count = 0;
+                for (int idx = off; idx < end; idx++) {
+                    int p = list.get(idx).intValue();
+                    if (p <= 0) continue;
+                    cmd.append(" /proc/").append(p).append("/stat");
+                    count++;
+                }
+                if (count == 0) continue;
+                cmd.append(" 2>/dev/null; true");
+                String allStat = shR(cmd.toString());
+                for (String line : allStat.split("\n")) {
+                    int rp = line.lastIndexOf(')');
+                    int sp = line.indexOf(' ');
+                    if (rp < 0 || sp < 0 || sp > rp) continue;
+                    int pid;
+                    try {
+                        pid = Integer.parseInt(line.substring(0, sp));
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    String[] rest = line.substring(rp + 1).trim().split("\\s+");
+                    // rest[0]=state ... rest[11]=utime rest[12]=stime（jiffies，Android 用户态 100Hz）
+                    if (rest.length < 13) continue;
+                    try {
+                        long u = Long.parseLong(rest[11]);
+                        long st2 = Long.parseLong(rest[12]);
+                        out.put(Integer.valueOf(pid), Long.valueOf((u + st2) * 10L));
+                    } catch (Exception ignored) { }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return out;
     }
 
     private PssInfo getPss() throws Exception {
@@ -1904,50 +1953,18 @@ public class AdbService {
         // 相比旧版 `for f in /proc/[0-9]*/stat; do cat $f; done`（对全机数百进程逐个 fork cat，
         // 耗时 18~25 秒且绕过 PTY_BLOCK("cat /proc") 堵死 ptyLock），单次 cat 不会插文件名头、
         // 命中 PTY_BLOCK 走普通连接，且只读目标应用 PID，耗时从 20s+ 降到几十毫秒。
+        out.pkgByPid.putAll(pkgByPid);
         if (!pkgByPid.isEmpty()) {
-            try {
-                List<Integer> pids = new ArrayList<Integer>(pkgByPid.keySet());
-                for (int off = 0; off < pids.size(); off += 150) {
-                    int end = Math.min(off + 150, pids.size());
-                    StringBuilder cmd = new StringBuilder("cat");
-                    int count = 0;
-                    for (int idx = off; idx < end; idx++) {
-                        int p = pids.get(idx).intValue();
-                        if (p <= 0) continue;
-                        cmd.append(" /proc/").append(p).append("/stat");
-                        count++;
-                    }
-                    if (count == 0) continue;
-                    cmd.append(" 2>/dev/null; true");
-                    String allStat = shR(cmd.toString());
-                    for (String line : allStat.split("\n")) {
-                        int rp = line.lastIndexOf(')');
-                        int sp = line.indexOf(' ');
-                        if (rp < 0 || sp < 0 || sp > rp) continue;
-                        int pid;
-                        try {
-                            pid = Integer.parseInt(line.substring(0, sp));
-                        } catch (Exception e) {
-                            continue;
-                        }
-                        String base = pkgByPid.get(pid);
-                        if (base == null) continue;
-                        String[] rest = line.substring(rp + 1).trim().split("\\s+");
-                        // rest[0]=state ... rest[11]=utime rest[12]=stime（jiffies，Android 用户态 100Hz）
-                        if (rest.length < 13) continue;
-                        long u, st2;
-                        try {
-                            u = Long.parseLong(rest[11]);
-                            st2 = Long.parseLong(rest[12]);
-                        } catch (Exception e) {
-                            continue;
-                        }
-                        long ms = (u + st2) * 10L;
-                        Long oldC = out.cpuMs.get(base);
-                        out.cpuMs.put(base, (oldC == null ? 0 : oldC) + ms);
-                    }
-                }
-            } catch (Throwable ignored) { }
+            Map<Integer, Long> perPid = readPidCpuMs(pkgByPid.keySet());
+            out.cpuSampleTsMs = android.os.SystemClock.elapsedRealtime();
+            out.pidCpuMs.putAll(perPid);
+            for (Map.Entry<Integer, Long> e : perPid.entrySet()) {
+                String base = pkgByPid.get(e.getKey());
+                if (base == null) continue;
+                long ms = e.getValue().longValue();
+                Long oldC = out.cpuMs.get(base);
+                out.cpuMs.put(base, (oldC == null ? 0 : oldC) + ms);
+            }
         }
         return out;
     }
@@ -3699,6 +3716,12 @@ public class AdbService {
             locIndexKeys = keys;
         } catch (Throwable ignored) { }
 
+        // 夹心双采样首拍：在 pm/alarm/restricted/ps（自然耗时 ~1–1.8s）之前先拍 t0，
+        // 列表刷新完毕后再拍 t1 做真实瞬时功率差分，零额外等待、零后台轮询。
+        AppOpsPower.UidFreqSnap uidSnap0 = withPss ? AppOpsPower.readUidTimeInState(this) : null;
+        PssInfo pssInfo = withPss ? getPss() : new PssInfo();
+        Map<String, Long> pss = pssInfo.pss;
+
         Set<String> active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
         Set<String> all = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-u", "--user", "0");
         if (all.isEmpty()) all = active;
@@ -3710,8 +3733,6 @@ public class AdbService {
         if (DEBUG) Log.i(TAG, "active=" + active.size() + " all=" + all.size()
                 + " system=" + system.size() + " suspended=" + suspended.size()
                 + " restricted=" + getRestricted().size());
-        PssInfo pssInfo = withPss ? getPss() : new PssInfo();
-        Map<String, Long> pss = pssInfo.pss;
         // alarm 唤醒次数：只有需要完整数据时才查（一次 dumpsys alarm 约 0.3-0.6 秒）
         Map<String, Integer> wakeups = withPss
                 ? getWakeups() : new HashMap<String, Integer>();
@@ -3762,6 +3783,66 @@ public class AdbService {
             }
         } catch (Exception ignored) { }
 
+        // 夹心双采样尾拍：计算每个应用的当前估算功率（W）
+        Map<String, Double> appPowerW = new HashMap<String, Double>();
+        if (withPss) {
+            try {
+                long refT0 = uidSnap0 != null ? uidSnap0.tsMs : pssInfo.cpuSampleTsMs;
+                if (refT0 > 0L) {
+                    long elapsed = android.os.SystemClock.elapsedRealtime() - refT0;
+                    if (elapsed >= 0L && elapsed < 500L) {
+                        try { Thread.sleep(500L - elapsed); } catch (InterruptedException ignored) { }
+                    }
+                }
+                AppOpsPower.UidFreqSnap uidSnap1 = uidSnap0 != null
+                        ? AppOpsPower.readUidTimeInState(this) : null;
+                Map<String, Long> deltaCpuMsByPkg = new HashMap<String, Long>();
+                long statDtMs = 0L;
+                if (!pssInfo.pkgByPid.isEmpty() && pssInfo.cpuSampleTsMs > 0L) {
+                    Map<Integer, Long> perPid1 = readPidCpuMs(pssInfo.pkgByPid.keySet());
+                    statDtMs = android.os.SystemClock.elapsedRealtime() - pssInfo.cpuSampleTsMs;
+                    for (Map.Entry<Integer, Long> e : perPid1.entrySet()) {
+                        Long c0 = pssInfo.pidCpuMs.get(e.getKey());
+                        if (c0 == null) continue;
+                        long d = e.getValue().longValue() - c0.longValue();
+                        if (d <= 0L) continue;
+                        String base = pssInfo.pkgByPid.get(e.getKey());
+                        if (base == null) continue;
+                        Long oldD = deltaCpuMsByPkg.get(base);
+                        deltaCpuMsByPkg.put(base, Long.valueOf((oldD == null ? 0L : oldD.longValue()) + d));
+                    }
+                    // 同步刷新 cpuMs 到最新一拍
+                    if (!perPid1.isEmpty()) {
+                        pssInfo.cpuMs.clear();
+                        for (Map.Entry<Integer, Long> e : perPid1.entrySet()) {
+                            String base = pssInfo.pkgByPid.get(e.getKey());
+                            if (base == null) continue;
+                            Long oldC = pssInfo.cpuMs.get(base);
+                            pssInfo.cpuMs.put(base, Long.valueOf((oldC == null ? 0L : oldC.longValue()) + e.getValue().longValue()));
+                        }
+                    }
+                }
+                Map<String, Integer> pkgToUid = new HashMap<String, Integer>();
+                if (appCtx != null) {
+                    try {
+                        List<android.content.pm.ApplicationInfo> ais =
+                                appCtx.getPackageManager().getInstalledApplications(0);
+                        if (ais != null) {
+                            for (android.content.pm.ApplicationInfo ai : ais) {
+                                if (ai != null && ai.packageName != null) {
+                                    pkgToUid.put(ai.packageName, Integer.valueOf(ai.uid));
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) { }
+                }
+                AppOpsPower.CpuPowerModel model = AppOpsPower.getCpuPowerModel(this);
+                JSONObject livePower = AppOpsPower.readLivePower(appCtx);
+                appPowerW = AppOpsPower.estimateAppPowerWatts(
+                        uidSnap0, uidSnap1, deltaCpuMsByPkg, statDtMs, pkgToUid, model, livePower);
+            } catch (Throwable ignored) { }
+        }
+
         Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
         PkgSafety.ensureLoaded(appCtx);
 
@@ -3794,6 +3875,8 @@ public class AdbService {
                 a.put("pss", v == null ? 0 : v);
                 Long cpu = pssInfo.cpuMs.get(pkg);
                 a.put("cpu_ms", cpu == null ? 0 : cpu.longValue());
+                Double pw = appPowerW.get(pkg);
+                if (pw != null && pw.doubleValue() > 0.0) a.put("power_w", pw.doubleValue());
                 Integer wk = wakeups.get(pkg);
                 a.put("wakeups", wk == null ? 0 : wk.intValue());
                 a.put("active", pssInfo.active.contains(pkg));

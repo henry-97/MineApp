@@ -103,6 +103,8 @@ try{
 html.dark{--bg:#141413;--card:#1e1e1c;--ink:#f0efe8;--ink2:#a8a69e;
 --ink3:#7a7870;--line:#33322e;--track:#3b3a36;--redbg:#3a1f1f;--greenbg:#25301a;--bluebg:#17293a}
 html.dark li.restricted{background:#2e2a1c}
+html.dark li.grp-hdr.grp-frozen{background:#341b1b}
+html.dark li.grp-hdr.grp-restricted{background:#2a2618}
 html.dark .tag.f{background:#4a2222;border-color:#6b3030}
 html.dark .tag.w{background:#3a2a12;color:#fac775}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -300,6 +302,18 @@ overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .mem-i{display:inline-flex;align-items:center;white-space:nowrap;flex:none}
 .mem-i::before{content:'·';width:10px;text-align:center;color:var(--ink3);flex:none}
 .mem .ago{color:var(--ink3);font-family:ui-monospace,monospace}
+.mem .pwr{color:var(--ink2);font-family:ui-monospace,monospace}
+.mem .pwr.hi{color:#b45309;font-weight:600}
+html.dark .mem .pwr.hi{color:#f5b041}
+li.grp-hdr{min-height:44px;padding:10px 18px;gap:10px;justify-content:space-between;
+background:var(--bg);border-bottom:0.5px solid var(--line);user-select:none}
+li.grp-hdr.grp-frozen{background:var(--redbg)}
+li.grp-hdr.grp-restricted{background:#fdf8ec}
+.grp-l{display:flex;align-items:center;gap:8px;min-width:0}
+.grp-cnt{font-size:13px;color:var(--ink2);font-family:ui-monospace,monospace}
+.grp-sel{font-size:11.5px;color:var(--blue);font-weight:600}
+.grp-chev{width:15px;height:15px;color:var(--ink3);flex:none;transition:transform .16s}
+li.grp-hdr.open .grp-chev{transform:rotate(90deg)}
 /* 多进程标记：蓝色可点，点开看进程明细。
    用 inline-flex 让文字和箭头自动垂直居中 —— 之前靠 vertical-align 微调，
    不同字号下总会差一点；flex 的 align-items:center 是真正的中线对齐 */
@@ -660,7 +674,7 @@ padding-top:10px;border-top:0.5px solid var(--line)}
     <button class="seg on" data-sort="default" data-t="sortDefault">默认</button>
     <button class="seg" data-sort="mem" data-t="sortMem">运存</button>
     <button class="seg" data-sort="idle" data-t="sortIdle">闲置</button>
-    <button class="seg" data-sort="name" data-t="sortName">名称</button>
+    <button class="seg" data-sort="power" data-t="sortPower">功率</button>
     <button class="seg" data-sort="cpu" data-t="sortCpu">CPU</button>
     <button class="seg" data-sort="wake" data-t="sortWake">唤醒</button>
   </div>
@@ -696,7 +710,7 @@ padding-top:10px;border-top:0.5px solid var(--line)}
     <button class="seg on" data-msort="default" data-t="sortDefault">默认</button>
     <button class="seg" data-msort="mem" data-t="sortMem">运存</button>
     <button class="seg" data-msort="idle" data-t="sortIdle">闲置</button>
-    <button class="seg" data-msort="name" data-t="sortName">名称</button>
+    <button class="seg" data-msort="power" data-t="sortPower">功率</button>
     <button class="seg" data-msort="cpu" data-t="sortCpu">CPU</button>
     <button class="seg" data-msort="wake" data-t="sortWake">唤醒</button>
     <button class="seg" data-msort="picked" data-t="picked">已选</button>
@@ -1079,7 +1093,15 @@ function flushPendingLoc(){
 }
 var sortMode = (function(){
   var s = localStorage.getItem('sortMode');
-  return (s === 'mem' || s === 'idle' || s === 'name' || s === 'cpu' || s === 'wake') ? s : 'default';
+  return (s === 'mem' || s === 'idle' || s === 'power' || s === 'cpu' || s === 'wake') ? s : 'default';
+})();
+var grpOpen = (function(){
+  var f = false, r = false;
+  try {
+    f = localStorage.getItem('grpOpen_frozen') === '1';
+    r = localStorage.getItem('grpOpen_restricted') === '1';
+  } catch (e) {}
+  return { frozen: f, restricted: r };
 })();
 var hasPss = false;
 var memTotal = 0;
@@ -1093,8 +1115,9 @@ var I18N = {
   zh: {
     perf: '性能模式',
     searchPh: '搜索应用名或包名，点下方按钮切换排序',
-    sortDefault: '默认', sortMem: '运存', sortIdle: '闲置', sortName: '名称',
+    sortDefault: '默认', sortMem: '运存', sortIdle: '闲置', sortPower: '功率',
     sortCpu: 'CPU', sortWake: '唤醒',
+    grpCount: '{n} 个', grpSel: '已选 {n}',
     archive: '归档', pinShortcut: '建标', release: '还原', restrict: '限制', unrestrict: '解限',
     empty: '没有匹配的应用', adbOff: '调试未连接', connFail: '连接失败',
     battery: '电池', health: '健康', temp: '℃',
@@ -1520,8 +1543,9 @@ var I18N = {
   en: {
     perf: 'Performance',
     searchPh: 'Search app or package, tap below to sort',
-    sortDefault: 'Default', sortMem: 'RAM', sortIdle: 'Idle', sortName: 'Name',
+    sortDefault: 'Default', sortMem: 'RAM', sortIdle: 'Idle', sortPower: 'Power',
     sortCpu: 'CPU', sortWake: 'Wakeups',
+    grpCount: '{n}', grpSel: '{n} selected',
     archive: 'Archive', pinShortcut: 'Shortcut', release: 'Restore', restrict: 'Restrict', unrestrict: 'Unrestrict',
     empty: 'No matching apps', adbOff: 'ADB off', connFail: 'Failed',
     battery: 'Battery', health: 'Health ', temp: '℃',
@@ -3147,8 +3171,17 @@ function applySort(arr, mode){
       var lb = (idleMap && idleMap[b.pkg]) || 0;
       return la - lb;
     });
-  } else if (mode === 'name') {
-    arr.sort(function(a, b){ return a.label.localeCompare(b.label, 'zh'); });
+  } else if (mode === 'power') {
+    // 当前估算功率（W）降序；已归档应用沉底；同功率按累计 CPU 与内存排
+    arr.sort(function(a, b){
+      var fa = a.frozen ? 1 : 0, fb = b.frozen ? 1 : 0;
+      if (fa !== fb) return fa - fb;
+      var dp = (b.power_w || 0) - (a.power_w || 0);
+      if (Math.abs(dp) > 1e-6) return dp;
+      var dc = (b.cpu_ms || 0) - (a.cpu_ms || 0);
+      if (dc !== 0) return dc;
+      return (b.pss || 0) - (a.pss || 0);
+    });
   } else if (mode === 'cpu') {
     // 累计 CPU 时间（毫秒），大的排前面
     arr.sort(function(a, b){ return (b.cpu_ms || 0) - (a.cpu_ms || 0); });
@@ -3181,8 +3214,9 @@ function fmtAgo(ts){
   return '>24h';
 }
 
-/* 副行：运存占用 + 上次打开时间 + 唤醒次数 + 进程数（按单项自动换行，绝不省略截断） */
-function subline(a){
+/* 副行：运存占用 + 上次打开时间 + 当前估算功率（非唤醒排序）或唤醒次数（仅唤醒排序）+ 进程数 */
+function subline(a, mode){
+  var m = mode || sortMode;
   var mb = Math.round((a.pss || 0) / 1024);
   var items = [];
   if (mb > 0){
@@ -3194,8 +3228,14 @@ function subline(a){
     var ago = fmtAgo(idleMap[a.pkg]) || T('agoNever');
     items.push('<span class="mem-i ago">' + ago + '</span>');
   }
-  if (a.wakeups > 0){
-    items.push('<span class="mem-i ago">' + a.wakeups + '/W</span>');
+  if (m === 'wake'){
+    if (a.wakeups > 0){
+      items.push('<span class="mem-i ago">' + a.wakeups + '/w</span>');
+    }
+  } else if (!a.frozen && (a.procs > 0 || a.pss > 0 || (a.power_w && a.power_w > 0))){
+    var pw = Number(a.power_w || 0);
+    var pwrTxt = pw < 0.01 ? '&lt;0.01W' : pw.toFixed(2) + 'W';
+    items.push('<span class="mem-i pwr' + (pw >= 0.5 ? ' hi' : '') + '">' + pwrTxt + '</span>');
   }
   // 非归档应用附带按需「权限」二字入口（无箭头，排在「N进程 ›」左边，0 后台监听）
   if (!a.frozen){
@@ -4028,22 +4068,72 @@ var shownList = [];
 var renderedCount = 0;
 var CHUNK = 40;
 
+function grpHdrHtml(g){
+  var isF = g._grp === 'frozen';
+  var tagCls = isF ? 'tag f' : 'tag w';
+  var title = T(isF ? 'tagArchived' : 'tagRestricted');
+  var selHtml = g.sel > 0 ? '<span class="grp-sel">' + T2('grpSel', {n: g.sel}) + '</span>' : '';
+  return '<li class="grp-hdr ' + (isF ? 'grp-frozen' : 'grp-restricted') + (g.open ? ' open' : '')
+       + '" data-grp="' + g._grp + '" role="button" aria-expanded="' + (g.open ? 'true' : 'false') + '">'
+       + '<div class="grp-l"><span class="' + tagCls + '">' + title + '</span>'
+       + '<span class="grp-cnt">' + T2('grpCount', {n: g.count}) + '</span>' + selHtml + '</div>'
+       + '<svg class="grp-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+       + ' stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+       + '<path d="M9 5l7 7-7 7"/></svg></li>';
+}
+
 function appendMore(){
   if (renderedCount >= shownList.length) return;
   var list = document.getElementById('list');
   var end = Math.min(renderedCount + CHUNK, shownList.length);
   var html = '';
-  for (; renderedCount < end; renderedCount++) html += rowHtml(shownList[renderedCount]);
+  for (; renderedCount < end; renderedCount++){
+    var it = shownList[renderedCount];
+    html += it._grp ? grpHdrHtml(it) : rowHtml(it);
+  }
   list.insertAdjacentHTML('beforeend', html);
 }
 
 function render(){
   var q = document.getElementById('q').value.trim().toLowerCase();
   var list = document.getElementById('list');
-  shownList = apps.filter(function(a){
+  var filtered = apps.filter(function(a){
     return !q || a.pkg.toLowerCase().indexOf(q) >= 0 || a.label.toLowerCase().indexOf(q) >= 0;
   });
-  applySort(shownList, sortMode);
+  if (sortMode === 'default' && !q){
+    // 默认排序下将「已归档」与「已限制」分别折叠；展开/折叠状态持久记住，刷新列表不重置
+    var gF = [], gR = [], gN = [];
+    var selF = 0, selR = 0;
+    for (var i = 0; i < filtered.length; i++){
+      var a = filtered[i];
+      if (a.frozen){
+        gF.push(a);
+        if (keep.has(a.pkg)) selF++;
+      } else if (a.restricted){
+        gR.push(a);
+        if (keep.has(a.pkg)) selR++;
+      } else {
+        gN.push(a);
+      }
+    }
+    shownList = [];
+    if (gF.length){
+      shownList.push({_grp: 'frozen', count: gF.length, sel: selF, open: !!grpOpen.frozen});
+      if (grpOpen.frozen){
+        for (var j = 0; j < gF.length; j++) shownList.push(gF[j]);
+      }
+    }
+    if (gR.length){
+      shownList.push({_grp: 'restricted', count: gR.length, sel: selR, open: !!grpOpen.restricted});
+      if (grpOpen.restricted){
+        for (var k = 0; k < gR.length; k++) shownList.push(gR[k]);
+      }
+    }
+    for (var n = 0; n < gN.length; n++) shownList.push(gN[n]);
+  } else {
+    shownList = filtered;
+    applySort(shownList, sortMode);
+  }
 
   // 重绘要保持原来的滚动位置：勾选/取消勾选也会走 render()，
   // 每次都弹回顶部的话，往下翻着选会很崩溃
@@ -4856,11 +4946,22 @@ document.getElementById('list').addEventListener('click', function(e){
   if (e.target.closest('.share-apk-btn')) return; // 分享 APK 按钮：只提取分享，不取消勾选
   if (e.target.closest('.proc-btn')) return; // 展开进程明细：不勾选
   if (e.target.closest('.proc-wrap')) return;// 进程面板内部的点击不勾选
+  var gh = e.target.closest('.grp-hdr');
+  if (gh){
+    var g = gh.getAttribute('data-grp');
+    if (g === 'frozen' || g === 'restricted'){
+      grpOpen[g] = !grpOpen[g];
+      try { localStorage.setItem('grpOpen_' + g, grpOpen[g] ? '1' : '0'); } catch (ex) {}
+      render();
+    }
+    return;
+  }
   var sf = e.target.closest('.tag.sf');
   if (sf){ openSafetyInfo(sf.getAttribute('data-safe'), true); return; } // 安全徽标：看详情（含 MineApp 独家），不勾选
   var li = e.target.closest('li');
   if (!li || busy) return;
   var pkg = li.getAttribute('data-pkg');
+  if (!pkg) return;
   if (keep.has(pkg)) keep.delete(pkg); else keep.add(pkg);
   saveKeep(); render();
 });
@@ -4884,7 +4985,7 @@ var _chkDrag = {
   }
   function pkgIndex(pkg){
     for (var i = 0; i < shownList.length; i++){
-      if (shownList[i].pkg === pkg) return i;
+      if (shownList[i] && shownList[i].pkg === pkg) return i;
     }
     return -1;
   }
@@ -4927,7 +5028,7 @@ var _chkDrag = {
     var from = _chkDrag.lastIdx >= 0 ? _chkDrag.lastIdx : idx;
     var lo = Math.min(from, idx), hi = Math.max(from, idx);
     for (var i = lo; i <= hi; i++){
-      if (shownList[i]) applyRowSelected(shownList[i].pkg, _chkDrag.mode);
+      if (shownList[i] && shownList[i].pkg) applyRowSelected(shownList[i].pkg, _chkDrag.mode);
     }
     _chkDrag.lastIdx = idx;
     saveKeep(); updateInfo(); updateActions();
@@ -5659,7 +5760,7 @@ document.querySelectorAll('#sortbar .seg').forEach(function(btn){
     document.querySelectorAll('#sortbar .seg').forEach(function(b){ b.classList.remove('on'); });
     btn.classList.add('on');
     if (m === 'idle' && !idleMap) { ensureIdle(render); return; }
-    if (m === 'mem' && !hasPss) { load(true); } else { render(); }
+    if ((m === 'mem' || m === 'power') && !hasPss) { load(true); } else { render(); }
   });
 });
 
@@ -6122,7 +6223,7 @@ function renderMillet(){
          +  '<span class="chk">' + (on ? '✓' : '') + '</span>'
          +  '<div class="meta"><div class="name"><span class="nm">' + a.label + '</span>'
          +    sysTag(a) + '</div>'
-         +  '<div class="pkg">' + a.pkg + '</div>' + subline(a) + '</div>'
+         +  '<div class="pkg">' + a.pkg + '</div>' + subline(a, milletSortMode) + '</div>'
          +  '<div class="rt">'
          +    (saved ? '<span class="tag b">' + T('tagWhite') + '</span>' : '')
          +    stateTag(a) + '</div></li>';
