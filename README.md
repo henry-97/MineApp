@@ -589,6 +589,16 @@ Or scan directly:
 
 You can also help by reporting compatibility issues or contributing translations.
 
+**Leaflow sponsorship application** — The program requires this badge before review. No sponsorship has been awarded yet.
+
+<a href="https://leaflow.net/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://leaflow.net/badges/sponsored-en-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://leaflow.net/badges/sponsored-en-light.svg" />
+    <img alt="Leaflow sponsorship application" src="https://leaflow.net/badges/sponsored-en-light.svg" height="40" />
+  </picture>
+</a>
+
 ## License
 
 [GPL-3.0](LICENSE). Use it, modify it, redistribute it — but **derivatives must stay open source;
