@@ -41,8 +41,10 @@ public class A11yService extends AccessibilityService {
     private static final int MODE_ARCHIVE = 1;
     private static final int MODE_AUTOPAIR = 2;
     private static final int MODE_CONSENT = 3;
+    private static final int MODE_INDEX = 4;
     private static volatile int appliedMode = MODE_UNSET;
     private static volatile boolean consentWindow = false;
+    private static volatile boolean indexingWindow = false;
     private static final String[] AUTOPAIR_PACKAGES = new String[] {
             "com.android.settings",
             "com.google.android.permissioncontroller",
@@ -65,6 +67,35 @@ public class A11yService extends AccessibilityService {
         if (consentWindow == on) return;
         consentWindow = on;
         refreshEventFilter();
+    }
+
+    /**
+     * 仅在桌面索引构建 / 应用定位期间临时订阅窗口滚动与内容变化事件，
+     * 解决空闲态 eventTypes=0 导致同窗口翻页后 AccessibilityInteractionClient 缓存不失效、
+     * 重复返回上一页旧树的问题；结束后立即恢复 MODE_IDLE（零后台耗电、零后台审计记录）。
+     */
+    static void setIndexingWindow(boolean on) {
+        if (indexingWindow == on) return;
+        indexingWindow = on;
+        if (!on) {
+            refreshEventFilter();
+            return;
+        }
+        final A11yService s = inst;
+        if (s == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyEventFilterOnMain();
+            return;
+        }
+        final CountDownLatch latch = new CountDownLatch(1);
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                try { applyEventFilterOnMain(); }
+                finally { latch.countDown(); }
+            }
+        });
+        try { latch.await(300, TimeUnit.MILLISECONDS); }
+        catch (InterruptedException ignored) { }
     }
 
     /**
@@ -231,56 +262,70 @@ public class A11yService extends AccessibilityService {
      *  - ARCHIVE（有建标临时唤醒应用时）：仅订阅 TYPE_WINDOW_STATE_CHANGED（切应用才触发）；
      *  - AUTOPAIR（无线调试自动配对期间，最多 120s）：限定仅监听系统设置/授权包。
      */
+    private static int desiredMode(A11yService cur) {
+        if (AutoPair.running()) return MODE_AUTOPAIR;
+        if (consentWindow) return MODE_CONSENT;
+        if (indexingWindow) return MODE_INDEX;
+        if (ArchiveShortcut.needsA11yEvents(cur)) return MODE_ARCHIVE;
+        return MODE_IDLE;
+    }
+
+    private static void applyEventFilterOnMain() {
+        A11yService cur = inst;
+        if (cur == null) return;
+        int want = desiredMode(cur);
+        if (want == appliedMode) return;
+        try {
+            AccessibilityServiceInfo info = cur.getServiceInfo();
+            if (info == null) info = new AccessibilityServiceInfo();
+            info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
+            if (want == MODE_AUTOPAIR) {
+                info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                        | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+                info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                        | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+                info.packageNames = AUTOPAIR_PACKAGES;
+                info.notificationTimeout = 200;
+            } else if (want == MODE_CONSENT) {
+                // 仍保持零事件订阅（eventTypes=0），仅临时允许 getWindows() 读取系统授权弹窗
+                info.eventTypes = 0;
+                info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+                info.packageNames = null;
+                info.notificationTimeout = 500;
+            } else if (want == MODE_INDEX) {
+                info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                        | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                        | AccessibilityEvent.TYPE_VIEW_SCROLLED;
+                info.flags = 0;
+                info.packageNames = null;
+                info.notificationTimeout = 80;
+            } else if (want == MODE_ARCHIVE) {
+                info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+                info.flags = 0;
+                info.packageNames = null;
+                info.notificationTimeout = 300;
+            } else {
+                info.eventTypes = 0;
+                info.flags = 0;
+                info.packageNames = null;
+                info.notificationTimeout = 1000;
+            }
+            cur.setServiceInfo(info);
+            appliedMode = want;
+            android.util.Log.i(TAG, "动态调整无障碍事件订阅 mode=" + want
+                    + " eventTypes=" + info.eventTypes);
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "调整无障碍事件订阅失败: " + t);
+        }
+    }
+
     static void refreshEventFilter() {
         final A11yService s = inst;
         if (s == null) return;
-        final int target = AutoPair.running() ? MODE_AUTOPAIR
-                : (consentWindow ? MODE_CONSENT
-                : (ArchiveShortcut.needsA11yEvents(s) ? MODE_ARCHIVE : MODE_IDLE));
-        if (target == appliedMode) return;
+        if (desiredMode(s) == appliedMode) return;
         MAIN.post(new Runnable() {
             @Override public void run() {
-                A11yService cur = inst;
-                if (cur == null) return;
-                int want = AutoPair.running() ? MODE_AUTOPAIR
-                        : (consentWindow ? MODE_CONSENT
-                        : (ArchiveShortcut.needsA11yEvents(cur) ? MODE_ARCHIVE : MODE_IDLE));
-                if (want == appliedMode) return;
-                try {
-                    AccessibilityServiceInfo info = cur.getServiceInfo();
-                    if (info == null) info = new AccessibilityServiceInfo();
-                    info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
-                    if (want == MODE_AUTOPAIR) {
-                        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                                | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
-                        info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-                                | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
-                        info.packageNames = AUTOPAIR_PACKAGES;
-                        info.notificationTimeout = 200;
-                    } else if (want == MODE_CONSENT) {
-                        // 仍保持零事件订阅（eventTypes=0），仅临时允许 getWindows() 读取系统授权弹窗
-                        info.eventTypes = 0;
-                        info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
-                        info.packageNames = null;
-                        info.notificationTimeout = 500;
-                    } else if (want == MODE_ARCHIVE) {
-                        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
-                        info.flags = 0;
-                        info.packageNames = null;
-                        info.notificationTimeout = 300;
-                    } else {
-                        info.eventTypes = 0;
-                        info.flags = 0;
-                        info.packageNames = null;
-                        info.notificationTimeout = 1000;
-                    }
-                    cur.setServiceInfo(info);
-                    appliedMode = want;
-                    android.util.Log.i(TAG, "动态调整无障碍事件订阅 mode=" + want
-                            + " eventTypes=" + info.eventTypes);
-                } catch (Throwable t) {
-                    android.util.Log.w(TAG, "调整无障碍事件订阅失败: " + t);
-                }
+                applyEventFilterOnMain();
             }
         });
     }
@@ -381,6 +426,9 @@ public class A11yService extends AccessibilityService {
     static String dumpXml() {
         A11yService s = inst;
         if (s == null) return null;
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            try { s.clearCache(); } catch (Throwable ignored) { }
+        }
         AccessibilityNodeInfo root;
         try {
             root = s.getRootInActiveWindow();
@@ -388,6 +436,12 @@ public class A11yService extends AccessibilityService {
             return null;
         }
         if (root == null) return null;
+        try {
+            if (!root.refresh()) {
+                AccessibilityNodeInfo fresh = s.getRootInActiveWindow();
+                if (fresh != null) root = fresh;
+            }
+        } catch (Throwable ignored) { }
         StringBuilder sb = new StringBuilder(32 * 1024);
         sb.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">");
         try {

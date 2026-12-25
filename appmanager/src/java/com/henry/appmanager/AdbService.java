@@ -221,8 +221,49 @@ public class AdbService {
             "dumpsys", "logcat", "ps -a", "ps -e", "pm list", "cat /proc",
             "df ", "du ", "ls -l", "cmd package compile", "pm compile",
             "pm install", "cmd package install", "mineapp_local_install",
-            "app_process", "cmd appops query-op"
+            "app_process", "cmd appops "
     };
+
+    /** 限制/归档等关键操作的内存诊断环（最近 100 条），避免被 ROM logcat 刷屏挤掉。 */
+    private static final int OP_DIAG_MAX = 100;
+    private static final java.util.ArrayDeque<String> OP_DIAG_RING =
+            new java.util.ArrayDeque<String>();
+
+    private static void opDiag(String msg) {
+        if (msg == null || msg.isEmpty()) return;
+        String ts = new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+                .format(new java.util.Date());
+        synchronized (OP_DIAG_RING) {
+            OP_DIAG_RING.addLast(ts + "  " + msg);
+            while (OP_DIAG_RING.size() > OP_DIAG_MAX) OP_DIAG_RING.removeFirst();
+        }
+    }
+
+    /** 给 LogShareProvider 导出用，独立于系统 logcat 缓冲区。 */
+    static String opDiagTail() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (OP_DIAG_RING) {
+            for (String s : OP_DIAG_RING) sb.append(s).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private String currentChannelName() {
+        if (ShizukuShell.active()) return "shizuku";
+        if (RootShell.active()) return "root";
+        return tlsMode ? "wifi_adb" : "tcp_adb";
+    }
+
+    private int resolvePkgUid(String pkg) {
+        if (appCtx == null || pkg == null || pkg.isEmpty()) return -1;
+        try {
+            android.content.pm.ApplicationInfo ai =
+                    appCtx.getPackageManager().getApplicationInfo(pkg, 0);
+            return ai != null ? ai.uid : -1;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
 
     private static boolean ptySuitable(String cmd) {
         if (cmd == null || cmd.length() == 0) return false;
@@ -2341,9 +2382,37 @@ public class AdbService {
     }
 
     /**
-     * 严格判定 `cmd appops get <pkg> <OP>` 回读（支持多行以 \t 拼接，兼容 Android 10–17
-     * 同时存在 "Uid mode: ..." 与包级状态行）是否真的处于目标模式（如 "ignore" / "allow"）。
-     * 拒绝 "No operations."、"Default mode:"、报错文本、或仅因命令回显混入的误判。
+     * 判定 `am get-standby-bucket` 输出是否处于 RESTRICTED（45）档。
+     * 兼容纯数字 "45"、"45 (RESTRICTED)" 与纯文本 "RESTRICTED"，拒绝 "UNRESTRICTED" 及报错文本。
+     */
+    static boolean isRestrictedBucket(String val) {
+        if (val == null) return false;
+        String s = val.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.isEmpty()
+                || s.contains("error")
+                || s.contains("exception")
+                || s.contains("unknown")
+                || s.contains("usage:")
+                || s.contains("unrestricted")
+                || s.contains("not restricted")) {
+            return false;
+        }
+        if ("45".equals(s) || s.startsWith("45 ") || s.startsWith("45(") || s.startsWith("45:")) {
+            return true;
+        }
+        return "restricted".equals(s)
+                || Pattern.compile("(^|[^a-z])restricted([^a-z]|$)").matcher(s).find();
+    }
+
+    private static final Pattern APPOP_PREFIX_PAT =
+            Pattern.compile("^(?:android:)?[a-z0-9_]+\\s*:(.*)$");
+    private static final Pattern LEADING_WORD_PAT =
+            Pattern.compile("^([a-z]+)(?:[^a-z]|$)");
+
+    /**
+     * 严格判定 `cmd appops get <pkg> <OP>` 回读（支持多行以 ~ / \t 拼接，兼容 Android 7–17
+     * 同时存在 "Uid mode: ..."、包级状态行、带时间戳冒号或逗号分隔格式）是否处于目标模式。
+     * 拒绝 "No operations."、"Default mode:"、"Access:"/"Reject:" 历史行、报错与命令回显。
      */
     static boolean isAppOpMode(String val, String mode) {
         if (val == null || mode == null || mode.isEmpty()) return false;
@@ -2353,22 +2422,33 @@ public class AdbService {
             if (lower.isEmpty()
                     || lower.contains("no operations")
                     || lower.startsWith("default mode:")
+                    || lower.startsWith("access:")
+                    || lower.startsWith("reject:")
                     || lower.contains("unknown")
                     || lower.contains("error")
                     || lower.contains("exception")
                     || lower.contains("usage:")) {
                 continue;
             }
-            int semi = lower.indexOf(';');
-            String head = semi >= 0 ? lower.substring(0, semi).trim() : lower;
-            int colon = head.lastIndexOf(':');
-            if (colon >= 0) {
-                String after = head.substring(colon + 1).trim();
-                if (after.equals(m) || after.startsWith(m + " ")) {
+            String rest = lower;
+            if (rest.startsWith("uid mode:")) {
+                rest = rest.substring("uid mode:".length()).trim();
+                if (rest.isEmpty()) continue;
+            }
+            java.util.regex.Matcher pm = APPOP_PREFIX_PAT.matcher(rest);
+            if (pm.matches()) {
+                rest = pm.group(1).trim();
+            }
+            if (rest.isEmpty()) continue;
+            java.util.regex.Matcher wm = LEADING_WORD_PAT.matcher(rest);
+            if (wm.find()) {
+                String word = wm.group(1);
+                if (word.equals(m)) return true;
+                if ("mode".equals(word) && (rest.startsWith("mode=" + m)
+                        && (rest.length() == 5 + m.length()
+                            || !Character.isLetter(rest.charAt(5 + m.length()))))) {
                     return true;
                 }
-            } else if (head.equals(m) || head.contains("=" + m)) {
-                return true;
             }
         }
         return false;
@@ -2391,7 +2471,7 @@ public class AdbService {
         return s;
     }
 
-    /** 解析 `CHK|pkg|bucket|rany|rbg|sfg|wl` 批量核验输出，返回仍在生效的包集合与已失效集合。 */
+    /** 解析 `CHK|pkg|bucket|rany|rbg|sfg|wl` 批量核验输出，返回仍在生效的包集合与已核查集合。 */
     static void parseRestrictVerifyLines(String out, Set<String> confirmed, Set<String> checked) {
         if (out == null) return;
         for (String raw : out.split("\n")) {
@@ -2402,7 +2482,7 @@ public class AdbService {
             String pkg = parts[1].trim();
             if (pkg.isEmpty() || !pkg.contains(".")) continue;
             checked.add(pkg);
-            boolean active = "45".equals(parts[2].trim())
+            boolean active = isRestrictedBucket(parts[2])
                     || isAppOpMode(parts[3], "ignore")
                     || isAppOpMode(parts[4], "ignore")
                     || isAppOpMode(parts[5], "ignore")
@@ -2414,11 +2494,13 @@ public class AdbService {
     private Set<String> getRestricted() throws Exception {
         Set<String> s = new HashSet<String>();
         boolean usedQueryOp = false;
+        int qRbgCnt = -1, qRanyCnt = -1;
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             String rawOut = shR("cmd appops query-op RUN_IN_BACKGROUND ignore 2>&1");
             Set<String> parsed = parseQueryOpPackages(rawOut);
             if (parsed != null) {
                 s.addAll(parsed);
+                qRbgCnt = parsed.size();
                 usedQueryOp = true;
             }
         }
@@ -2463,8 +2545,9 @@ public class AdbService {
         //  1) 若 RUN_IN_BACKGROUND 返回空集，取 RUN_ANY_IN_BACKGROUND=ignore ∩ WAKE_LOCK=ignore：
         //     系统自带省电策略不会同时把 WAKE_LOCK 设为 ignore，可自动找回旧版已限制的应用；
         //  2) 对本机持久化追踪名单（PREF_RESTRICT_TRACKED）中未出现在 s 的包，先查
-        //     RUN_ANY_IN_BACKGROUND，仍未命中的用单条批量命令回读真实系统态（含 --uid /
-        //     START_FOREGROUND / WAKE_LOCK / bucket=45）；已全部失效的自动剔除，绝不造假状态。
+        //     RUN_ANY_IN_BACKGROUND，仍未命中的分批（每批 30 包，走非 PTY 原始通道）回读真实
+        //     系统态（含 --user 0 / --uid / START_FOREGROUND / WAKE_LOCK / bucket=45）；
+        //     已全部失效的自动剔除，绝不造假状态。
         Set<String> tracked = getTrackedRestricted();
         Set<String> missing = new HashSet<String>(tracked);
         missing.removeAll(s);
@@ -2472,6 +2555,7 @@ public class AdbService {
         if (usedQueryOp && (s.isEmpty() || !missing.isEmpty())) {
             Set<String> ranySet = parseQueryOpPackages(
                     shR("cmd appops query-op RUN_ANY_IN_BACKGROUND ignore 2>&1"));
+            if (ranySet != null) qRanyCnt = ranySet.size();
             if (ranySet != null && !ranySet.isEmpty()) {
                 if (!missing.isEmpty()) {
                     for (String p : new ArrayList<String>(missing)) {
@@ -2496,32 +2580,64 @@ public class AdbService {
             }
         }
 
+        int totalConfirmed = 0;
+        Set<String> stale = new HashSet<String>();
+        String staleSample = "";
         if (!missing.isEmpty()) {
-            StringBuilder q = new StringBuilder();
-            int count = 0;
+            List<String> list = new ArrayList<String>();
             for (String p : missing) {
-                if (p == null || !p.matches("[a-zA-Z0-9._]+")) continue;
-                q.append("b=$(am get-standby-bucket ").append(p).append(" 2>/dev/null | head -1);")
-                 .append("o=$(cmd appops get ").append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~');")
-                 .append("g=$(cmd appops get ").append(p).append(" RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~');")
-                 .append("f=$(cmd appops get ").append(p).append(" START_FOREGROUND 2>/dev/null | tr '\\n' '~');")
-                 .append("w=$(cmd appops get ").append(p).append(" WAKE_LOCK 2>/dev/null | tr '\\n' '~');")
-                 .append("echo \"CHK|").append(p).append("|$b|$o|$g|$f|$w\";");
-                count++;
-                if (count >= 80) break;
+                if (p != null && p.matches("[a-zA-Z0-9._]+")) list.add(p);
             }
-            if (count > 0) {
-                String vOut = shR(q.toString());
+            boolean hasUidFlag = android.os.Build.VERSION.SDK_INT >= 29;
+            final int CHUNK = 30;
+            for (int off = 0; off < list.size(); off += CHUNK) {
+                int end = Math.min(off + CHUNK, list.size());
+                StringBuilder q = new StringBuilder();
+                for (int i = off; i < end; i++) {
+                    String p = list.get(i);
+                    q.append("b=$(am get-standby-bucket ").append(p).append(" 2>/dev/null | head -1);")
+                     .append("o=$(cmd appops get --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~');");
+                    if (hasUidFlag) {
+                        q.append("case \"$o\" in *ignore*) ;; *) o=\"$o~$(cmd appops get --uid ")
+                         .append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\" ;; esac;");
+                    }
+                    q.append("g=$(cmd appops get --user 0 ").append(p).append(" RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~');")
+                     .append("f=$(cmd appops get --user 0 ").append(p).append(" START_FOREGROUND 2>/dev/null | tr '\\n' '~');")
+                     .append("w=$(cmd appops get --user 0 ").append(p).append(" WAKE_LOCK 2>/dev/null | tr '\\n' '~');")
+                     .append("echo \"CHK|").append(p).append("|$b|$o|$g|$f|$w\";");
+                }
+                // 走非 PTY 原始通道，避免无线 ADB 走 AdbPty 发生截断或回显干扰
+                String vOut = sh4(q.toString(), 30000, true, true, true);
                 Set<String> confirmed = new HashSet<String>();
                 Set<String> checked = new HashSet<String>();
                 parseRestrictVerifyLines(vOut, confirmed, checked);
                 s.addAll(confirmed);
-                Set<String> stale = new HashSet<String>();
+                totalConfirmed += confirmed.size();
                 for (String p : checked) {
                     if (!confirmed.contains(p)) stale.add(p);
                 }
-                if (!stale.isEmpty()) forgetTrackedRestrictedAll(stale);
+                if (!stale.isEmpty() && staleSample.isEmpty() && vOut != null) {
+                    for (String raw : vOut.split("\n")) {
+                        String line = raw.trim();
+                        if (!line.startsWith("CHK|")) continue;
+                        String[] pts = line.split("\\|", -1);
+                        if (pts.length >= 2 && stale.contains(pts[1].trim())) {
+                            staleSample = logClip(line, 180);
+                            break;
+                        }
+                    }
+                }
             }
+            if (!stale.isEmpty()) forgetTrackedRestrictedAll(stale);
+        }
+        if (!tracked.isEmpty() || !stale.isEmpty()) {
+            String summary = "getRestricted chan=" + currentChannelName()
+                    + " qRbg=" + qRbgCnt + " qRany=" + qRanyCnt
+                    + " tracked=" + tracked.size() + " chkOk=" + totalConfirmed
+                    + " stale=" + stale.size() + " final=" + s.size()
+                    + (staleSample.isEmpty() ? "" : " staleSample=" + staleSample);
+            opDiag(summary);
+            if (!stale.isEmpty()) Log.w(TAG, summary);
         }
         return s;
     }
@@ -4015,6 +4131,7 @@ public class AdbService {
     private static void logArchiveResult(String action, String pkg, boolean ok, String path) {
         String line = "归档结果 action=" + action + " pkg=" + pkg
                 + " ok=" + ok + " path=" + path;
+        opDiag(line);
         if (ok) Log.i(TAG, line); else Log.w(TAG, line);
     }
 
@@ -4411,45 +4528,93 @@ public class AdbService {
                         + "; cmd appops set " + p + " START_FOREGROUND ignore 2>&1"
                         + "; cmd appops set " + p + " WAKE_LOCK ignore 2>&1"
                         + "; echo \"BUCKET=$(am get-standby-bucket " + p + " 2>/dev/null | head -1)\""
-                        + "; echo \"RBG=$(cmd appops get " + p + " RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"RANY=$(cmd appops get " + p + " RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"SFG=$(cmd appops get " + p + " START_FOREGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"WL=$(cmd appops get " + p + " WAKE_LOCK 2>/dev/null | tr '\\n' '~')\"", 30000);
+                        + "; echo \"RBG=$(cmd appops get --user 0 " + p + " RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
+                        + "; echo \"RANY=$(cmd appops get --user 0 " + p + " RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
+                        + "; echo \"SFG=$(cmd appops get --user 0 " + p + " START_FOREGROUND 2>/dev/null | tr '\\n' '~')\""
+                        + "; echo \"WL=$(cmd appops get --user 0 " + p + " WAKE_LOCK 2>/dev/null | tr '\\n' '~')\"", 30000);
                 if (out == null) return false;
                 boolean removed = out.contains("Removed:");
-                if (removed) rememberWhitelistRemoved(p);
                 String bucketVal = extractKvLine(out, "BUCKET=");
                 String rbgVal = extractKvLine(out, "RBG=");
                 String ranyVal = extractKvLine(out, "RANY=");
                 String sfgVal = extractKvLine(out, "SFG=");
                 String wlVal = extractKvLine(out, "WL=");
-                boolean bucketOk = "45".equals(bucketVal);
+                boolean bucketOk = isRestrictedBucket(bucketVal);
                 boolean rbgOk = isAppOpMode(rbgVal, "ignore");
                 boolean ranyOk = isAppOpMode(ranyVal, "ignore");
                 boolean sfgOk = isAppOpMode(sfgVal, "ignore");
                 boolean wlOk = isAppOpMode(wlVal, "ignore");
 
-                // 自动升级兜底：若默认包维度写入后 RBG 与 RANY 均未落地（如部分 ROM 要求显式
-                // --user 0 或仅接受 --uid 维度），自动补写一次并回读核验，不写死任何品牌。
-                if (!rbgOk && !ranyOk && android.os.Build.VERSION.SDK_INT >= 29) {
-                    String out2 = shWrite("cmd appops set --user 0 " + p + " RUN_ANY_IN_BACKGROUND ignore 2>&1"
-                            + "; cmd appops set --user 0 " + p + " RUN_IN_BACKGROUND ignore 2>&1"
-                            + "; cmd appops set --uid " + p + " RUN_ANY_IN_BACKGROUND ignore 2>&1"
-                            + "; cmd appops set --uid " + p + " RUN_IN_BACKGROUND ignore 2>&1"
-                            + "; echo \"RBG=$(cmd appops get " + p + " RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
-                            + "; echo \"RANY=$(cmd appops get " + p + " RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"", 20000);
+                // 自动升级兜底：若默认包维度写入后 RBG 与 RANY 均未落地（或 5 项均未生效），
+                // 自动补写一次 --user 0 与 --uid（含数字 UID，兼容 Android 10–17 与多用户/分身 ROM），
+                // 并回读全部 5 项核验（含 --uid 维度回读），绝不写死任何品牌。
+                String escOut = "";
+                if (!rbgOk && !ranyOk) {
+                    int pkgUid = resolvePkgUid(p);
+                    StringBuilder esc = new StringBuilder();
+                    if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        esc.append("am set-standby-bucket --user 0 ").append(p).append(" restricted 2>&1; ");
+                    }
+                    esc.append("cmd appops set --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND ignore 2>&1")
+                       .append("; cmd appops set --user 0 ").append(p).append(" RUN_IN_BACKGROUND ignore 2>&1")
+                       .append("; cmd appops set --user 0 ").append(p).append(" START_FOREGROUND ignore 2>&1")
+                       .append("; cmd appops set --user 0 ").append(p).append(" WAKE_LOCK ignore 2>&1");
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        String uidTarget = pkgUid > 0 ? String.valueOf(pkgUid) : p;
+                        esc.append("; cmd appops set --uid ").append(p).append(" RUN_ANY_IN_BACKGROUND ignore 2>&1")
+                           .append("; cmd appops set --uid ").append(p).append(" RUN_IN_BACKGROUND ignore 2>&1")
+                           .append("; cmd appops set --uid ").append(p).append(" START_FOREGROUND ignore 2>&1")
+                           .append("; cmd appops set --uid ").append(p).append(" WAKE_LOCK ignore 2>&1");
+                        if (pkgUid > 0) {
+                            esc.append("; cmd appops set --uid ").append(uidTarget).append(" RUN_ANY_IN_BACKGROUND ignore 2>&1")
+                               .append("; cmd appops set --uid ").append(uidTarget).append(" START_FOREGROUND ignore 2>&1")
+                               .append("; cmd appops set --uid ").append(uidTarget).append(" WAKE_LOCK ignore 2>&1");
+                        }
+                    }
+                    esc.append("; echo \"BUCKET=$(am get-standby-bucket ").append(p).append(" 2>/dev/null | head -1)\"")
+                       .append("; echo \"RBG=$(cmd appops get --user 0 ").append(p).append(" RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"")
+                       .append("; echo \"RANY=$(cmd appops get --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"")
+                       .append("; echo \"SFG=$(cmd appops get --user 0 ").append(p).append(" START_FOREGROUND 2>/dev/null | tr '\\n' '~')\"")
+                       .append("; echo \"WL=$(cmd appops get --user 0 ").append(p).append(" WAKE_LOCK 2>/dev/null | tr '\\n' '~')\"");
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        esc.append("; echo \"RANYU=$(cmd appops get --uid ").append(p)
+                           .append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"");
+                    }
+                    String out2 = shWrite(esc.toString(), 25000);
                     if (out2 != null) {
+                        escOut = out2;
+                        String b2 = extractKvLine(out2, "BUCKET=");
+                        if (!b2.isEmpty()) bucketVal = b2;
                         rbgVal = extractKvLine(out2, "RBG=");
                         ranyVal = extractKvLine(out2, "RANY=");
+                        String ranyuVal = extractKvLine(out2, "RANYU=");
+                        if (!ranyuVal.isEmpty()) {
+                            ranyVal = ranyVal.isEmpty() ? ranyuVal : (ranyVal + "~" + ranyuVal);
+                        }
+                        sfgVal = extractKvLine(out2, "SFG=");
+                        wlVal = extractKvLine(out2, "WL=");
+                        bucketOk = isRestrictedBucket(bucketVal);
                         rbgOk = isAppOpMode(rbgVal, "ignore");
                         ranyOk = isAppOpMode(ranyVal, "ignore");
+                        sfgOk = isAppOpMode(sfgVal, "ignore");
+                        wlOk = isAppOpMode(wlVal, "ignore");
                     }
                 }
-                boolean ok = rbgOk || ranyOk || sfgOk || wlOk || bucketOk || removed;
-                Log.i(TAG, "限制结果 pkg=" + p + " ok=" + ok + " bucket=" + bucketVal
+                // 🔴 严禁把「仅移出电池白名单（removed）」算作限制成功：
+                //    若 5 项限制均未生效，紧接着 listJson -> getRestricted() 核验必判失效并清除记录，
+                //    表现为「提示限制成功，刷新后依然不在已限制列表」。
+                boolean ok = rbgOk || ranyOk || sfgOk || wlOk || bucketOk;
+                if (removed) rememberWhitelistRemoved(p);
+                String diagLine = "限制结果 pkg=" + p + " ok=" + ok + " chan=" + currentChannelName()
+                        + " bucket=" + bucketVal
                         + " rbg=" + rbgOk + " rany=" + ranyOk + " sfg=" + sfgOk + " wl=" + wlOk
-                        + " rmWl=" + removed + " rawRbg=" + logClip(rbgVal, 32)
-                        + " rawRany=" + logClip(ranyVal, 32));
+                        + " rmWl=" + removed + " rawRbg=" + logClip(rbgVal, 40)
+                        + " rawRany=" + logClip(ranyVal, 40)
+                        + " rawSfg=" + logClip(sfgVal, 32)
+                        + " rawWl=" + logClip(wlVal, 32)
+                        + (ok ? "" : " rawErr=" + logClip(escOut.isEmpty() ? out : escOut, 160));
+                opDiag(diagLine);
+                if (ok) Log.i(TAG, diagLine); else Log.w(TAG, diagLine);
                 if (ok) {
                     rememberTrackedRestricted(p);
                     markRestricted(p, true);
@@ -4457,25 +4622,41 @@ public class AdbService {
                 return ok;
             }
             if ("unrestrict".equals(action)) {
-                // 解限必须把限制时设的全撤回（含 Android 10+ 可能触发的 --uid 兜底），
+                // 解限必须把限制时设的全撤回（含 Android 10+ 可能触发的 --user 0 / --uid 兜底），
                 // 否则会出现「界面已解除，但应用还是启动不了前台服务 / 还是拿不到唤醒锁」的怪状态。
                 // START_FOREGROUND 和 WAKE_LOCK 用 default（恢复系统默认）而不是 allow，
                 // 避免把本来就被系统限制的应用改成完全放行。
-                String uidReset = android.os.Build.VERSION.SDK_INT >= 29
-                        ? "; cmd appops set --uid " + p + " RUN_ANY_IN_BACKGROUND default 2>&1"
-                          + "; cmd appops set --uid " + p + " RUN_IN_BACKGROUND default 2>&1"
-                        : "";
-                String out = shWrite("am set-standby-bucket " + p + " active 2>&1"
-                        + "; cmd appops set " + p + " RUN_ANY_IN_BACKGROUND allow 2>&1"
-                        + "; cmd appops set " + p + " START_FOREGROUND default 2>&1"
-                        + "; cmd appops set " + p + " WAKE_LOCK default 2>&1"
-                        + "; cmd appops set " + p + " RUN_IN_BACKGROUND allow 2>&1"
-                        + uidReset
-                        + "; echo \"BUCKET=$(am get-standby-bucket " + p + " 2>/dev/null | head -1)\""
-                        + "; echo \"RBG=$(cmd appops get " + p + " RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"RANY=$(cmd appops get " + p + " RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"SFG=$(cmd appops get " + p + " START_FOREGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"WL=$(cmd appops get " + p + " WAKE_LOCK 2>/dev/null | tr '\\n' '~')\"", 30000);
+                int pkgUid = resolvePkgUid(p);
+                StringBuilder reset = new StringBuilder();
+                reset.append("am set-standby-bucket ").append(p).append(" active 2>&1");
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    reset.append("; am set-standby-bucket --user 0 ").append(p).append(" active 2>&1");
+                }
+                reset.append("; cmd appops set --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND allow 2>&1")
+                     .append("; cmd appops set --user 0 ").append(p).append(" START_FOREGROUND default 2>&1")
+                     .append("; cmd appops set --user 0 ").append(p).append(" WAKE_LOCK default 2>&1")
+                     .append("; cmd appops set --user 0 ").append(p).append(" RUN_IN_BACKGROUND allow 2>&1");
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    reset.append("; cmd appops set --uid ").append(p).append(" RUN_ANY_IN_BACKGROUND default 2>&1")
+                         .append("; cmd appops set --uid ").append(p).append(" RUN_IN_BACKGROUND default 2>&1")
+                         .append("; cmd appops set --uid ").append(p).append(" START_FOREGROUND default 2>&1")
+                         .append("; cmd appops set --uid ").append(p).append(" WAKE_LOCK default 2>&1");
+                    if (pkgUid > 0) {
+                        reset.append("; cmd appops set --uid ").append(pkgUid).append(" RUN_ANY_IN_BACKGROUND default 2>&1")
+                             .append("; cmd appops set --uid ").append(pkgUid).append(" START_FOREGROUND default 2>&1")
+                             .append("; cmd appops set --uid ").append(pkgUid).append(" WAKE_LOCK default 2>&1");
+                    }
+                }
+                reset.append("; echo \"BUCKET=$(am get-standby-bucket ").append(p).append(" 2>/dev/null | head -1)\"")
+                     .append("; echo \"RBG=$(cmd appops get --user 0 ").append(p).append(" RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"")
+                     .append("; echo \"RANY=$(cmd appops get --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"")
+                     .append("; echo \"SFG=$(cmd appops get --user 0 ").append(p).append(" START_FOREGROUND 2>/dev/null | tr '\\n' '~')\"")
+                     .append("; echo \"WL=$(cmd appops get --user 0 ").append(p).append(" WAKE_LOCK 2>/dev/null | tr '\\n' '~')\"");
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    reset.append("; echo \"RANYU=$(cmd appops get --uid ").append(p)
+                         .append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"");
+                }
+                String out = shWrite(reset.toString(), 30000);
                 // 白名单只在「当初是我们踢出去的」时候才加回去 —— 否则会把
                 // 用户从没设过「无限制」的应用也塞进白名单，变成反向的过度放行。
                 // 放最后做：加白名单会立刻把分组写成 EXEMPTED(5)，盖掉前面的 active。
@@ -4487,16 +4668,23 @@ public class AdbService {
                 String bucketVal = extractKvLine(out, "BUCKET=");
                 String rbgVal = extractKvLine(out, "RBG=");
                 String ranyVal = extractKvLine(out, "RANY=");
+                String ranyuVal = extractKvLine(out, "RANYU=");
+                if (!ranyuVal.isEmpty()) {
+                    ranyVal = ranyVal.isEmpty() ? ranyuVal : (ranyVal + "~" + ranyuVal);
+                }
                 String sfgVal = extractKvLine(out, "SFG=");
                 String wlVal = extractKvLine(out, "WL=");
                 boolean stillIgnored = isAppOpMode(rbgVal, "ignore")
                         || isAppOpMode(ranyVal, "ignore")
                         || isAppOpMode(sfgVal, "ignore")
                         || isAppOpMode(wlVal, "ignore")
-                        || "45".equals(bucketVal);
+                        || isRestrictedBucket(bucketVal);
                 boolean ok = !stillIgnored;
-                Log.i(TAG, "解限结果 pkg=" + p + " ok=" + ok + " bucket=" + bucketVal
-                        + " rawRbg=" + logClip(rbgVal, 32) + " rawRany=" + logClip(ranyVal, 32));
+                String diagLine = "解限结果 pkg=" + p + " ok=" + ok + " chan=" + currentChannelName()
+                        + " bucket=" + bucketVal
+                        + " rawRbg=" + logClip(rbgVal, 32) + " rawRany=" + logClip(ranyVal, 32);
+                opDiag(diagLine);
+                if (ok) Log.i(TAG, diagLine); else Log.w(TAG, diagLine);
                 if (ok) {
                     forgetTrackedRestricted(p);
                     markRestricted(p, false);
@@ -4640,13 +4828,13 @@ public class AdbService {
             int ep = restrictEpoch;
             StringBuilder q = new StringBuilder("printf '%s\\n'");
             for (String p : restr) q.append(' ').append(p);
-            q.append(" | xargs -P 4 -n 1 sh -c '[ \"$(am get-standby-bucket $0 2>/dev/null)\" != \"45\" ] && echo $0' 2>&1");
+            q.append(" | xargs -P 4 -n 1 sh -c 'b=$(am get-standby-bucket $0 2>/dev/null | head -1); [ \"$b\" != \"45\" ] && [ \"$b\" != \"RESTRICTED\" ] && echo $0' 2>&1");
             // 走重查询专用连接：这条 6~15 秒，不能占普通连接、也不能占 PTY
             String out = shSlow(q.toString(), 30000);
             if (out.contains("xargs:") || out.contains("unknown option")) {
                 StringBuilder q2 = new StringBuilder("for p in");
                 for (String p : restr) q2.append(' ').append(p);
-                q2.append("; do [ \"$(am get-standby-bucket $p 2>/dev/null)\" != \"45\" ] && echo $p; done");
+                q2.append("; do b=$(am get-standby-bucket $p 2>/dev/null | head -1); [ \"$b\" != \"45\" ] && [ \"$b\" != \"RESTRICTED\" ] && echo $p; done");
                 out = shSlow(q2.toString(), 30000);
             }
             Set<String> need = new HashSet<String>();

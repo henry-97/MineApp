@@ -514,7 +514,23 @@ public class LogShareProvider extends ContentProvider {
                         .append(" pinKeepSec=").append(ArchiveShortcut.getKeepAliveSec(ctx))
                         .append('\n');
             } catch (Throwable ignored) { }
-            sb.append("\n========== App Logcat (Own UID, Last 1500 Lines) ==========\n");
+            sb.append("\n========== AdbService Op/Restrict Ring (Last 100) ==========\n");
+            String opRing = AdbService.opDiagTail();
+            if (opRing.isEmpty()) {
+                sb.append("(empty)\n");
+            } else {
+                sb.append(opRing);
+                if (!opRing.endsWith("\n")) sb.append('\n');
+            }
+            sb.append("\n========== App Logcat (MineApp Tags, Last 400 Lines) ==========\n");
+            String tagLog = readMineAppTagLogcat();
+            if (tagLog.isEmpty()) {
+                sb.append("(empty)\n");
+            } else {
+                sb.append(tagLog);
+                if (!tagLog.endsWith("\n")) sb.append('\n');
+            }
+            sb.append("\n========== App Logcat (Own UID, Noise-Filtered) ==========\n");
 
             String logcat = readOwnLogcat();
             if (logcat.isEmpty()) {
@@ -607,23 +623,68 @@ public class LogShareProvider extends ContentProvider {
         }
     }
 
-    /** 离线无需 ADB：Android logd 允许应用直接读取自身 UID 的日志缓冲（含上次崩溃栈）。 */
-    private static String readOwnLogcat() {
+    /** 仅提取本应用自身核心 Tag 的日志，免疫厂商 libc/GC 高频刷屏挤出关键诊断行。 */
+    private static String readMineAppTagLogcat() {
         Process p = null;
         try {
             p = Runtime.getRuntime().exec(new String[] {
-                "logcat", "-d", "-v", "threadtime", "-t", "1500"
+                "logcat", "-d", "-v", "threadtime", "-t", "400",
+                "-s", "AdbService:V", "Bridge:V", "ShizukuShell:V", "RootShell:V",
+                "MineAppA11y:V", "AdbAutoRecover:V", "MineAppPty:V",
+                "KeepAlive:W", "ScreenOffCleaner:V", "ArchiveShortcut:V",
+                "AndroidRuntime:E"
             });
             BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
-            StringBuilder sb = new StringBuilder(16384);
+            StringBuilder sb = new StringBuilder(8192);
             String line;
             while ((line = br.readLine()) != null) {
-                if (sb.length() + line.length() + 1 > MAX_LOG_CHARS) {
-                    sb.delete(0, Math.min(sb.length(), 64 * 1024));
+                if (sb.length() + line.length() + 1 > MAX_LOG_CHARS / 2) {
+                    sb.delete(0, Math.min(sb.length(), 32 * 1024));
                 }
                 sb.append(line).append('\n');
             }
             br.close();
+            return sb.toString();
+        } catch (Throwable t) {
+            return "(tag logcat unavailable: " + t + ")\n";
+        } finally {
+            if (p != null) {
+                try { p.destroy(); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    /** 离线无需 ADB：Android logd 允许应用直接读取自身 UID 的日志缓冲（过滤高频 ROM 刷屏噪音）。 */
+    private static String readOwnLogcat() {
+        Process p = null;
+        try {
+            p = Runtime.getRuntime().exec(new String[] {
+                "logcat", "-d", "-v", "threadtime", "-t", "4000"
+            });
+            BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+            java.util.ArrayDeque<String> kept = new java.util.ArrayDeque<String>(1200);
+            int droppedSpam = 0;
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.contains("vendor.gpp.frc.enable")
+                        || line.contains("updateVmProcessStateForGc")) {
+                    droppedSpam++;
+                    continue;
+                }
+                kept.addLast(line);
+                if (kept.size() > 1200) kept.removeFirst();
+            }
+            br.close();
+            StringBuilder sb = new StringBuilder(16384);
+            if (droppedSpam > 0) {
+                sb.append("(filtered ").append(droppedSpam).append(" repetitive ROM spam lines)\n");
+            }
+            for (String s : kept) {
+                if (sb.length() + s.length() + 1 > MAX_LOG_CHARS) {
+                    sb.delete(0, Math.min(sb.length(), 64 * 1024));
+                }
+                sb.append(s).append('\n');
+            }
             return sb.toString();
         } catch (Throwable t) {
             return "(logcat unavailable: " + t + ")\n";

@@ -4901,11 +4901,11 @@ function finishLoad(){
   refreshing = false;
 }
 
-function load(force){
+function load(force, mustRefresh){
   if (loadBusy){
     // 同时到达的 onResume / visibilitychange 属于同一轮自动刷新：
-    // 直接合并，不把已经快返回的请求作废重跑。
-    if (force && Date.now() - loadStartedAt >= 800){
+    // 直接合并；但刚执行完限制/归档等写操作（mustRefresh=true）绝不能被吞掉。
+    if (mustRefresh || (force && Date.now() - loadStartedAt >= 800)){
       loadQueued = true;
     }
     return;
@@ -5745,20 +5745,48 @@ function run(url, pkgs, word){
       busy = false; setBusy(false);
       // 操作成功的应用自动取消勾选，避免「已选」计数残留
       var failed = d.fail || [];
+      var okSet = new Set();
       for (var i = 0; i < pkgs.length; i++){
-        if (failed.indexOf(pkgs[i]) < 0) keep.delete(pkgs[i]);
+        if (failed.indexOf(pkgs[i]) < 0){
+          keep.delete(pkgs[i]);
+          okSet.add(pkgs[i]);
+        }
       }
       saveKeep();
       if (d.adb_ok === false){
         // 真实原因是调试通道断了，不能报成「失败 N 个」
         toast(T('tAdbNoRun'));
-        load(true);
+        load(true, true);
         return;
+      }
+      // 仅对后端已真实回读确认成功的包做 0ms 即时视图更新，避免全量刷新（4–13s）期间
+      // 界面仍停留在「正常」导致用户误判「提示成功但未加入」；随后仍由 load(true, true) 对齐真值。
+      if (okSet.size > 0 && apps.length){
+        var changed = false;
+        for (var j = 0; j < apps.length; j++){
+          var it = apps[j];
+          if (!it || !okSet.has(it.pkg)) continue;
+          if (url === '/api/restrict'){ it.restricted = true; changed = true; }
+          else if (url === '/api/unrestrict'){ it.restricted = false; changed = true; }
+          else if (url === '/api/freeze'){ it.frozen = true; changed = true; }
+          else if (url === '/api/unfreeze'){ it.frozen = false; it.suspended = false; changed = true; }
+        }
+        if (changed){
+          var fCnt = 0, rCnt = 0;
+          for (var k = 0; k < apps.length; k++){
+            if (apps[k].frozen) fCnt++;
+            if (apps[k].restricted) rCnt++;
+          }
+          lastFrozen = fCnt;
+          lastRestricted = rCnt;
+          updateStat();
+          render();
+        }
       }
       var msg = T2('tDone', {w: word, ok: d.ok});
       if (d.fail && d.fail.length) msg += T2('tDoneFail', {n: d.fail.length});
       toast(msg);
-      load(true);
+      load(true, true);
     })
     .catch(function(e){
       busy = false; setBusy(false);
