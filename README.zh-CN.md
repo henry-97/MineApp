@@ -16,20 +16,18 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-7.0.2-0F6E56">
-  <img alt="APK" src="https://img.shields.io/badge/APK-253%20KB-0F6E56">
-  <img alt="minSdk" src="https://img.shields.io/badge/minSdk-24-0F6E56">
-  <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
-  <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-0F6E56">
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.0.6"><img alt="v7.0.6 APKs under 300 KiB" src="https://img.shields.io/badge/v7.0.6%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
+  <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
+  <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="https://www.mineapp.download/"><b>官网直链下载 · App介绍 · 说明 · 更新日志（连击六个六有限时彩蛋）</b></a>
+  <a href="https://www.mineapp.download/"><b>官网与使用说明</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>下载 APK</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">视频教程</a>
 </p>
 
-> **Mine App（中文名「应用管理器」）是一款专让卡顿安卓设备焕发活力的纯净应用管理器。**
+> **Mine App（应用管理器）可以限制后台活动、归档闲置应用，支持 Android 7.0 及以上系统。** 经典版无需 Root 或 Shizuku。
 >
-> - **真·零依赖、极致轻量**：不引入 AndroidX 等任何第三方库，只用系统 API 与纯 Java RFC 8446 TLS 1.3 —— **经典版仅 253 KB（多通道版 261 KB），0 个原生 `.so` 库、仅 21 个 APK 条目**，支持 **Android 7.0（API 24）至 Android 17 与 HyperOS 4**，含本地数据总计不足 10 MB。构建侧不依赖 Gradle，使用侧无需 Root，也无需常驻 Shizuku。
+> - **安装包小。** [v7.0.6](https://github.com/henry-97/MineApp/releases/tag/v7.0.6) 经典版为 **257.2 KiB**，多通道版为 **269.2 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
 > - **免电脑无线配对 · 重启自恢复加固**：Android 11+ 可在手机本机约 6–7 秒自动完成无线调试配对并接管本地 `5555` 通道；开启「重启自恢复 ADB」（7.0 新增可信 BSSID 白名单兜底）后，手机重启连上常用 Wi-Fi 即可自动拉回通道，户外无网时静默等待零耗电。
 > - **重启不丢限制**：**一次限制，永久生效**。归档与限制都写在系统状态里，**手机重启后依然生效**，不需要重新设置；哪怕未启用重启自恢复，已经限制、归档的应用也不会放开。
 > - **增效提速·低打扰**：跨系统 **四级自动升级归档（L1–L4）** + **桌面建标**（支持 **建标亮屏保活** 与 **息屏后清理内存**）、三层深度后台限制与原生墓碑开关；**动态零事件无障碍**平时 `99.9%` 时间零屏幕事件订阅、不刷隐私记录；读内存与实时功率均走系统 API 不跑 shell，熄屏自动降频，后台 45 秒内零次 shell 调用。
@@ -56,8 +54,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 **从此电脑彻底退场** —— L1–L4 四级归档、桌面建标、息屏清理、深度限制、墓碑开关、AOT 预编译、本地直装 APK 与性能档位，全部在手机屏幕上点几下完成。
 即便重启后暂未连入 Wi-Fi 或未启用重启自恢复，所有已设限制与归档依然永久有效，只是暂不能刷新应用列表。
 
-**装一个 App，就这一件事。** 经典版仅 **253 KB**（多通道版 **261 KB**），零第三方依赖、0 原生 `.so`：不装 Shizuku、不装冰箱、
-不装黑洞，没有第三方守护进程，不申请多余权限 —— 只有一个常驻通知栏服务，用来显示电池和内存。
+经典版可以独立完成这些操作。常驻通知栏会显示电池和内存使用情况。
 
 <p align="center">
   <img src="docs/main.jpg" width="320" alt="主界面">
@@ -97,7 +94,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | 依赖 Shizuku | **否 ✓** | 否 | 是 | 是 |
 | 自带 ADB 客户端 | **是（含纯 Java 无线配对） ✓** | — | 否（走 Shizuku） | 否（走 Shizuku） |
 | 需要常驻后台服务 | **仅通知栏 ✓** | 否 | 是（Shizuku 常驻） | 是（Shizuku 常驻） |
-| APK 体积 | **253 KB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
+| APK 体积 | **257.2 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
 | 批量冻结 / 解冻 | **支持** | — | 支持 | 支持 |
 | 桌面建标 + 自动回档 | **支持 ✓** | — | 部分支持 | 部分支持 |
 | 冻结后重启仍有效 | **是（支持重启自恢复通道） ✓** | 否 | 是 | 是 |
@@ -113,11 +110,20 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 ## 项目采用与维护
 
-- **GitHub Releases 累计下载 9,000+ 次**，不含官网直链下载。
-- **250+ GitHub Stars，270+ 次提交。**
-- **持续维护**：频繁发布、真实设备测试与社区支持。
-- **免费开源**，采用 GPL-3.0 协议。
-- **面向资源受限 Android 设备**，目标是提升可用性与延长使用寿命。
+截至 2026 年 12 月 25 日，Mine App 收到 **400 个 Star**，[GitHub 上的 139 个版本](https://github.com/henry-97/MineApp/releases)累计有 **13,139 次 APK 下载**。下载次数包含更新和重复下载，不含官网直链下载。
+
+[Henry](https://github.com/henry-97) 负责维护经典版和多通道版。截至 [v7.0.6](https://github.com/henry-97/MineApp/commits/1343935d1e20cf44b574cdb079270131d5cb1f8d/)，主分支已有 276 次提交，11 个公开 Issue 均已收到维护者回复。
+
+| 社区反馈 | 版本改进 |
+|---|---|
+| [让旧手机也能使用 Mine App（#12）](https://github.com/henry-97/MineApp/issues/12) | [v6.7.6](https://github.com/henry-97/MineApp/releases/tag/v6.7.6) 将最低 Android API 级别从 26 降到 24，并修复了旧版 WebView 的显示问题。 |
+| [自定义 ADB 端口（#1）](https://github.com/henry-97/MineApp/issues/1#issuecomment-6537416510) | [v3.8.2](https://github.com/henry-97/MineApp/releases/tag/v3.8.2) 增加端口设置，并在本机保存用户的选择。 |
+
+## 参与贡献
+
+欢迎用中文或英文[反馈问题或提出建议](https://github.com/henry-97/MineApp/issues)。遇到兼容性问题，请注明设备型号、Android 和 ROM 版本、Mine App 版本号、所用版本（经典版或多通道版）及复现步骤。发布日志和截图前请隐去个人信息。
+
+欢迎通过 [Pull Request](https://github.com/henry-97/MineApp/pulls) 贡献代码、翻译和文档。每次尽量围绕一个问题改动，附上相关 Issue 链接（如有），并说明验证方法和结果。涉及两个版本时，请注明实际测试了哪些版本。
 
 ## 功能
 
@@ -126,6 +132,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | **本机无线自动配对 & 重启自恢复加固**（6.0–7.0） | Android 11+ 内置纯 Java RFC 8446 TLS 1.3 配对（64–101 ms，0 原生 `.so`），手机内约 6–7 秒自动配对并切到持久 `127.0.0.1:5555`；开启「重启自恢复 ADB」后重启连 Wi-Fi 自动拉回通道，7.0 新增可信无线调试 BSSID 本地白名单与 10 秒短窗口五重安全门禁兜底（解决 Android 11/12 及部分 OEM 重启丢信任反复弹窗，硬拒 USB/RSA 弹窗） |
 | **防变砖红线、10 万+ 查询库 & 独家反馈**（6.1–6.5.1） | 内置本机桌面/输入法运行时保护 + 跨 ROM 防变砖红线（离线生效），并可按需下载公开识别库（105,096 款应用，SHA-256 校验，零遥测）；**下载后本地只保留本机已安装的应用，其余规则一概不保存，绝不白白占用存储**；内置「独家反馈机制」（`ExclusiveClient`，Keystore P-256 签名按包查询，人工核验持续更新），并原生适配 Android 7–17 系统返回手势 |
 | **实时电池功率 & 耗电排行**（6.1–7.0.2） | 原生 `BatteryManager` 直读实时功率（0 shell，熄屏跳过零开销，7.0.2 新增跨厂商 `µA/mA` 物理自校准兼容 ColorOS/三星等内核），温度后常显 `充电 x.xW` / `x.xW`，通知栏精简为 `功率` / `充电`；电池详情弹窗支持 0.6 秒按需查看应用耗电排行及持久化手动电池设计容量校准 |
+| **功率估算与列表显示**（7.0.4–7.0.5） | 可按应用的估算功率（W）排序。默认排序下，「已归档」和「已限制」两组可分别展开。长应用名显示不全时，可在「设置 → 规则与权限」中关闭「展示标签」，安全检查仍然生效。 |
 | **AppOps 权限开关 & 调用时间轴**（6.1） | 列表行内点击「权限」可按需微调 5 项后台/唤醒开关并审计 6 项敏感权限近期记录；「规则与权限 → 权限」页签按需读取 `dumpsys appops` 生成全机调用/拦截时间轴（零后台监听） |
 | **跨系统四级自动升级归档（`L1 → L2 → L3 → L4`）**（6.7+） | 不写死任何系统/厂商版本号，按真实结果自动逐级升级：**L1** 全应用 `pm disable-user --user 0`（保留数据与 APK）；fail-closed 仅系统应用 **L2** `pm uninstall --user 0`；fail-closed 仅系统应用 **L3** 通过内嵌 `BinderUninstaller` + `app_process` 直调 Binder `IPackageManager.deletePackageVersioned`（绕过 HyperOS 4 等厂商 CLI 拦截，支持 `cmd package install-existing` 还原）；以及全应用无损兜底 **L4** `am force-stop` + `cmd package suspend --user 0`（「已暂停」徽章，一键 `unsuspend` 还原） |
 | **桌面建标 & 建标亮屏保活**（6.0–7.0.1） | 给归档应用在桌面建带小锁头的快捷方式，点开即解冻并启动；退回桌面或锁屏后默认 30 秒自动重新归档（支持 1 秒–6 小时）。7.0.1 在性能调优新增 **「建标亮屏保活」**（默认关闭）：开启后亮屏期间不倒计时、始终保活（零前台轮询、无障碍零事件），直到息屏后才通过非精确单次闹钟开始倒计时归档，提前亮屏即刻撤销 |
@@ -211,7 +218,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 <p align="center">
   <sub>支持多种自定义图标：内置 6 套（方块 / 四叶草 × 墨绿 / 金 / 黑），名称与图标都能在设置里随时切换；默认只显示前 3 套，点「展开」看全部。<br>
-  后续会持续增加，也欢迎在开源社区 PR 贡献版权合规的图标。</sub>
+  如果想贡献新图标，请在 PR 中注明图标来源与授权许可。</sub>
 </p>
 
 ## 官网与直链下载
@@ -234,8 +241,8 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（首选推荐）** | `com.henry.appmanager`<br>`MineApp-7.0.2.apk` | 纯无线 ADB / 本地 ADB 通道，无任何外部依赖；**授权保持经过反复压力测试，运行最稳定**，重启不丢限制，且**安装包体积最小（253 KB）** | **绝大多数用户（默认首选）**，追求省心耐用与极致轻量 |
-| **多通道版（独立兼容版）** | `com.henry.appmanager.multi`<br>`MineApp-7.0.2-multi.apk` | 作为独立兼容版本发布：在完整保留无线 ADB 通道的同时，额外兼容 **Shizuku 授权** 与 **Root 授权**（**265 KB**） | 已 Root 或日常习惯使用 Shizuku 授权的用户，可按各自习惯灵活切换 |
+| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.0.6.apk` | 支持无线或本地 ADB，**257.2 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
+| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.0.6-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**269.2 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。
@@ -257,7 +264,7 @@ App 连的是**本机 5555 端口的 adbd**（同时也支持自定义其他端�
 > **遇到无障碍变灰 /「系统已拒绝向此应用授予访问权限」？**（常见于联想 ZUI、Pixel、一加、三星等 Android 13–15+ 侧载安装）
 > 这是 Android 13+ 原生「受限设置」保护，并非软件故障，30 秒即可解封：先在无障碍页点一下灰掉的「MineApp无障碍」触发一次拒绝弹窗 → 打开 **系统设置 → 应用管理 → 应用管理器（MineApp）** → 点右上角 `⋮`（**Android 15+ 移至页面最底部**）→ 打开 **「允许受限设置」** → 返回无障碍页即可正常启用。
 
-> **架构说明：纯 Java TLS 1.3 本机无线配对与极致体积控制** —— 早期版本曾因原生 TLS 库体积过大（wolfSSL `libpairtls.so` 达 554 KB）而搁置本机直连方案。6.0 起改用纯 Java + Android 原生 Conscrypt 实现了 RFC 8446 TLS 1.3 握手与 RFC 5705 密钥导出（`PairTls.java`，实机仅 **64–101 ms**、**0 原生 `.so`**），当时将 6.0 经典版压缩至 181 KB；即使在 6.x–7.0.1 陆续扩充至 Android 7.0+ 兼容、四级 L1–L4 归档、独家反馈、APK 分享/直装、列表备份恢复与息屏清理后，经典版整包依然稳稳控制在 **253 KB**。
+> **架构说明：纯 Java TLS 1.3 本机无线配对与极致体积控制** —— 早期版本曾因原生 TLS 库体积过大（wolfSSL `libpairtls.so` 达 554 KB）而搁置本机直连方案。6.0 起改用纯 Java + Android 原生 Conscrypt 实现了 RFC 8446 TLS 1.3 握手与 RFC 5705 密钥导出（`PairTls.java`，实机仅 **64–101 ms**、**0 原生 `.so`**），当时将 6.0 经典版压缩至 181 KB。安装包的最新大小见[历史版本](https://github.com/henry-97/MineApp/releases)。
 
 #### 经典兼容授权路径（电脑授权 · Android 7–10 或不便开无障碍）
 
@@ -533,6 +540,8 @@ MineApp/
 
 如果这个项目帮到了你，可以请我喝杯咖啡。**完全自愿，不影响任何功能。**
 
+[官网赞助页](https://www.mineapp.download/sponsor.html)汇总了所有支持方式。自 v7.0.6 起，点击设置页的「打赏」即可打开该页面。
+
 **推荐渠道：[GitHub Sponsors](https://github.com/sponsors/henry-97)** —— 按月或一次性都行，
 支持记录公开、也方便我致谢。
 
@@ -551,7 +560,7 @@ MineApp/
   </table>
 </div>
 
-也欢迎提 Issue 和 PR，那同样是很实在的支持。
+反馈兼容性问题、改进翻译，也能帮助项目持续维护。
 
 ## 开源协议
 

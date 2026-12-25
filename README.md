@@ -16,20 +16,18 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-7.0.2-0F6E56">
-  <img alt="APK" src="https://img.shields.io/badge/APK-253%20KB-0F6E56">
-  <img alt="minSdk" src="https://img.shields.io/badge/minSdk-24-0F6E56">
-  <img alt="targetSdk" src="https://img.shields.io/badge/targetSdk-35-0F6E56">
-  <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0-0F6E56">
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.0.6"><img alt="v7.0.6 APKs under 300 KiB" src="https://img.shields.io/badge/v7.0.6%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
+  <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
+  <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="https://www.mineapp.download/"><b>Official Direct Download · Intro · Docs · Changelog (hit 6 six times for an easter egg)</b></a>
+  <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">Video guide (Chinese)</a>
 </p>
 
-> **Mine App is a featherweight Android app manager that brings sluggish devices back to life — without root or heavy frameworks.**
+> **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Zero Bloat, Zero Dependencies**: No third-party libraries whatsoever — AndroidX included. Built purely on platform APIs and a pure-Java RFC 8446 TLS 1.3 client: **253 KB Classic Edition (261 KB Multi-Channel), 0 native `.so` libraries, 21 APK entries**, supporting **Android 7.0 (API 24) through Android 17 & HyperOS 4** with under 10 MB total on-device footprint. No Gradle on the build side, no root, no resident Shizuku.
+> - **Small downloads.** In [v7.0.6](https://github.com/henry-97/MineApp/releases/tag/v7.0.6), Classic is **257.2 KiB** and Multi-Channel is **269.2 KiB**. Both use platform APIs and ship without native `.so` libraries.
 > - **Zero-PC Wireless Auto-Pairing & Hardened Boot Auto-Recover**: On Android 11+, Mine App pairs Wireless debugging right on the phone in ~6–7 seconds and promotes it to a persistent local `127.0.0.1:5555` channel. Enable **Boot Auto-Recover** (with trusted-BSSID reboot hardening in 7.0) and the channel restores automatically (~2 s) once Wi-Fi connects after a reboot, with zero idle drain outdoors.
 > - **Restrictions survive a reboot**: **set it once, and it's permanent**. Archive and restrict are written into system state, so they **stay in effect after the phone reboots** — even if ADB has not reconnected yet.
 > - **Faster, Lighter & Quieter**: Pair the OS-agnostic **4-tier L1–L4 Archive engine** + **Home-Screen Archive Shortcuts** (with opt-in **Pin screen-on keep-alive** and **Clean memory after screen off**), 3-step deep Restrictions, and a rootless **Cached Apps Freezer** toggle. **Dynamic Zero-Event Accessibility** stays at `eventTypes = 0` 99.9% of the time (no privacy-log spam); RAM & live power polling use system APIs with zero shell forks in 45 s background tests.
@@ -55,7 +53,7 @@ The app ships a minimal ADB client (with shell v2 transport), authenticates with
 
 **After that the PC is completely out of the picture** — 4-tier L1–L4 archiving, home-screen archive shortcuts, deep restrictions, Cached Apps Freezer toggle, screen-off memory cleanup, AOT compilation, local APK install, and performance profiles all happen on the phone. Even before re-connecting after a reboot, every archive and restriction remains active in Android system state.
 
-**One app, and that is the whole setup.** Just **253 KB** for Classic Edition (**261 KB** for Multi-Channel) with zero third-party dependencies and zero native `.so` libraries: no Shizuku, no Ice Box, no Hail, no third-party daemon — just one ongoing notification showing battery and memory.
+The Classic edition handles these tasks on its own. Its ongoing notification shows battery and memory use.
 
 <p align="center">
   <img src="docs/main-en.jpg" width="320" alt="Main screen">
@@ -107,7 +105,7 @@ screen off.**
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **253 KB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **257.2 KiB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -123,13 +121,22 @@ screen off.**
 > The Ice Box / Hail columns are based on their public documentation and common usage;
 > refer to their own docs for details.
 
-## Project Adoption & Maintenance
+## Project adoption and maintenance
 
-- **9,000+ cumulative downloads via GitHub Releases**, excluding direct downloads from the official website.
-- **250+ GitHub stars and 270+ commits.**
-- **Actively maintained** with frequent releases, real-device testing, and community support.
-- **Free and open-source** under the GPL-3.0 license.
-- **Designed to improve the usability and longevity of resource-constrained Android devices.**
+As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads** across [139 GitHub releases](https://github.com/henry-97/MineApp/releases). The count includes updates and repeat downloads. It excludes downloads from the project website.
+
+[Henry](https://github.com/henry-97) maintains both editions. At the [v7.0.6 snapshot](https://github.com/henry-97/MineApp/commits/1343935d1e20cf44b574cdb079270131d5cb1f8d/), the project had 276 commits and the maintainer had replied to all 11 public issues.
+
+| Community request | What shipped |
+|---|---|
+| [Support older phones (#12)](https://github.com/henry-97/MineApp/issues/12) | [v6.7.6](https://github.com/henry-97/MineApp/releases/tag/v6.7.6) lowered the minimum Android API level from 26 to 24 and fixed rendering on older WebViews. |
+| [Choose a custom ADB port (#1)](https://github.com/henry-97/MineApp/issues/1#issuecomment-6537416510) | [v3.8.2](https://github.com/henry-97/MineApp/releases/tag/v3.8.2) added a port setting that Mine App remembers on the device. |
+
+## Contributing
+
+[Report a bug or suggest a feature](https://github.com/henry-97/MineApp/issues) in English or Chinese. For compatibility reports, include the device model, Android and ROM versions, Mine App version and edition, and steps to reproduce. Redact personal details from logs and screenshots.
+
+[Pull requests](https://github.com/henry-97/MineApp/pulls) are welcome for code, translations and documentation. Keep each change focused, link the relevant issue if one exists, and describe what you tested. For changes affecting both editions, state which ones you checked.
 
 ## Features
 
@@ -138,6 +145,7 @@ screen off.**
 | **On-device wireless pairing & Boot Auto-Recover** (6.0–7.0) | Pure-Java RFC 8446 TLS 1.3 pairing (64–101 ms, 0 `.so`) pairs Android 11+ Wireless debugging in ~6–7 s and promotes to persistent `127.0.0.1:5555`; optional Boot Auto-Recover restores `5555` once Wi-Fi connects after reboot (7.0 adds a strict 5-gate trusted-BSSID allowlist fallback inside a 10 s recovery window for Android 11/12 & OEM ROMs that drop `<wifiAP>` trust, hard-rejecting USB/RSA dialogs) |
 | **Anti-brick redlines, 105k DB & Exclusive Feedback** (6.1–6.5.1) | Built-in live Home/IME guard + cross-ROM anti-brick redlines (offline), plus an optional on-demand public DB (105,096 apps, SHA-256 verified, zero telemetry). **After download, the DB is pruned strictly to packages installed on this device** so un-installed rules waste zero storage. Includes **Exclusive User Feedback** (`ExclusiveClient`, Keystore P-256 signed per-package lookups, human-reviewed community overrides) and full Android 7–17 back-gesture support |
 | **Live battery power & drain ranking** (6.1–7.0.2) | Native `BatteryManager` live power readout (0 shell, skipped when screen is off, with 7.0.2 physics-based `µA/mA` auto-calibration for ColorOS/Oplus/Samsung HALs) shown beside temperature and in the notification (`Power / Chg / Full`); Battery details modal adds a ~0.6 s on-demand per-app power drain ranking and persistent custom design-capacity calibration |
+| **Power estimates and list controls** (7.0.4–7.0.5) | Sort running apps by estimated power in watts. In the default view, expand archived and restricted groups separately. Turn off **Show tags** in Settings → Rules & Perms to make room for long app names. Safety checks stay active. |
 | **AppOps controls & activity timeline** (6.1) | Tap inline **Perms** to toggle 5 background/wake ops and audit recent sensitive access; the **Rules & Perms → Perms** tab reads `dumpsys appops` on demand (~0.6 s, zero background cost) for a newest-first device-wide access/block timeline |
 | **4-tier automatic escalation Archive (`L1 → L2 → L3 → L4`)** (6.7+) | OS-agnostic, outcome-driven escalation without hardcoding ROMs: **L1** `pm disable-user --user 0` (all apps, keeps APK & data); fail-closed system-only **L2** `pm uninstall --user 0`; fail-closed system-only **L3** direct Binder `IPackageManager.deletePackageVersioned` via bundled `BinderUninstaller` + `app_process` (bypasses OEM CLI blocks such as HyperOS 4 on ADB/Shizuku, restorable via `cmd package install-existing`); and **L4** universal non-destructive fallback `am force-stop` + `cmd package suspend --user 0` (`Suspended` badge, one-tap `unsuspend` restore) |
 | **Archive Shortcut & Pin screen-on keep-alive** (6.0–7.0.1) | Pin a lock-badged shortcut for any archived app on your home screen; tap to thaw & launch; auto re-archives after leaving/locking (30 s default, configurable 1 s–6 h). Enable opt-in **Pin screen-on keep-alive** (7.0.1) under Performance Tuning to keep shortcut-launched apps awake while the screen is on (zero foreground polling / `MODE_IDLE`), starting the countdown only after screen off via inexact `AlarmManager.setAndAllowWhileIdle` and cancelling on early wake |
@@ -227,7 +235,7 @@ screen off.**
 <p align="center">
   <sub>Customisable icons: six built-in sets (square / clover × green / gold / black), switchable
   together with the app name from Settings — the first three show by default, "More" reveals the rest.<br>
-  More will be added over time — pull requests with licence-compliant icons are welcome.</sub>
+  To contribute an icon, include its source and licence with your pull request.</sub>
 </p>
 
 ## Official site & direct download
@@ -250,8 +258,8 @@ screen off.**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic Edition (Recommended)** | `com.henry.appmanager`<br>`MineApp-7.0.2.apk` | Pure Wireless ADB / Local ADB with zero external dependencies; **stress-tested authorization stability**, restrictions survive reboots, and **smallest APK footprint (253 KB)** | **Most users (default choice)** looking for maximum stability and minimal size |
-| **Multi-Channel Edition (Compatibility Build)** | `com.henry.appmanager.multi`<br>`MineApp-7.0.2-multi.apk` | Shipped as a dedicated compatibility edition: keeps Wireless ADB while adding **Shizuku** and **Root** authorization support (**265 KB**) | Users who already run **Root** or prefer **Shizuku** and want to stick with their existing workflow |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.0.6.apk` | Wireless or local ADB, **257.2 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.0.6-multi.apk` | All Classic features plus optional Shizuku and root support, **269.2 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).
@@ -275,7 +283,7 @@ On Android 11 and newer, the first screen guides you through on-device wireless 
 > **Accessibility greyed out / "Restricted setting" dialog on Android 13–15+?** (Common on Lenovo ZUI, Pixel, OnePlus, Samsung sideloads)
 > This is Android 13+'s built-in *Restricted Settings* guard for sideloaded APKs and takes 30 seconds to unlock: tap the greyed-out **MineApp Accessibility** item once to trigger the dialog → open **Settings → Apps → App Manager (MineApp)** → tap the top-right `⋮` menu (**or scroll to the bottom on Android 15+**) → enable **Allow restricted settings** → return to Accessibility and turn it on.
 
-> **Architecture Note — Pure-Java TLS 1.3 Wireless Pairing & Lean Footprint**: Earlier versions avoided on-device wireless pairing because a native TLS library (554 KB wolfSSL `libpairtls.so`) would have dominated the APK. In 6.0, Mine App implemented RFC 8446 TLS 1.3 handshake + RFC 5705 key export purely in Java on top of Android's Conscrypt (`PairTls.java`, **64–101 ms**, **0 native `.so`**), initially bringing 6.0 Classic down to 181 KB. Even after expanding in 6.x–7.0.1 to Android 7.0+ compatibility, the 4-tier L1–L4 archive engine, exclusive feedback, APK sharing/install, list backup/restore, and screen-off automation, Classic Edition stays at just **253 KB**.
+> **Architecture Note — Pure-Java TLS 1.3 Wireless Pairing & Lean Footprint**: Earlier versions avoided on-device wireless pairing because a native TLS library (554 KB wolfSSL `libpairtls.so`) would have dominated the APK. In 6.0, Mine App implemented RFC 8446 TLS 1.3 handshake + RFC 5705 key export purely in Java on top of Android's Conscrypt (`PairTls.java`, **64–101 ms**, **0 native `.so`**), initially bringing 6.0 Classic down to 181 KB. See the [release archive](https://github.com/henry-97/MineApp/releases) for current APK sizes.
 
 #### Classic Compatibility Setup Paths (PC Authorization · Android 7–10 or without Accessibility)
 
@@ -432,6 +440,15 @@ Every path can be overridden via environment variables — see the header of `bu
 > official release — uninstall first. Conversely, nobody can ship an update over the official
 > release either. That is exactly what a release key is for.
 
+### Package names and local builds
+
+Both editions share a version number and can be installed side by side. Each edition keeps its own settings and authorizations.
+
+| Edition | Package name | Local build output |
+|---|---|---|
+| Classic | `com.henry.appmanager` | `out/app-manager.apk` |
+| Multi-Channel | `com.henry.appmanager.multi` | `out/app-manager-multi.apk` |
+
 ## Project layout
 
 ```
@@ -550,6 +567,8 @@ Attribution:
 
 If this project helped you, you can buy me a coffee. **Entirely optional — no feature is gated.**
 
+The [sponsorship page](https://www.mineapp.download/sponsor.html) lists all options. Since v7.0.6, the Sponsor button in Settings opens this page.
+
 **Preferred: [GitHub Sponsors](https://github.com/sponsors/henry-97)** — monthly or one-off,
 publicly recorded, and easy for me to thank you properly.
 
@@ -568,7 +587,7 @@ Or scan directly:
   </table>
 </div>
 
-Issues and pull requests are just as welcome — they help a lot too.
+You can also help by reporting compatibility issues or contributing translations.
 
 ## License
 
