@@ -443,7 +443,8 @@ padding:0 11px;min-height:26px;height:26px;border-radius:8px;white-space:nowrap}
 .rules-tabs .rtab.on{background:#0f6e56;color:#fff}
 .rule-card{margin:10px 16px 0;padding:11px 12px;border-radius:12px;background:var(--card);border:0.5px solid var(--line)}
 .rule-top{display:flex;align-items:center;gap:8px}
-.rule-auto{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:9px;padding-top:9px;border-top:0.5px solid var(--line);font-size:13px;color:var(--ink2)}
+.rule-auto{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:9px;padding-top:9px;border-top:0.5px solid var(--line);font-size:12.5px;color:var(--ink2)}
+.rule-auto-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .rule-pane{flex:1;min-height:0;display:flex;flex-direction:column}
 .rule-row{padding:11px 16px;border-bottom:0.5px solid var(--line);background:var(--card);cursor:pointer}
 .rule-row:active{background:var(--bg)}
@@ -935,8 +936,14 @@ padding-top:10px;border-top:0.5px solid var(--line)}
       <button class="edit" id="safeSyncBtn" data-t="safeDownload" style="padding:0 12px;flex:none">下载</button>
     </div>
     <div class="rule-auto">
-      <span data-t="safeAuto">每周自动检查规则更新</span>
-      <label class="switch"><input type="checkbox" id="safeAutoChk" checked><span class="slider"></span></label>
+      <div class="rule-auto-item">
+        <span data-t="safeAuto">每周自动检查规则更新</span>
+        <label class="switch"><input type="checkbox" id="safeAutoChk" checked><span class="slider"></span></label>
+      </div>
+      <div class="rule-auto-item">
+        <span data-t="safeShowTags">展示标签</span>
+        <label class="switch"><input type="checkbox" id="safeTagChk" checked><span class="slider"></span></label>
+      </div>
     </div>
     <div class="idx-note" data-t="safeNote" style="margin:7px 0 0">内置关键系统防变砖红线（离线生效）；按需从官网下载轻量中文识别库（约 1.7 MB，开源 UAD-ng + TelemetryCleaner，零遥测）。</div>
   </div>
@@ -1393,6 +1400,8 @@ var I18N = {
     permsAgoFmt: '{t}前',
     safeAuto: '每周自动检查规则更新',
     safeAutoOn: '已开启每周自动检查规则更新', safeAutoOff: '已关闭每周自动检查规则更新',
+    safeShowTags: '展示标签',
+    safeShowTagsOn: '主界面已开启规则标签展示', safeShowTagsOff: '主界面已隐藏规则标签',
     safeDownload: '下载', safeUpdate: '更新',
     safeSyncing: '下载中…', safeClear: '清除',
     safeNote: '内置关键系统防变砖红线（离线生效）；按需下载公开识别库，下载后只保留本机已安装包，并显示修剪后的条数和大小。规则仅供参考，adb管理不当有数据丢失风险，请充分判断，谨慎管理。',
@@ -1817,8 +1826,10 @@ var I18N = {
     permsCatLoc: 'Location', permsCatClip: 'Clipboard', permsCatAv: 'Cam / Mic', permsCatOverlay: 'Overlay',
     permsEvRej: 'Blocked', permsStFg: 'Fg', permsStFgsvc: 'Fg Svc', permsStBg: 'Bg', permsStCch: 'Cached Bg', permsStPers: 'Persistent',
     permsAgoFmt: '{t} ago',
-    safeAuto: 'Auto-check rules weekly',
+    safeAuto: 'Auto-check weekly',
     safeAutoOn: 'Weekly rule auto-update enabled', safeAutoOff: 'Weekly rule auto-update disabled',
+    safeShowTags: 'Show tags',
+    safeShowTagsOn: 'Rule badges shown on main list', safeShowTagsOff: 'Rule badges hidden on main list',
     safeDownload: 'Download', safeUpdate: 'Update',
     safeSyncing: 'Downloading…', safeClear: 'Clear',
     safeNote: 'Built-in critical redlines work offline. The optional download is pruned to packages installed on this device; the displayed count and size are the local pruned result. Reference only — improper ADB management risks data loss.',
@@ -3334,10 +3345,12 @@ function sysTag(a){
   return a.system ? '<span class="tag sys">' + T('tagSystem') + '</span>' : '';
 }
 
-/* 安全分级徽标：已收录按分级显示；未收录系统应用谨慎，未收录普通应用进阶兜底 */
+/* 安全分级徽标：已收录按分级显示；未收录系统应用谨慎，未收录普通应用进阶兜底；用户关闭「展示标签」时主界面隐藏 */
 var SF_KEY = {u: 'sfU', e: 'sfE', a: 'sfA', r: 'sfR'};
+var SAFE_TAGS = 'safeShowTags';
+function isSafeTagsOn(){ return localStorage.getItem(SAFE_TAGS) !== '0'; }
 function safeTag(a){
-  if (!a || !a.pkg) return '';
+  if (!a || !a.pkg || !isSafeTagsOn()) return '';
   var lv = (a.safe && SF_KEY[a.safe]) ? a.safe : (a.system ? 'e' : 'a');
   return '<span class="tag sf sf-' + lv + '" data-safe="' + escHtml(a.pkg) + '" role="button">'
        + T(SF_KEY[lv]) + '</span>';
@@ -3619,6 +3632,8 @@ function loadPermsSummary(force){
 function openRules(){
   var ac = document.getElementById('safeAutoChk');
   if (ac) ac.checked = isSafeAutoOn();
+  var tc = document.getElementById('safeTagChk');
+  if (tc) tc.checked = isSafeTagsOn();
   var card = document.getElementById('rulesCard');
   if (card) card.style.display = 'none';
   permsData = null;
@@ -3831,6 +3846,7 @@ function openSafetyInfo(pkg, allowEx){
   var sb = document.getElementById('safeSyncBtn');
   var cb = document.getElementById('safeClrBtn');
   var ac = document.getElementById('safeAutoChk');
+  var tc = document.getElementById('safeTagChk');
   var rq = document.getElementById('rulesQ');
   var rb = document.getElementById('rulesBar');
   var rl = document.getElementById('rulesList');
@@ -3877,6 +3893,14 @@ function openSafetyInfo(pkg, allowEx){
     ac.addEventListener('change', function(){
       localStorage.setItem(SAFE_AUTO, ac.checked ? '1' : '0');
       toast(ac.checked ? T('safeAutoOn') : T('safeAutoOff'));
+    });
+  }
+  if (tc){
+    tc.checked = isSafeTagsOn();
+    tc.addEventListener('change', function(){
+      localStorage.setItem(SAFE_TAGS, tc.checked ? '1' : '0');
+      toast(tc.checked ? T('safeShowTagsOn') : T('safeShowTagsOff'));
+      render();
     });
   }
   if (sb) sb.addEventListener('click', function(){
