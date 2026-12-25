@@ -853,7 +853,7 @@ padding-top:10px;border-top:0.5px solid var(--line)}
       <span class="ver-links">
         <a class="ext" id="lnkRepo" href="https://github.com/henry-97/MineApp">GitHub GPL-3.0 开源</a>
         <span class="ext-sep">|</span>
-        <a class="ext" id="lnkFund" href="https://github.com/henry-97/MineApp#sponsor">打赏</a>
+        <a class="ext" id="lnkFund" href="https://www.mineapp.download/sponsor.html">打赏</a>
       </span>
     </div>
     <div class="ext-note" style="margin-top:9px" data-t="extLicense">本项目(GPL-3.0)禁止自行闭源分发，如需商务合作，可提 Issue。</div>
@@ -2029,10 +2029,12 @@ function applyLang(){
   if (typeof updateActions === 'function') updateActions();
 }
 
-/* 设置页的 GitHub / 打赏链接：跟着界面语言走。
-   中文 → 仓库首页（默认渲染 README.md）；英文 → README.en.md。
-   「打赏与资助」直接跳到 README 里的赞助小节锚点。 */
+/* 设置页的 GitHub / 打赏链接：
+   GitHub 仓库链接跟着界面语言走（中文 → 仓库首页；英文 → README.en.md）；
+   「打赏」默认跳转官网独立打赏页 sponsor.html（聚合微信/支付宝收款码与 GitHub Sponsors），
+   避免部分用户网络环境打不开 GitHub，且首屏零滚动直达二维码。 */
 var GH = 'https://github.com/henry-97/MineApp';
+var SITE_SPONSOR = 'https://www.mineapp.download/sponsor.html';
 function applyExtLinks(){
   var en = (lang() === 'en');
   var repo = document.getElementById('lnkRepo');
@@ -2043,10 +2045,7 @@ function applyExtLinks(){
   }
   if (fund){
     fund.textContent = T('extFund');
-    // 直接指向独立的 docs/SPONSOR.md，而不是 README 里的 #赞助 锚点：
-    // 实测 GitHub App 完全不认 fragment 锚点（仓库首页和 blob 文件页都停在页首），
-    // 而浏览器认。独立页两种客户端都能直接落在赞助内容上。
-    fund.setAttribute('href', GH + '/blob/main/docs/SPONSOR.md');
+    fund.setAttribute('href', SITE_SPONSOR);
   }
 }
 
