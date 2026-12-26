@@ -217,12 +217,48 @@ public class Bridge {
         });
     }
 
+    private final ExecutorService meterResult=Executors.newSingleThreadExecutor();
     @JavascriptInterface
-    public void list(int id, String arg) {
-        dispatch(id, new Task() {
-            @Override
-            public String run() { return service.listJson(true); }
+    public void list(int id,String arg){
+        dispatch(id, new Task(){public String run(){return service.listJson(false);}});
+    }
+    @JavascriptInterface
+    public void liststats(final int id,final String token){
+        meterResult.execute(new Runnable(){public void run(){replyNow(id,service.stats(token));}});
+    }
+    @JavascriptInterface
+    public void bootcheck(final int id,final String action){
+        dispatchDiag(id,new Task(){
+            public String run() throws Exception{
+                android.content.Context ctx=web.getContext().getApplicationContext();
+                if("on".equals(action)||"off".equals(action)){
+                    boolean on="on".equals(action);
+                    AdbAutoRecover.setEnabled(ctx,on);
+                    if(on&&AdbAutoRecover.hasPairKey(ctx)&&service.isLive())
+                        AdbAutoRecover.ensurePermission(ctx,service);
+                }
+                return AdbAutoRecover.health(ctx,service,"check".equals(action)).toString();
+            }
         });
+    }
+    @JavascriptInterface
+    public void bootcopy(final int id,String arg){
+        main.post(new Runnable(){public void run(){
+            try{
+                if(!FOREGROUND)throw new IllegalStateException();
+                android.content.Context c=web.getContext();
+                JSONObject o=AdbAutoRecover.health(c,service,false);
+                JSONObject safe=new JSONObject();
+                for(String key:new String[]{"edition","version","sdk","dev","enabled","paired","hasPerm","connected","wifiConnected","wireless","ready","phase","status"}){
+                    Object val=o.opt(key);
+                    if(val instanceof Boolean||val instanceof Number||
+                            val instanceof String&&val.toString().matches("[a-zA-Z0-9_.-]{0,40}"))safe.put(key,val);
+                }
+                android.content.ClipboardManager clip=(android.content.ClipboardManager)c.getSystemService("clipboard");
+                clip.setPrimaryClip(android.content.ClipData.newPlainText("MineApp",safe.toString()));
+                replyNow(id,"{\"ok\":true}");
+            }catch(Exception e){replyNow(id,"{\"ok\":false}");}
+        }});
     }
 
     /**
@@ -330,6 +366,8 @@ public class Bridge {
         if (!AdbService.isWifiConnected(ctx)) {
             return "{\"ok\":false,\"error\":\"wifi_off\"}";
         }
+
+        if(AutoPair.running())return "{\"ok\":false,\"error\":\"pair_busy\"}";
         boolean ready = fixA11y(2500);
         boolean enabled = A11yService.configured(ctx);
         android.util.Log.i("Bridge", "wirelessPair a11y ready=" + ready
@@ -3700,10 +3738,7 @@ public class Bridge {
             // 「已配对」= 本地有密钥 **且** 设备侧认它。只看密钥文件会在用户
             // 「清除配对的设备」后误报已配对（连接一直被拒），所以以 adb_pair_ok 为准。
             android.content.Context ctx = web.getContext();
-            boolean keyExists = new java.io.File(ctx.getFilesDir(), "pair/adb_key.der").exists();
-            boolean pairOk = ctx.getSharedPreferences("app", 0)
-                    .getBoolean("adb_pair_ok", true);
-            o.put("paired", keyExists && pairOk);
+            o.put("paired",AdbAutoRecover.hasPairKey(ctx));
             // 已连接 = 现在真有一条活着的 transport。设置页据此决定显示
             // 「已连接 / 未连接」以及要不要给「配对」按钮。
             o.put("connected", service != null && service.isLive());
@@ -5338,6 +5373,31 @@ public class Bridge {
     }
 
     /** arg = "<pkg>"：按需读取单应用后台权限与敏感行为最近调用记录 */
+    private final java.util.concurrent.atomic.AtomicBoolean approvalBusy=new java.util.concurrent.atomic.AtomicBoolean();
+
+    @JavascriptInterface
+    public void requestapproval(final int id,String arg) {
+        final long tap=android.os.SystemClock.elapsedRealtime();
+        if(!FOREGROUND||!approvalBusy.compareAndSet(false,true)){
+            replyNow(id,"{\"state\":\"busy\"}");
+            return;
+        }
+        dispatchDiag(id,new Task(){
+            @Override public String run(){
+                try{return "{\"state\":\""+service.requestApproval(tap)+"\"}";}
+                finally{approvalBusy.set(false);}
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void policycheck(final int id,final String arg) {
+        dispatchDiag(id,new Task(){
+            @Override public String run() throws Exception {
+                return service.policy().inspect(arg).put("ok",true).toString();
+            }
+        });
+    }
     @JavascriptInterface
     public void appops(final int id, final String arg) {
         dispatchDiag(id, new Task() {
@@ -5768,13 +5828,15 @@ public class Bridge {
     }
 
     private void batch(final int id, final String pkgs, final String action) {
-        dispatch(id, new Task() {
-            @Override
-            public String run() { return service.batch(pkgs, action); }
-        });
+        Task op=new Task() {
+            @Override public String run() { return service.batch(pkgs,action); }
+        };
+        if("restrict".equals(action)||"unrestrict".equals(action)) dispatchDiag(id,op);
+        else dispatch(id,op);
     }
 
     public void shutdown() {
+        meterResult.shutdownNow();
         worker.shutdownNow();
         heavy.shutdownNow();
         diagExec.shutdownNow();

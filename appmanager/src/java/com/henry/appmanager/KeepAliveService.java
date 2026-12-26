@@ -80,13 +80,15 @@ public class KeepAliveService extends Service {
     private AdbService service;
     private volatile boolean running;
 
+    private final java.util.concurrent.atomic.AtomicBoolean ticking=new java.util.concurrent.atomic.AtomicBoolean();
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if (!running) return;
+            if (!running || !ticking.compareAndSet(false,true)) return;
             new Thread(new Runnable() {
                 @Override
                 public void run() {
+                    try{
                     long now = System.currentTimeMillis();
                     // 全量刷新（电池健康 / 归档数 / 限制数）按**时间**判断，不跟 tick 次数挂钩：
                     // 亮屏 3 分钟一次，熄屏 30 分钟一次。以前用 tickCount % 20，
@@ -105,7 +107,11 @@ public class KeepAliveService extends Service {
                     // 便于验证刷新频率：亮屏应约 3 秒一条，熄屏约 60 秒一条
                     android.util.Log.d("KeepAlive", "tick full=" + full
                             + " screen=" + on + " mem=" + LIVE_MEM_PCT + "%");
-                    handler.postDelayed(tick, nextIntervalMs());
+                    }finally{
+                        ticking.set(false);
+                        handler.removeCallbacks(tick);
+                        if(running)handler.postDelayed(tick,sForceFull?100:nextIntervalMs());
+                    }
                 }
             }, "keepalive-refresh").start();
         }
@@ -316,9 +322,6 @@ public class KeepAliveService extends Service {
                 cachedBattery = s.optJSONObject("battery");
                 cachedArchived = s.optInt("archived", -1);
                 cachedRestricted = s.optInt("restricted", -1);
-                // 限制补做紧跟全量刷新，不单独定时：以后调 FULL_GAP 时这里自动同步。
-                // setAppInactive 会被「用户打开应用」清除，不补的话限制会静默失效。
-                service.reassertRestrictions();
             }
             JSONObject b = cachedBattery;
             if (b == null) {

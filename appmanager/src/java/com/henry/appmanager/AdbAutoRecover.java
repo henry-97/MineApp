@@ -142,6 +142,7 @@ final class AdbAutoRecover {
             app.getSharedPreferences("app", 0).edit().putBoolean(KEY_ENABLED, on).commit();
         } catch (Throwable ignored) { }
         if (!on) {
+            WATCH_GEN.incrementAndGet();
             cancelScheduled(app);
         }
     }
@@ -155,15 +156,107 @@ final class AdbAutoRecover {
         }
     }
 
-    static boolean hasPairKey(Context ctx) {
-        if (ctx == null) return false;
-        try {
-            File key = new File(ctx.getFilesDir(), "pair/adb_key.der");
-            if (!key.exists()) return false;
-            return ctx.getSharedPreferences("app", 0).getBoolean("adb_pair_ok", true);
-        } catch (Throwable ignored) {
-            return false;
+    private static final String PHASE="pairPhase709", VERIFIED="tlsVerified709", EXCHANGE="paired709";
+    private static volatile long pairStarted;
+    static boolean devAvailable(Context ctx){
+        try{return Settings.Global.getInt(ctx.getContentResolver(),Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,1)==1;}
+        catch(Exception unavailable){return true;}
+    }
+    private static final java.util.concurrent.atomic.AtomicBoolean CHECK=new java.util.concurrent.atomic.AtomicBoolean();
+
+    static void pairPhase(Context c,String phase) {
+        if(c==null)return;
+        if("pairing".equals(phase))pairStarted=android.os.SystemClock.elapsedRealtime();
+
+        android.content.SharedPreferences.Editor ed=c.getSharedPreferences("app",0).edit()
+                .putString(PHASE,phase).putLong("pairEvent709",System.currentTimeMillis());
+        if("discovering".equals(phase)){
+            ed.putBoolean(EXCHANGE,true).putBoolean("adb_pair_ok",true).putLong(VERIFIED,0L);
         }
+        if("verified".equals(phase))ed.putBoolean(EXCHANGE,true).putBoolean("adb_pair_ok",true)
+              .putLong(VERIFIED,System.currentTimeMillis());
+        ed.apply();
+        Log.i(TAG,"pair stage="+phase);
+    }
+    static boolean hasFile(Context c){
+        return c!=null && new File(c.getFilesDir(),"pair/adb_key.der").isFile();
+    }
+    static boolean hasPairKey(Context ctx){
+        if(ctx==null||!hasFile(ctx))return false;
+        android.content.SharedPreferences sp=ctx.getSharedPreferences("app",0);
+        if(sp.contains(EXCHANGE))return sp.getBoolean(EXCHANGE,false);
+        // A legacy key alone may come from an aborted exchange. Require a recorded success.
+        return sp.getBoolean("adb_pair_ok",false);
+    }
+
+    static boolean verifyWithBackoff(Context ctx,int port){
+        if(verifyTls(ctx,port))return true;
+        // The new pairing can finish before adbd has reloaded its trust database.
+        for(int delay:new int[]{950,1800}){
+            if("revoked".equals(ctx.getSharedPreferences("app",0).getString(PHASE,"")))break;
+            if(!AdbService.isWifiConnected(ctx))break;
+            pairPhase(ctx,"checking");
+            sleepQuiet(delay);
+            if(Thread.currentThread().isInterrupted())break;
+            if(verifyTls(ctx,port))return true;
+        }
+        return false;
+    }
+    static boolean verifyTls(Context ctx,int port){
+        if(port<AdbService.PORT_MIN||port>AdbService.PORT_MAX||!hasFile(ctx))return false;
+        AdbClient client=new AdbClient(new AdbClient.Log(){
+            @Override public void line(String msg){}
+        });
+        try{
+            client.connectTls(new File(ctx.getFilesDir(),"pair"),"127.0.0.1",port);
+            pairPhase(ctx,"verified");
+            return true;
+        }catch(Exception e){
+            String reason="retry"; Log.i(TAG,"TLS check "+e.getClass().getSimpleName());
+            for(Throwable t=e;t!=null;t=t.getCause()){
+                String msg=String.valueOf(t.getMessage()).toLowerCase(java.util.Locale.ROOT);
+                if(t instanceof javax.net.ssl.SSLHandshakeException &&
+                  (msg.contains("certificate revoked")||msg.contains("certificate_revoked")))reason="revoked";
+            }
+            if("revoked".equals(reason))ctx.getSharedPreferences("app",0).edit()
+                .putBoolean(EXCHANGE,false).putBoolean("adb_pair_ok",false).apply();
+            pairPhase(ctx,reason);
+            return false;
+        }finally{client.close();}
+    }
+    static JSONObject health(Context ctx,AdbService svc,boolean test) throws Exception{
+        boolean wireless=false;
+        try{wireless=Settings.Global.getInt(ctx.getContentResolver(),"adb_wifi_enabled",0)==1;}catch(Exception ignored){}
+        String probe="idle";
+        if(test && CHECK.compareAndSet(false,true)){
+            try{
+                if(!hasFile(ctx))probe="no_pair";
+                else if(!AdbService.isWifiConnected(ctx))probe="waiting_wifi";
+                else if(!wireless)probe="wireless_off";
+                else{
+                    int port=svc.discoverFreshWirelessPort(6000);
+                    if(port<=0)probe="mdns_timeout";
+                    else probe=verifyWithBackoff(ctx,port)?"verified":"retry";
+                }
+            }finally{CHECK.set(false);}
+        }
+        JSONObject o=stateJson(ctx,svc);
+        android.content.SharedPreferences sp=ctx.getSharedPreferences("app",0);
+        String phase=sp.getString(PHASE,"");
+        if(("pairing".equals(phase)||"discovering".equals(phase)||"checking".equals(phase))&&
+              (pairStarted==0||android.os.SystemClock.elapsedRealtime()-pairStarted>160000L))phase="retry";
+        o.remove("msg");o.remove("tcpPort");
+        boolean dev=devAvailable(ctx);
+        if(!dev && svc!=null && svc.isLive() && Looper.myLooper()!=Looper.getMainLooper()){
+            try{dev="1".equals(svc.shellQuick("settings get global development_settings_enabled",2000).trim());}catch(Exception ignored){}
+        }
+        o.put("dev",dev);
+        o.put("phase",phase).put("probe",probe).put("wireless",wireless)
+         .put("verifiedAt",sp.getLong(VERIFIED,0L)).put("lastAt",sp.getLong(KEY_AT,0L))
+         .put("hasFile",hasFile(ctx)).put("edition",BuildCfg.IS_MULTI?"multi":"main")
+         .put("sdk",Build.VERSION.SDK_INT).put("version",BuildCfg.APP_VERSION)
+         .put("recovering",RUNNING.get()).put("checking",CHECK.get());
+        return o;
     }
 
     /** 已配对无线调试密钥且持有 WRITE_SECURE_SETTINGS，具备重启后自动恢复条件。 */
@@ -678,14 +771,6 @@ final class AdbAutoRecover {
                     boolean stayedOn = waitWifiAdbStaysOn(cr, 1100);
                     if (!stayedOn) {
                         lastPromptedAt = System.currentTimeMillis();
-                        // 若用户此前已授权过当前路由器 BSSID 且已开无障碍，在自触发的短窗口内尝试自动放行
-                        // （兜底 Android 11/12 及重启忘掉 wifiAP 信任记录的 OEM ROM，陌生 Wi-Fi 绝不放行）
-                        String autoMatched = tryAutoConfirmTrustedDialogOnce(app, reason);
-                        if (autoMatched != null) {
-                            stayedOn = waitWifiAdbTurnsOn(cr, 3200);
-                            appendHistory(app, reason, stayedOn ? "auto_allow_ok" : "auto_allow_wait",
-                                    "bssid=" + maskMac(autoMatched));
-                        }
                     }
                     if (!stayedOn) {
                         if (force) {
@@ -725,7 +810,6 @@ final class AdbAutoRecover {
                         // Android 17+ 未信任 WLAN 不会把 adb_wifi_enabled 弹回 0，而是保持 1 并等待弹窗确认
                         if (Build.VERSION.SDK_INT >= 37 && turnedWifiAdbOn) {
                             lastPromptedAt = System.currentTimeMillis();
-                            tryAutoConfirmTrustedDialogOnce(app, reason);
                         }
                         Log.i(TAG, "[" + reason + "] 首轮 mDNS 未命中，复查一次");
                         freshPort = svc.discoverFreshWirelessPort(7000);
@@ -789,38 +873,6 @@ final class AdbAutoRecover {
         }
     }
 
-    /**
-     * 仅在亮屏已解锁且已开无障碍的前提下，枚举系统弹窗并核对弹窗内 BSSID 是否在本地已授权白名单；
-     * 命中则单次点击放行并立即恢复无障碍 IDLE 模式。
-     */
-    private static String tryAutoConfirmTrustedDialogOnce(Context app, String reason) {
-        if (app == null || !isEnabled(app) || !A11yService.ready()) return null;
-        Set<String> trusted = getTrustedBssids(app);
-        if (trusted.isEmpty()) return null;
-        if (!isScreenUnlockedInteractive(app)) return null;
-        A11yService svc = A11yService.activeInstance();
-        if (svc == null) return null;
-        A11yService.setConsentWindow(true);
-        try {
-            // 等待主线程 setServiceInfo 生效（极轻量 120ms）
-            sleepQuiet(120);
-            List<AccessibilityNodeInfo> roots = A11yService.getSystemWindowRoots(app);
-            for (AccessibilityNodeInfo root : roots) {
-                String matched = AutoPair.confirmTrustedWifiConsent(svc, root, trusted);
-                if (matched != null) {
-                    Log.i(TAG, "[" + reason + "] 已通过无障碍自动放行已信任 WLAN 弹窗 bssid="
-                            + maskMac(matched));
-                    return matched;
-                }
-            }
-            return null;
-        } catch (Throwable t) {
-            Log.w(TAG, "[" + reason + "] 自动放行已信任弹窗异常: " + t);
-            return null;
-        } finally {
-            A11yService.setConsentWindow(false);
-        }
-    }
 
     private static boolean isScreenUnlockedInteractive(Context app) {
         try {
@@ -857,7 +909,6 @@ final class AdbAutoRecover {
                                             long maxWaitMs, int pauseBefore, int resumeBefore,
                                             long writeAt, String reason) {
         long end = System.currentTimeMillis() + maxWaitMs;
-        boolean autoClicked = false;
         while (System.currentTimeMillis() < end) {
             sleepQuiet(300);
             try {
@@ -867,14 +918,6 @@ final class AdbAutoRecover {
             } catch (Throwable ignored) { }
             if (!AdbService.isWifiConnected(app)) {
                 return false;
-            }
-            if (!autoClicked && System.currentTimeMillis() - writeAt <= AUTO_CONFIRM_WINDOW_MS) {
-                String matched = tryAutoConfirmTrustedDialogOnce(app, reason);
-                if (matched != null) {
-                    autoClicked = true;
-                    appendHistory(app, reason, "auto_allow_manual", "bssid=" + maskMac(matched));
-                    if (waitWifiAdbTurnsOn(cr, 3000)) return true;
-                }
             }
             if (HOST_PAUSE_SEQ.get() > pauseBefore
                     && HOST_RESUME_SEQ.get() > resumeBefore
@@ -907,11 +950,10 @@ final class AdbAutoRecover {
                 ContentResolver cr = app.getContentResolver();
                 long started = System.currentTimeMillis();
                 long end = started + WATCH_ALLOW_MS;
-                boolean autoClicked = false;
                 while (System.currentTimeMillis() < end) {
                     long elapsed = System.currentTimeMillis() - started;
                     sleepQuiet(elapsed < 15000L ? 350 : 1000);
-                    if (WATCH_GEN.get() != gen || RUNNING.get()) return;
+                if (!isEnabled(app)||WATCH_GEN.get()!=gen||RUNNING.get())return;
                     if (!AdbService.isWifiConnected(app)) return;
                     int v = 0;
                     try {
@@ -921,13 +963,6 @@ final class AdbAutoRecover {
                         Log.i(TAG, "[watch] 检测到用户已在系统弹窗允许无线调试，自动续接恢复 tcpip");
                         recoverBlocking(app, "dialog-allow", true);
                         return;
-                    }
-                    if (!autoClicked && System.currentTimeMillis() - writeAt <= AUTO_CONFIRM_WINDOW_MS) {
-                        String matched = tryAutoConfirmTrustedDialogOnce(app, "watch");
-                        if (matched != null) {
-                            autoClicked = true;
-                            appendHistory(app, "watch", "auto_allow_watch", "bssid=" + maskMac(matched));
-                        }
                     }
                 }
             }

@@ -25,7 +25,7 @@ final class Mdns {
     private final String type;
     private final OnPort cb;
     private NsdManager.DiscoveryListener listener;
-    private boolean done;
+    private volatile boolean done;
 
     Mdns(Context ctx, String type, OnPort cb) {
         this.nsd = (NsdManager) ctx.getSystemService(Context.NSD_SERVICE);
@@ -59,7 +59,7 @@ final class Mdns {
                             Log.w(TAG, "端口 " + i.getPort() + " 连不通，忽略（过期记录）");
                             return;
                         }
-                        done = true;
+                        synchronized(Mdns.this){ if(done)return; done=true; }
                         cb.onPort(i.getPort(), host);
                     }
                 });
@@ -74,13 +74,14 @@ final class Mdns {
         }, timeoutMs);
     }
 
-    private void fail(String why) {
+    private synchronized void fail(String why) {
         if (done) return;
         done = true;
         cb.onFail(why);
     }
 
-    void stop() {
+    synchronized void stop() {
+        done=true;
         try { if (listener != null) nsd.stopServiceDiscovery(listener); } catch (Throwable ignored) { }
     }
 

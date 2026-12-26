@@ -168,7 +168,7 @@ public class AdbClient {
     // ---------- 连接与认证 ----------
 
     public void connect(String host, int port) throws Exception {
-        connect(host, port, true);
+        connect(host, port, false);
     }
 
     /**
@@ -178,6 +178,15 @@ public class AdbClient {
      *                    绝不发送 AUTH_RSAPUBLICKEY 触发系统授权弹窗。
      */
     public void connect(String host, int port, boolean allowPrompt) throws Exception {
+        try {
+            connectOnce(host, port, allowPrompt);
+        } catch (Exception e) {
+            close();
+            throw e;
+        }
+    }
+
+    private void connectOnce(String host,int port,boolean allowPrompt) throws Exception {
         nextLocalId = 1;
         socket = new Socket();
         socket.connect(new InetSocketAddress(host, port), allowPrompt ? 5000 : 1500);
@@ -228,7 +237,7 @@ public class AdbClient {
                         send(A_AUTH, AUTH_SIGNATURE, 0, sig);
                         sentAltSig = true;
                         log.line("已发送备用密钥签名 (" + sig.length + " 字节)，等待设备校验");
-                    } else if (!allowPrompt) {
+                    } else if (!allowPrompt || !Bridge.FOREGROUND) {
                         throw new AuthPendingException("现有密钥未被信任（静默模式不弹框）");
                     } else if (!sentPub) {
                         String pk = (pubStr != null)

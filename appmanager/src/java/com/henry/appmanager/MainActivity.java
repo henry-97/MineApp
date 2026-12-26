@@ -183,10 +183,6 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(bridge, "Bridge");
         // 覆盖安装会把无障碍解绑，用户不会想到是它导致「查找应用」失灵
         healA11yBinding();
-        // 「限制」的底层实现又换了一轮：5.0.8 起改走「踢出电池优化白名单 +
-        // 最严档 standby bucket(45)」。旧的两次迁移（appops 墓碑、禁前台服务）已删除，
-        // 它们的布尔标记不再读取 —— 这一轮的新方案把两者要的效果全覆盖了。
-        service.migrateStrictBucketOnce();
         // 覆盖安装后 manifest 里的 alias 会重置成默认，这里把用户选过的名称/图标重新落回去
         bridge.restoreAlias();
 
@@ -220,6 +216,7 @@ public class MainActivity extends Activity {
         // 否则用户切回来看到的还是旧状态，得手动点刷新才纠正。
         pkgReceiver = new android.content.BroadcastReceiver() {
             @Override public void onReceive(android.content.Context c, Intent i) {
+                if(service!=null)service.invalidatePackage(i.getData()==null?null:i.getData().getSchemeSpecificPart());
                 if (web == null) return;
                 web.post(new Runnable() {
                     @Override public void run() {

@@ -648,7 +648,9 @@ public final class AppOpsPower {
                 o.put("msg", "invalid_pkg");
                 return o.toString();
             }
-            String raw = svc.shDiag("cmd appops get " + pkg + " 2>/dev/null", 12000);
+            String raw = svc.policyRead("cmd appops get --user 0 "+pkg);
+            JSONObject audit=svc.policy().inspect(pkg);
+            o.put("policy",audit);
             Map<String, OpState> parsed = parseAppOpsOutput(raw);
             PkgSafety.ensureLoaded(ctx);
             JSONArray arr = new JSONArray();
@@ -659,7 +661,7 @@ public final class AppOpsPower {
                 item.put("op", def.op);
                 item.put("group", def.group);
                 item.put("toggle", def.toggle);
-                item.put("mode", st == null ? "default" : st.mode);
+                item.put("mode",def.toggle?audit.optString(def.op,"?"):st==null?"default":st.mode);
                 item.put("access", st == null ? "" : st.accessAgo);
                 item.put("reject", st == null ? "" : st.rejectAgo);
                 item.put("dur", st == null ? "" : st.duration);
@@ -688,23 +690,8 @@ public final class AppOpsPower {
                 o.put("msg", "invalid_op");
                 return o.toString();
             }
-            String mode = allow ? "allow" : "ignore";
-            svc.shDiag("cmd appops set " + pkg + " " + op + " " + mode, 10000);
-            String verify = svc.shDiag("cmd appops get " + pkg + " " + op + " 2>/dev/null", 10000);
-            Map<String, OpState> parsed = parseAppOpsOutput(verify);
-            OpState st = parsed.get(op);
-            // 若系统曾在 UID 级拦截（如系统省电策略写的 Uid mode: ignore），放行时补解 UID 级
-            if (allow && st != null && ("ignore".equals(st.mode) || "deny".equals(st.mode))) {
-                svc.shDiag("cmd appops set --uid " + pkg + " " + op + " allow 2>/dev/null", 10000);
-                verify = svc.shDiag("cmd appops get " + pkg + " " + op + " 2>/dev/null", 10000);
-                parsed = parseAppOpsOutput(verify);
-                st = parsed.get(op);
-            }
-            String actual = st == null ? mode : st.mode;
-            o.put("ok", true);
-            o.put("pkg", pkg);
-            o.put("op", op);
-            o.put("mode", actual);
+            o=svc.policy().single(pkg,op,allow);
+            o.put("pkg",pkg).put("op",op);
         } catch (Throwable t) {
             try {
                 o.put("ok", false);

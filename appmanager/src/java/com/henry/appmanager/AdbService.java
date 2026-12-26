@@ -83,10 +83,6 @@ public class AdbService {
 
     private final AdbClient.Log log;
     private AdbClient.KeyMaterial key;
-    /** 最近一次全量刷新读到的限制名单，供补做复用一个来源，不重复跑 appops 查询 */
-    private Set<String> lastRestricted = new HashSet<String>();
-    /** 本地增删限制名单的版本号，防止并发查询用旧结果覆盖（见 markRestricted） */
-    private volatile int restrictEpoch = 0;
 
     public AdbService(AdbClient.Log log) {
         this.log = log;
@@ -229,7 +225,7 @@ public class AdbService {
     private static final java.util.ArrayDeque<String> OP_DIAG_RING =
             new java.util.ArrayDeque<String>();
 
-    private static void opDiag(String msg) {
+    static void opDiag(String msg) {
         if (msg == null || msg.isEmpty()) return;
         String ts = new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
                 .format(new java.util.Date());
@@ -254,17 +250,8 @@ public class AdbService {
         return tlsMode ? "wifi_adb" : "tcp_adb";
     }
 
-    private int resolvePkgUid(String pkg) {
-        if (appCtx == null || pkg == null || pkg.isEmpty()) return -1;
-        try {
-            android.content.pm.ApplicationInfo ai =
-                    appCtx.getPackageManager().getApplicationInfo(pkg, 0);
-            return ai != null ? ai.uid : -1;
-        } catch (Throwable ignored) {
-            return -1;
-        }
-    }
-
+    RestrictionPolicy policy() { return new RestrictionPolicy(appCtx,this); }
+    String policyRead(String cmd) throws Exception { return sh4(cmd,30000,true,true,true); }
     private static boolean ptySuitable(String cmd) {
         if (cmd == null || cmd.length() == 0) return false;
         // 长命令留在普通连接：终端行缓冲上限 4096，超过必被截断。
@@ -275,6 +262,42 @@ public class AdbService {
             if (c.contains(k)) return false;
         }
         return true;
+    }
+
+    // Normal, heavy and long transports must never request approval on their own.
+    private volatile long quietUntil;
+    private long manualAfter;
+    private void connectQuiet(AdbClient c) throws Exception {
+        if(android.os.SystemClock.elapsedRealtime()<quietUntil)
+            throw new AdbClient.AuthPendingException("manual approval required");
+        try {
+            c.connect(HOST,port,false);
+        } catch(AdbClient.AuthPendingException e){
+            quietUntil=android.os.SystemClock.elapsedRealtime()+15000;
+            throw e;
+        }
+    }
+
+    String requestApproval(long tap) {
+        synchronized(lock) {
+            long now=android.os.SystemClock.elapsedRealtime();
+            if(!Bridge.FOREGROUND || tlsMode || now-tap>4000 || now<manualAfter)return "busy";
+            if(conn!=null&&conn.isConnected())return "ok";
+            manualAfter=now+30000;
+            AdbClient c=new AdbClient(log);
+            try {
+                applyTcpKeys(c);
+                c.connect(HOST,port,true);
+                if(conn!=null)conn.close();
+                conn=c;
+                quietUntil=0;
+                return "ok";
+            } catch(Exception e){
+                c.close();
+                quietUntil=android.os.SystemClock.elapsedRealtime()+15000;
+                return "pending";
+            }
+        }
     }
 
     private AdbClient conn() throws Exception {
@@ -311,7 +334,7 @@ public class AdbService {
                 // 端口没人监听 ≠ 配对失效（多半是无线调试被关/端口变了），不要误判；
                 // 其余（TLS 握手被拒、握手后被立刻断开）才是设备不认这把密钥 ——
                 // 典型场景：用户在系统里「清除配对的设备」后，本地密钥文件还在。
-                if (!(first instanceof java.net.ConnectException)) markPairOk(false);
+                AdbAutoRecover.pairPhase(appCtx,"retry");
                 // 同一端口 10 秒内只重发现一次：mDNS 命中同一端口只需约 40ms，
                 // 不设退避的话，每次连接失败都会触发一轮发现，形成重试风暴。
                 long nowMs = System.currentTimeMillis();
@@ -347,7 +370,7 @@ public class AdbService {
             Log.i(TAG, "明文连接尝试 port=" + port);
             applyTcpKeys(c);
             try {
-                c.connect(HOST, port);
+                connectQuiet(c);
             } catch (java.net.ConnectException ce) {
                 // 5555 未监听（典型：手机刚重启）且本机曾完成无线配对、当前已连 WLAN：
                 // 若用户此时已打开无线调试，自动重发现无线端口连上并异步升回持久 tcpip:5555。
@@ -826,7 +849,6 @@ public class AdbService {
         try {
             android.content.SharedPreferences.Editor ed = c.getSharedPreferences("app", 0).edit()
                     .putBoolean("adb_tls", false)
-                    .putBoolean("adb_pair_ok", true)
                     .putInt("tcp_port", tcpPort)
                     .putInt("adb_port", tcpPort);
             if (!keepChannel) ed.putString("execChannel", "adb");
@@ -1117,7 +1139,7 @@ public class AdbService {
      * 写操作专用非 PTY 通道：在 ADB 无线/有线模式下优先直走 shell,v2,raw（零 PTY 回显、
      * 零 mksh 80 列行编辑横滚、严格单次执行不重试），Shizuku/Root 通道照常直通。
      */
-    private String shWrite(String cmd, int timeoutMs) throws Exception {
+    String shWrite(String cmd, int timeoutMs) throws Exception {
         if (ShizukuShell.active()) {
             return ShizukuShell.run(cmd, timeoutMs);
         }
@@ -1221,7 +1243,8 @@ public class AdbService {
         try {
             if (appCtx == null) return;
             android.content.SharedPreferences sp = appCtx.getSharedPreferences("app", 0);
-            if (sp.getBoolean("adb_pair_ok", true) == ok) return;
+            if(ok)AdbAutoRecover.pairPhase(appCtx,"verified");
+            if (sp.contains("adb_pair_ok") && sp.getBoolean("adb_pair_ok", false)==ok)return;
             sp.edit().putBoolean("adb_pair_ok", ok).apply();
             Log.i(TAG, "配对状态更新: " + ok);
         } catch (Throwable ignored) { }
@@ -1527,7 +1550,7 @@ public class AdbService {
                     c.connectTls(dir, HOST, port);
                 } else {
                     applyTcpKeys(c);
-                    c.connect(HOST, port);
+                    connectQuiet(c);
                 }
                 slowConn = c;
                 Log.i(TAG, "重查询连接建立 port=" + port + " tls=" + tlsMode);
@@ -1596,7 +1619,7 @@ public class AdbService {
                     }
                 } else {
                     applyTcpKeys(c);
-                    c.connect(HOST, port);
+                    connectQuiet(c);
                 }
                 longConn = c;
             }
@@ -1938,7 +1961,13 @@ public class AdbService {
     private PssInfo getPss() throws Exception {
         // 用 -c（紧凑机器可读格式）。整份输出只有 ~42KB，可以整段取回后本地过滤；
         // 不再走管道：`| grep` 在 PTY 下只会回前 56 字节（实测），拿不到数据。
-        String best = shR("dumpsys meminfo -c");
+        String best = "";
+        if(android.os.Build.VERSION.SDK_INT>=31) {
+            try { best=shSlow("dumpsys meminfo -c --oom",30000); }
+            catch(Exception ignored){best="";}
+        }
+        if(best==null || !best.contains("proc,") || best.contains("DUMP TIMEOUT")
+                || !best.contains("oom,")) best=shSlow("dumpsys meminfo -c",30000);
 
         // ⚠️ 关键：`dumpsys meminfo -c` 会把**同一个 pid 输出两行**（实测 718 行只有
         // 359 个唯一 pid，init 出现两次：6932 与 7761）。早先的实现直接按包名累加，
@@ -2491,156 +2520,6 @@ public class AdbService {
         }
     }
 
-    private Set<String> getRestricted() throws Exception {
-        Set<String> s = new HashSet<String>();
-        boolean usedQueryOp = false;
-        int qRbgCnt = -1, qRanyCnt = -1;
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            String rawOut = shR("cmd appops query-op RUN_IN_BACKGROUND ignore 2>&1");
-            Set<String> parsed = parseQueryOpPackages(rawOut);
-            if (parsed != null) {
-                s.addAll(parsed);
-                qRbgCnt = parsed.size();
-                usedQueryOp = true;
-            }
-        }
-        if (!usedQueryOp) {
-            // Android 7–9（API 24–28）尚无 `cmd appops query-op` 子命令：
-            // 用 grep 过滤 dumpsys appops 后在纯 Java 中解析（不依赖 awk，兼容 Android 7.0 原厂环境）。
-            String dump = shR("dumpsys appops 2>/dev/null | grep -E '^[[:space:]]*(Uid |Package |RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND)'");
-            if (dump != null) {
-                String curPkg = null;
-                boolean uidIgnored = false;
-                for (String raw : dump.split("\n")) {
-                    String line = raw.trim();
-                    if (line.isEmpty()) continue;
-                    if (line.startsWith("Uid ")) {
-                        curPkg = null;
-                        uidIgnored = false;
-                    } else if (line.startsWith("Package ") && line.endsWith(":")) {
-                        String p = line.substring(8, line.length() - 1).trim();
-                        if (!p.isEmpty() && p.contains(".") && !p.contains(" ")) {
-                            curPkg = p;
-                            if (uidIgnored) s.add(curPkg);
-                        } else {
-                            curPkg = null;
-                        }
-                    } else if ((line.startsWith("RUN_IN_BACKGROUND") || line.startsWith("RUN_ANY_IN_BACKGROUND"))
-                            && (line.contains("ignore")
-                                || line.contains("mode=1;")
-                                || line.endsWith("mode=1")
-                                || line.contains("mode=1 "))) {
-                        if (curPkg != null) s.add(curPkg);
-                        else uidIgnored = true;
-                    }
-                }
-            }
-        }
-
-        // 部分新系统 / 厂商 ROM（实测 vivo OriginOS Android 17）会静默丢弃或忽略已废弃的
-        // RUN_IN_BACKGROUND（回读 "No operations."），但 RUN_ANY_IN_BACKGROUND / WAKE_LOCK /
-        // START_FOREGROUND / standby-bucket 实际生效。若只查 RUN_IN_BACKGROUND，限制计数恒为 0。
-        //
-        // 策略（零误报 + 零额外开销于常规 ROM）：
-        //  1) 若 RUN_IN_BACKGROUND 返回空集，取 RUN_ANY_IN_BACKGROUND=ignore ∩ WAKE_LOCK=ignore：
-        //     系统自带省电策略不会同时把 WAKE_LOCK 设为 ignore，可自动找回旧版已限制的应用；
-        //  2) 对本机持久化追踪名单（PREF_RESTRICT_TRACKED）中未出现在 s 的包，先查
-        //     RUN_ANY_IN_BACKGROUND，仍未命中的分批（每批 30 包，走非 PTY 原始通道）回读真实
-        //     系统态（含 --user 0 / --uid / START_FOREGROUND / WAKE_LOCK / bucket=45）；
-        //     已全部失效的自动剔除，绝不造假状态。
-        Set<String> tracked = getTrackedRestricted();
-        Set<String> missing = new HashSet<String>(tracked);
-        missing.removeAll(s);
-
-        if (usedQueryOp && (s.isEmpty() || !missing.isEmpty())) {
-            Set<String> ranySet = parseQueryOpPackages(
-                    shR("cmd appops query-op RUN_ANY_IN_BACKGROUND ignore 2>&1"));
-            if (ranySet != null) qRanyCnt = ranySet.size();
-            if (ranySet != null && !ranySet.isEmpty()) {
-                if (!missing.isEmpty()) {
-                    for (String p : new ArrayList<String>(missing)) {
-                        if (ranySet.contains(p)) {
-                            s.add(p);
-                            missing.remove(p);
-                        }
-                    }
-                }
-                if (s.isEmpty()) {
-                    Set<String> wlSet = parseQueryOpPackages(
-                            shR("cmd appops query-op WAKE_LOCK ignore 2>&1"));
-                    if (wlSet != null && !wlSet.isEmpty()) {
-                        for (String p : ranySet) {
-                            if (wlSet.contains(p)) {
-                                s.add(p);
-                                missing.remove(p);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        int totalConfirmed = 0;
-        Set<String> stale = new HashSet<String>();
-        String staleSample = "";
-        if (!missing.isEmpty()) {
-            List<String> list = new ArrayList<String>();
-            for (String p : missing) {
-                if (p != null && p.matches("[a-zA-Z0-9._]+")) list.add(p);
-            }
-            boolean hasUidFlag = android.os.Build.VERSION.SDK_INT >= 29;
-            final int CHUNK = 30;
-            for (int off = 0; off < list.size(); off += CHUNK) {
-                int end = Math.min(off + CHUNK, list.size());
-                StringBuilder q = new StringBuilder();
-                for (int i = off; i < end; i++) {
-                    String p = list.get(i);
-                    q.append("b=$(am get-standby-bucket ").append(p).append(" 2>/dev/null | head -1);")
-                     .append("o=$(cmd appops get --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~');");
-                    if (hasUidFlag) {
-                        q.append("case \"$o\" in *ignore*) ;; *) o=\"$o~$(cmd appops get --uid ")
-                         .append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\" ;; esac;");
-                    }
-                    q.append("g=$(cmd appops get --user 0 ").append(p).append(" RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~');")
-                     .append("f=$(cmd appops get --user 0 ").append(p).append(" START_FOREGROUND 2>/dev/null | tr '\\n' '~');")
-                     .append("w=$(cmd appops get --user 0 ").append(p).append(" WAKE_LOCK 2>/dev/null | tr '\\n' '~');")
-                     .append("echo \"CHK|").append(p).append("|$b|$o|$g|$f|$w\";");
-                }
-                // 走非 PTY 原始通道，避免无线 ADB 走 AdbPty 发生截断或回显干扰
-                String vOut = sh4(q.toString(), 30000, true, true, true);
-                Set<String> confirmed = new HashSet<String>();
-                Set<String> checked = new HashSet<String>();
-                parseRestrictVerifyLines(vOut, confirmed, checked);
-                s.addAll(confirmed);
-                totalConfirmed += confirmed.size();
-                for (String p : checked) {
-                    if (!confirmed.contains(p)) stale.add(p);
-                }
-                if (!stale.isEmpty() && staleSample.isEmpty() && vOut != null) {
-                    for (String raw : vOut.split("\n")) {
-                        String line = raw.trim();
-                        if (!line.startsWith("CHK|")) continue;
-                        String[] pts = line.split("\\|", -1);
-                        if (pts.length >= 2 && stale.contains(pts[1].trim())) {
-                            staleSample = logClip(line, 180);
-                            break;
-                        }
-                    }
-                }
-            }
-            if (!stale.isEmpty()) forgetTrackedRestrictedAll(stale);
-        }
-        if (!tracked.isEmpty() || !stale.isEmpty()) {
-            String summary = "getRestricted chan=" + currentChannelName()
-                    + " qRbg=" + qRbgCnt + " qRany=" + qRanyCnt
-                    + " tracked=" + tracked.size() + " chkOk=" + totalConfirmed
-                    + " stale=" + stale.size() + " final=" + s.size()
-                    + (staleSample.isEmpty() ? "" : " staleSample=" + staleSample);
-            opDiag(summary);
-            if (!stale.isEmpty()) Log.w(TAG, summary);
-        }
-        return s;
-    }
 
     /**
      * 读取系统学习到的满电容量，返回 {last, min, max}（mAh）。每次刷新都重新取。
@@ -2648,10 +2527,14 @@ public class AdbService {
      * 注意：grep 不能加 -m1 —— 提前退出会让上游 dumpsys 收到 SIGPIPE，
      * 实测会导致 shell 挂住。让它读完整个输出更稳。
      */
-    private int[] getLearnedCapacity() {
+    private volatile int[] lastCapacity=new int[3];
+    private volatile long capacityNext;
+    private synchronized int[] getLearnedCapacity() {
+        if(clock()<capacityNext)return lastCapacity.clone();
         int last = 0, min = 0, max = 0;
         try {
-            String out = shR("dumpsys batterystats | grep 'learned battery capacity'");
+            String out = shR("dumpsys -t 3 batterystats --charged | grep 'learned battery capacity'");
+            if(!out.contains("Last learned"))out=shR("dumpsys -t 3 batterystats | grep 'learned battery capacity'");
             for (String line : out.split("\n")) {
                 java.util.regex.Matcher m =
                         Pattern.compile("(\\d+)\\s*mAh").matcher(line);
@@ -2664,7 +2547,9 @@ public class AdbService {
         } catch (Exception e) {
             Log.w(TAG, "读取满电容量失败: " + e);
         }
-        return new int[]{last, min, max};
+        if(last>0)lastCapacity=new int[]{last,min,max};
+        capacityNext=clock()+(last>0?21600000L:120000L);
+        return lastCapacity.clone();
     }
 
     /**
@@ -2764,6 +2649,7 @@ public class AdbService {
 
     /** 用户在设置里改设计容量后调用：更新缓存 + 同步落盘；mah <= 0 时清除手动值回到自动探测 */
     public void setDesignMah(int mah) {
+        batteryAt=0;capacityNext=0;
         if (mah >= 1000 && mah <= 30000) {
             designMahCache = mah;
             designSrc = "user";
@@ -2893,7 +2779,11 @@ public class AdbService {
                 putMem(o);
                 return o.toString();
             }
-            o.put("battery", getBattery());
+            o.put("battery", batterySample());
+            synchronized(listGate){
+            if(countsAt>0 && clock()-countsAt<90000L){
+                o.put("archived",archivedCount).put("restricted",limitedCount);
+            }else{
             // 归档包含三种状态：disable-user、uninstall/Binder 卸载当前用户、suspend 暂停归档；
             // 通过桌面快捷方式临时唤醒的应用仍保持归档计数与标志。
             Set<String> archived = new HashSet<String>(getDisabled());
@@ -2906,19 +2796,8 @@ public class AdbService {
             archived.addAll(getSuspended());
             archived.addAll(ArchiveShortcut.tempAwakePackages(appCtx));
             o.put("archived", archived.size());
-            // 🔴 带版本号写入：getRestricted() 要跑一次 shell（约 0.5 秒），
-            //    这期间用户可能刚好点了「限制 / 解限」，本地缓存已经改过。
-            //    这时如果无条件覆盖，刚做的改动就被这次查询的旧结果盖回去了
-            //    （表现为「解限后几秒又被复原」）。所以期间有本地改动就丢弃本次结果，
-            //    等下一轮 full 再对齐。
-            int ep = restrictEpoch;
-            Set<String> fresh = getRestricted();
-            if (ep == restrictEpoch) {
-                lastRestricted = fresh;
-                o.put("restricted", fresh.size());
-            } else {
-                o.put("restricted", lastRestricted.size());
-            }
+            o.put("restricted",policy().index().found.size());
+            }}
             putMem(o);
         } catch (Exception e) {
             Log.w(TAG, "summary 失败: " + e);
@@ -3301,10 +3180,6 @@ public class AdbService {
     public String tuningJson() {
         JSONObject o = new JSONObject();
         try {
-            if (AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.hasPairKey(appCtx)
-                    && !AdbAutoRecover.hasWriteSecureSettings(appCtx) && isLive()) {
-                AdbAutoRecover.ensurePermission(appCtx, this);
-            }
             o.put("boot_recover_supported", AdbAutoRecover.supported());
             o.put("boot_recover", AdbAutoRecover.isEnabled(appCtx));
             o.put("boot_recover_paired", AdbAutoRecover.hasPairKey(appCtx));
@@ -3313,6 +3188,7 @@ public class AdbService {
             o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
             o.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             o.put("boot_recover_connected", isLive());
+            o.put("recovery", AdbAutoRecover.health(appCtx,this,false));
             o.put("shortcut_screen_on_keep", ArchiveShortcut.isScreenOnKeepEnabled(appCtx));
             o.put("shortcut_keep_sec", ArchiveShortcut.getKeepAliveSec(appCtx));
             o.put("screen_off_clean", ScreenOffCleaner.isEnabled(appCtx));
@@ -3569,12 +3445,8 @@ public class AdbService {
     public String listJson(boolean withPss) {
         String st = state();
         if (!"ok".equals(st)) return errorPayload(st, withPss);
-        // 🔴 每次拉全量列表前先补一次限制（手动刷新、切回前台都走这里）。
-        //    用户看到「已限制」的那一刻，限制应该是真的在生效的 ——
-        //    不能等后台那个 3 分钟的 full 周期。约 1.7 秒，只对有进程的包执行。
-        try { reassertRestrictions(); } catch (Throwable ignored) { }
         try {
-            return buildList(withPss);
+            synchronized(listGate){return buildList(false);}
         } catch (Exception e) {
             Log.w(TAG, "取数失败: " + e);
             return errorPayload("error", withPss);
@@ -3730,9 +3602,10 @@ public class AdbService {
     }
 
     private Map<String, String> labelMap(int pkgCount) {
-        long now = System.currentTimeMillis();
-        if (labelCache != null && labelCacheCount == pkgCount
-                && (now - labelCacheAt) < LABEL_TTL) {
+        long now=System.currentTimeMillis(),epoch=labelEpoch;
+        String locale=java.util.Locale.getDefault().toString();
+        if(labelCache!=null && labelCacheCount==pkgCount && epoch==mappedEpoch && locale.equals(lastLocale)
+                && now-labelCacheAt<LABEL_TTL){
             return labelCache;
         }
         Map<String, String> m = new HashMap<String, String>();
@@ -3774,11 +3647,14 @@ public class AdbService {
             // 用 getInstalledPackages 而不是 getInstalledApplications：顺带拿到 versionCode，
             // 前端要用它判断「应用更新后 AOT 记录是否失效」，同时缓存第三方应用版本供 AotKeeper 复用。
             Map<String, Long> userVers = new java.util.LinkedHashMap<String, Long>();
+            Map<String,Integer> ids=new HashMap<>();
+            verCache.clear();
             for (android.content.pm.PackageInfo pi : pm.getInstalledPackages(0)) {
                 android.content.pm.ApplicationInfo ai = pi.applicationInfo;
                 if (ai == null) continue;
                 try {
-                    long vc = pi.getLongVersionCode();
+                    ids.put(ai.packageName,ai.uid);
+                    long vc=android.os.Build.VERSION.SDK_INT>=28?pi.getLongVersionCode():pi.versionCode;
                     verCache.put(ai.packageName, vc);
                     boolean isSys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
                     boolean isUpdSys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
@@ -3796,6 +3672,8 @@ public class AdbService {
                     m.put(ai.packageName, nm);
                 } catch (Throwable ignored) { }
             }
+            uidLookup=ids;
+            mappedEpoch=epoch;lastLocale=locale;
             userVerCache = userVers;
             userVerCacheAt = now;
         } catch (Throwable e) {
@@ -3807,67 +3685,111 @@ public class AdbService {
         return m;
     }
 
-    private String buildList(boolean withPss) throws Exception {
-
-        // 🔴 索引信息必须在组装 apps 之前读好：下面每个应用要按 in_index 决定
-        //    显不显示定位按钮。放到函数末尾去读的话，这一轮用的永远是上一轮的旧值
-        //    （表现就是「明明桌面上没这个应用，定位按钮还在」）。
-        try {
-            locIndexAt = appCtx == null ? 0
-                    : appCtx.getSharedPreferences("app", 0).getLong("locIndexAt", 0);
-            locIndexReady = locIndexAt > 0;
-            // 索引是否**没建完**：locIndexPage > 1 说明上次遍历中途被打断，
-            // 下次点「开始」会从这一页续传。前端据此提示用户去补齐索引。
-            // 🔴 重建时索引会被清空，但 locIndexAt 还是旧的 → 光看 idx_ready 会误判成「有索引」，
-            //    结果一堆应用没有定位按钮又没有任何解释（实测被问到）。
-            locIndexPage = appCtx == null ? 1
-                    : appCtx.getSharedPreferences("app", 0).getInt("locIndexPage", 1);
-            java.util.Set<String> keys = new java.util.HashSet<String>();
-            if (locIndexReady && appCtx != null) {
-                org.json.JSONObject idx = new org.json.JSONObject(
-                        appCtx.getSharedPreferences("app", 0).getString("locIndex", "{}"));
-                java.util.Iterator<String> it = idx.keys();
-                while (it.hasNext()) keys.add(it.next());
-            }
-            locIndexKeys = keys;
-        } catch (Throwable ignored) { }
-
-        // 夹心双采样首拍：在 pm/alarm/restricted/ps（自然耗时 ~1–1.8s）之前先拍 t0，
-        // 列表刷新完毕后再拍 t1 做真实瞬时功率差分，零额外等待、零后台轮询。
-        AppOpsPower.UidFreqSnap uidSnap0 = withPss ? AppOpsPower.readUidTimeInState(this) : null;
-        PssInfo pssInfo = withPss ? getPss() : new PssInfo();
-        Map<String, Long> pss = pssInfo.pss;
-
-        Set<String> active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
-        Set<String> all = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-u", "--user", "0");
-        if (all.isEmpty()) all = active;
-        // 必须带 -u：L2/L3 对 user 0 卸载的系统应用不会出现在裸 `pm list packages -s` 中，
-        // 不加 -u 会导致刷新后仍显示「已归档」但蓝色「系统」标签丢失。
-        Set<String> system = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-s", "-u", "--user", "0");
-        Set<String> disabled = getDisabled();
-        Set<String> suspended = getSuspended();
-        if (DEBUG) Log.i(TAG, "active=" + active.size() + " all=" + all.size()
-                + " system=" + system.size() + " suspended=" + suspended.size()
-                + " restricted=" + getRestricted().size());
-        // alarm 唤醒次数：只有需要完整数据时才查（一次 dumpsys alarm 约 0.3-0.6 秒）
-        Map<String, Integer> wakeups = withPss
-                ? getWakeups() : new HashMap<String, Integer>();
-        if (DEBUG) Log.i(TAG, "pss 条目数=" + pss.size()
-                + " cpu 条目数=" + pssInfo.cpuMs.size()
-                + " wakeups 条目数=" + wakeups.size());
-        Set<String> restricted = getRestricted();
-        Map<String, String> labels = labelMap(all.size());
-
-        // 对 pm uninstall --user 0 的系统应用补查 LAUNCHER 入口与系统 APK 路径（PackageManager 会跳过它们）
-        Set<String> uninstalledSys = new HashSet<String>();
-        for (String p : all) {
-            if (!active.contains(p) && !disabled.contains(p)) uninstalledSys.add(p);
+    /** One transport, four independent count/size/exit validations. Old path remains the fallback. */
+    private List<Set<String>> packageGroups() throws Exception {
+        StringBuilder batch=new StringBuilder();
+        for(String opt:new String[]{"","-u","-s -u","-d"}){
+            batch.append("echo @GROUP; x=$(pm list packages ").append(opt)
+              .append(" --user 0 2>/dev/null); rc=$?; n=0; b=0; ")
+              .append("if [ -n \"$x\" ]; then printf '%s\\n' \"$x\"; n=$(printf '%s\\n' \"$x\" | grep -c '^package:'); b=$((${#x}+1)); fi; ")
+              .append("echo ").append(PKG_SNAPSHOT_SENTINEL).append("$rc,$n,$b; ");
         }
-        probeUninstalledPkgs(uninstalledSys);
+        List<Set<String>> list=new ArrayList<>();
+        try {
+            String raw=policyRead(batch.append("echo @COMPLETE").toString()).replace("\r","").trim();
+            String[] parts=raw.split("@GROUP\\n",-1);
+            if(parts.length!=5||!raw.endsWith("@COMPLETE"))throw new IOException("incomplete group");
+            for(int i=1;i<=4;i++){
+                PkgSnapshotParse p=parsePkgSnapshot(parts[i]);
+                if(!p.ended||p.exitCode!=0||p.packages.size()!=p.expectedRows||
+                        p.bodyBytes!=p.expectedBytes||(i<4&&p.expectedRows<PKG_SNAPSHOT_MIN_ROWS))
+                    throw new IOException("incomplete snapshot "+i);
+                list.add(p.packages);
+            }
+            if(!list.get(1).containsAll(list.get(0))||!list.get(1).containsAll(list.get(2))
+                    ||!list.get(0).containsAll(list.get(3)))throw new IOException("sets changed");
+            return list;
+        }catch(AdbClient.AuthPendingException e){throw e;}
+        catch(Exception e){opDiag("group fallback "+e.getClass().getSimpleName());}
+        list.clear();
+        list.add(pkgsMin(PKG_SNAPSHOT_MIN_ROWS,"--user","0"));
+        list.add(pkgsMin(PKG_SNAPSHOT_MIN_ROWS,"-u","--user","0"));
+        list.add(pkgsMin(PKG_SNAPSHOT_MIN_ROWS,"-s","-u","--user","0"));
+        list.add(getDisabled());
+        return list;
+    }
 
-        // 每个应用当前有几个进程。多进程通常意味着它在后台挂了常驻组件
-        // （:pushservice / :channel / :widget / :longlink…），是「偷偷活动」的直接证据。
-        // 一次 ps 就够，约 0.5 秒；比前面几条 pm 查询便宜。
+    private static long clock(){return android.os.SystemClock.elapsedRealtime();}
+    private final Object listGate=new Object();
+    private volatile long labelEpoch, mappedEpoch=-1, countsAt;
+    private volatile int archivedCount,limitedCount;
+    private volatile String lastLocale="";
+    private volatile java.util.concurrent.FutureTask<String> statsTask;
+    private volatile long snapshotNumber;
+    private final java.util.concurrent.ExecutorService meter=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile Map<String,Integer> uidLookup=Collections.emptyMap();
+    private volatile long batteryAt;
+    private volatile JSONObject sharedBattery;
+    private final Object batteryGate=new Object();
+
+    void invalidatePackage(String p) {
+        labelEpoch++;
+        countsAt=0;
+        if(p==null)return;
+        synchronized(uninstalledLauncherCache){uninstalledLauncherCache.remove(p);}
+        synchronized(uninstalledApkCache){uninstalledApkCache.remove(p);}
+    }
+    private JSONObject batterySample() throws Exception{
+        synchronized(batteryGate){
+            if(sharedBattery==null||clock()-batteryAt>8000){
+                sharedBattery=getBattery();batteryAt=clock();
+            }
+            return sharedBattery;
+        }
+    }
+    private static final class Meter {
+        long ms;
+        AppOpsPower.UidFreqSnap snap;
+        PssInfo data;
+    }
+    private final Object meterGate=new Object();
+    private java.util.concurrent.FutureTask<Meter> running;
+    private java.util.concurrent.FutureTask<Meter> beginMeter(){
+        synchronized(meterGate){
+            if(running==null||running.isDone()){
+                running=new java.util.concurrent.FutureTask<Meter>(new java.util.concurrent.Callable<Meter>(){public Meter call() throws Exception{
+                    long t=clock();
+                    Meter m=new Meter();
+                    m.snap=AppOpsPower.readUidTimeInState(AdbService.this);
+                    m.data=getPss();
+                    m.ms=clock()-t;
+                    return m;
+                }});
+                meter.execute(running);
+            }
+            return running;
+        }
+    }
+    String stats(String token){
+        try{
+            java.util.concurrent.FutureTask<String> task=statsTask;
+            if(task!=null && String.valueOf(snapshotNumber).equals(token))
+                return task.get(70,java.util.concurrent.TimeUnit.SECONDS);
+        }catch(Exception e){opDiag("metrics failed "+e.getClass().getSimpleName());}
+        return "{\"ok\":false}";
+    }
+    private String metrics(long id,long started,long first,long pkgTime,long checkTime,
+                           List<String> packages,java.util.concurrent.FutureTask<Meter> pending) throws Exception{
+        if(id!=snapshotNumber)return "{}";
+        Meter measured;
+        try{measured=pending.get();}catch(Exception failure){measured=new Meter();}
+        if(measured.data==null)measured.data=new PssInfo();
+        PssInfo pssInfo=measured.data;
+        boolean memoryOk=!pssInfo.pss.isEmpty();
+        AppOpsPower.UidFreqSnap uidSnap0=measured.snap;
+        Map<String, Long> pss=pssInfo.pss;
+        Map<String,Integer> wakeups=getWakeups();
+        boolean withPss=memoryOk;
         Map<String, Integer> procCnt = new HashMap<String, Integer>();
         try {
             for (String line : sh("ps -A -o NAME 2>/dev/null").split("\n")) {
@@ -3879,15 +3801,6 @@ public class AdbService {
                 procCnt.put(p, old == null ? 1 : old + 1);
             }
         } catch (Exception ignored) { }
-
-        List<JSONObject> apps = new ArrayList<JSONObject>();
-        List<String> sortedPkgs = new ArrayList<String>(all);
-        Collections.sort(sortedPkgs);
-        // 把自己排除掉：在列表里对着自己点「归档」会直接把本应用冻结，界面立刻打不开，
-        // 只能回电脑用 adb shell pm enable 救回来 —— 这种误操作不值得给机会。
-        String selfPkg = appCtx == null ? null : appCtx.getPackageName();
-
-        // Millet 白名单（豁免后台限制）：一条 settings get，顺手带上，前端好打「白名单」胶囊
         Set<String> white = new HashSet<String>();
         try {
             String ml = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
@@ -3898,7 +3811,6 @@ public class AdbService {
                 }
             }
         } catch (Exception ignored) { }
-
         // 夹心双采样尾拍：计算每个应用的当前估算功率（W）
         Map<String, Double> appPowerW = new HashMap<String, Double>();
         if (withPss) {
@@ -3938,26 +3850,94 @@ public class AdbService {
                         }
                     }
                 }
-                Map<String, Integer> pkgToUid = new HashMap<String, Integer>();
-                if (appCtx != null) {
-                    try {
-                        List<android.content.pm.ApplicationInfo> ais =
-                                appCtx.getPackageManager().getInstalledApplications(0);
-                        if (ais != null) {
-                            for (android.content.pm.ApplicationInfo ai : ais) {
-                                if (ai != null && ai.packageName != null) {
-                                    pkgToUid.put(ai.packageName, Integer.valueOf(ai.uid));
-                                }
-                            }
-                        }
-                    } catch (Throwable ignored) { }
-                }
+                Map<String, Integer> pkgToUid=uidLookup;
                 AppOpsPower.CpuPowerModel model = AppOpsPower.getCpuPowerModel(this);
                 JSONObject livePower = AppOpsPower.readLivePower(appCtx);
                 appPowerW = AppOpsPower.estimateAppPowerWatts(
                         uidSnap0, uidSnap1, deltaCpuMsByPkg, statDtMs, pkgToUid, model, livePower);
             } catch (Throwable ignored) { }
         }
+        JSONObject out=new JSONObject(),patches=new JSONObject();
+        for(String pkg:packages){
+            if(!pss.containsKey(pkg)&&!procCnt.containsKey(pkg)&&!wakeups.containsKey(pkg)&&!appPowerW.containsKey(pkg)&&!white.contains(pkg))continue;
+            JSONObject a=new JSONObject();
+            a.put("white",white.contains(pkg));
+                Long v = pss.get(pkg);
+                a.put("pss", v == null ? 0 : v);
+                Long cpu = pssInfo.cpuMs.get(pkg);
+                a.put("cpu_ms", cpu == null ? 0 : cpu.longValue());
+                Double pw = appPowerW.get(pkg);
+                if (pw != null && pw.doubleValue() > 0.0) a.put("power_w", pw.doubleValue());
+                Integer wk = wakeups.get(pkg);
+                a.put("wakeups", wk == null ? 0 : wk.intValue());
+                a.put("active", pssInfo.active.contains(pkg));
+                Integer pc = procCnt.get(pkg);
+                if (pc != null && pc.intValue() > 0) a.put("procs", pc.intValue());
+            patches.put(pkg,a);
+        }
+        long b0=clock();
+        try{out.put("battery",batterySample());}catch(Exception ignored){}
+        try{putMem(out);}catch(Exception ignored){}
+        try{out.put("perf",getPerfMode());}catch(Exception ignored){}
+        long end=clock();
+        String timing="list chan="+currentChannelName()+" apps="+packages.size()+" pss="+measured.ms+
+            " packages="+pkgTime+" restrict="+checkTime+" battery="+(end-b0)+" base="+first+" subtotal="+(end-started)+"ms";
+        Log.i(TAG,timing);opDiag(timing);
+        return out.put("ok",true).put("snapshot",id).put("with_pss",memoryOk)
+           .put("stats",patches).put("sampleAt",System.currentTimeMillis()).put("cost",end-started).toString();
+    }
+    private String buildList(boolean withPss) throws Exception {
+        final long startMs = android.os.SystemClock.elapsedRealtime();
+        // 🔴 索引信息必须在组装 apps 之前读好：下面每个应用要按 in_index 决定
+        //    显不显示定位按钮。放到函数末尾去读的话，这一轮用的永远是上一轮的旧值
+        //    （表现就是「明明桌面上没这个应用，定位按钮还在」）。
+        try {
+            locIndexAt = appCtx == null ? 0
+                    : appCtx.getSharedPreferences("app", 0).getLong("locIndexAt", 0);
+            locIndexReady = locIndexAt > 0;
+            // 索引是否**没建完**：locIndexPage > 1 说明上次遍历中途被打断，
+            // 下次点「开始」会从这一页续传。前端据此提示用户去补齐索引。
+            // 🔴 重建时索引会被清空，但 locIndexAt 还是旧的 → 光看 idx_ready 会误判成「有索引」，
+            //    结果一堆应用没有定位按钮又没有任何解释（实测被问到）。
+            locIndexPage = appCtx == null ? 1
+                    : appCtx.getSharedPreferences("app", 0).getInt("locIndexPage", 1);
+            java.util.Set<String> keys = new java.util.HashSet<String>();
+            if (locIndexReady && appCtx != null) {
+                org.json.JSONObject idx = new org.json.JSONObject(
+                        appCtx.getSharedPreferences("app", 0).getString("locIndex", "{}"));
+                java.util.Iterator<String> it = idx.keys();
+                while (it.hasNext()) keys.add(it.next());
+            }
+            locIndexKeys = keys;
+        } catch (Throwable ignored) { }
+
+        final long id=++snapshotNumber;
+        final java.util.concurrent.FutureTask<Meter> pending=beginMeter();
+
+        List<Set<String>> group=packageGroups();
+        Set<String> active=group.get(0),all=group.get(1),system=group.get(2),disabled=group.get(3);
+        Set<String> suspended = getSuspended();
+        long pkgMs = android.os.SystemClock.elapsedRealtime();
+        long r0 = android.os.SystemClock.elapsedRealtime();
+        RestrictionPolicy.Index policies=policy().index();
+        Set<String> restricted=policies.found;
+        long r1 = android.os.SystemClock.elapsedRealtime();
+        Map<String, String> labels = labelMap(all.size());
+
+        // 对 pm uninstall --user 0 的系统应用补查 LAUNCHER 入口与系统 APK 路径（PackageManager 会跳过它们）
+        Set<String> uninstalledSys = new HashSet<String>();
+        for (String p : all) {
+            if (!active.contains(p) && !disabled.contains(p)) uninstalledSys.add(p);
+        }
+        probeUninstalledPkgs(uninstalledSys);
+
+
+        List<JSONObject> apps = new ArrayList<JSONObject>();
+        List<String> sortedPkgs = new ArrayList<String>(all);
+        Collections.sort(sortedPkgs);
+        // 把自己排除掉：在列表里对着自己点「归档」会直接把本应用冻结，界面立刻打不开，
+        // 只能回电脑用 adb shell pm enable 救回来 —— 这种误操作不值得给机会。
+        String selfPkg = appCtx == null ? null : appCtx.getPackageName();
 
         Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
         PkgSafety.ensureLoaded(appCtx);
@@ -3966,7 +3946,6 @@ public class AdbService {
             if (pkg.equals(selfPkg)) continue;
             JSONObject a = new JSONObject();
             try {
-                a.put("white", white.contains(pkg));
                 Long vc = verCache.get(pkg);
                 if (vc != null) a.put("ver", vc.longValue());
                 String label = labels.get(pkg);
@@ -3987,19 +3966,11 @@ public class AdbService {
                 a.put("frozen", isFrozen);
                 if (isSuspended) a.put("suspended", true);
                 a.put("system", system.contains(pkg));
-                Long v = pss.get(pkg);
-                a.put("pss", v == null ? 0 : v);
-                Long cpu = pssInfo.cpuMs.get(pkg);
-                a.put("cpu_ms", cpu == null ? 0 : cpu.longValue());
-                Double pw = appPowerW.get(pkg);
-                if (pw != null && pw.doubleValue() > 0.0) a.put("power_w", pw.doubleValue());
-                Integer wk = wakeups.get(pkg);
-                a.put("wakeups", wk == null ? 0 : wk.intValue());
-                a.put("active", pssInfo.active.contains(pkg));
                 a.put("restricted", restricted.contains(pkg));
-                // 有进程就带这个字段：1 个进程也显示，用户点开能看是哪条、占多少
-                Integer pc = procCnt.get(pkg);
-                if (pc != null && pc.intValue() > 0) a.put("procs", pc.intValue());
+                String tag=policies.tags.get(pkg);
+                if(tag!=null)a.put("policy",tag);
+                else if(!policies.complete)a.put("policy","unknown");
+                if(policies.managed.contains(pkg))a.put("managed",true);
                 // 只有当前未归档且桌面能放图标的才显示「定位」按钮；纯服务类应用没有启动入口
                 boolean inShortcutable = shortcutableSet != null && shortcutableSet.contains(pkg);
                 a.put("launcher", !isFrozen && inShortcutable);
@@ -4007,7 +3978,7 @@ public class AdbService {
                 boolean hasIcon = inShortcutable || isUninstalledLaunchable(pkg);
                 a.put("has_icon", hasIcon);
                 // 桌面索引里没有这个名字 = 桌面上没有它的图标，定位必然失败 → 不显示按钮
-                a.put("in_index", locIndexKeys != null && locIndexKeys.contains(label));
+                a.put("in_index",locIndexKeys!=null&&(locIndexKeys.contains(label)||locIndexKeys.contains(pkg)));
                 a.put("idx_ready", locIndexReady);
                 // 系统包安全等级码（u=红线 / e=谨慎 / a=进阶 / r=推荐），未命中不写字段省体积
                 String safeLvl = PkgSafety.levelOf(appCtx, pkg);
@@ -4016,8 +3987,6 @@ public class AdbService {
             apps.add(a);
         }
 
-        final Map<String, JSONObject> byPkg = new HashMap<String, JSONObject>();
-        for (JSONObject a : apps) byPkg.put(a.optString("pkg"), a);
         Collections.sort(apps, new Comparator<JSONObject>() {
             @Override
             public int compare(JSONObject x, JSONObject y) {
@@ -4048,8 +4017,8 @@ public class AdbService {
             out.put("total", all.size());
             out.put("frozen", frozen);
             out.put("restricted_count", restrictedCount);
-            out.put("with_pss", withPss);
-            out.put("battery", getBattery());
+            out.put("with_pss",false).put("snapshot",id);
+            archivedCount=frozen;limitedCount=restrictedCount;countsAt=clock();
             out.put("adb_ok", true);
             out.put("adb_state", "ok");
             out.put("adb_msg", "");
@@ -4065,7 +4034,6 @@ public class AdbService {
             out.put("a11y_enabled", A11yService.configured(appCtx));
             out.put("idx_at", locIndexAt);
             out.put("idx_partial", locIndexPage > 1);
-            out.put("perf", getPerfMode());
             // 「系统频繁取消性能模式」的暂停状态：前端据此弹一次说明
             try {
                 android.content.SharedPreferences sp = appCtx.getSharedPreferences("app", 0);
@@ -4073,14 +4041,16 @@ public class AdbService {
                 out.put("perf_paused", paused);
                 if (paused) out.put("perf_reverts", sp.getString("perfReverts", ""));
             } catch (Throwable ignored) { }
-            if (withPss) {
-                long[] mem = getMemInfo();
-                out.put("mem_total", mem[0]);
-                out.put("mem_avail", mem[1]);
-                out.put("mem_pct", mem[0] > 0
-                        ? Math.round((mem[0] - mem[1]) * 1000.0 / mem[0]) / 10.0 : 0);
-            }
-        } catch (Exception ignored) { }
+        }catch(Exception e){throw e;}
+        final long first=clock()-startMs;
+        out.put("baseMs",first);
+        sortedPkgs.remove(selfPkg);
+        java.util.concurrent.FutureTask<String> task=new java.util.concurrent.FutureTask<>(
+            new java.util.concurrent.Callable<String>(){public String call() throws Exception{return metrics(id,startMs,first,pkgMs-startMs,r1-r0,sortedPkgs,pending);}});
+        statsTask=task;
+        meter.execute(task);
+        String timing="base ready id="+id+" apps="+apps.size()+" ms="+first;
+        opDiag(timing);Log.i(TAG,timing);
         return out.toString();
     }
 
@@ -4165,6 +4135,7 @@ public class AdbService {
 
     /** action: freeze / unfreeze / restrict / unrestrict */
     public String batch(String pkgsJson, String action) {
+        countsAt=0;
         String st = state();
         JSONObject out = new JSONObject();
         JSONArray fail = new JSONArray();
@@ -4220,8 +4191,14 @@ public class AdbService {
         if (("freeze".equals(action) || "unfreeze".equals(action)) && !items.isEmpty()) {
             Log.i(TAG, "归档批量 action=" + action + " n=" + items.size());
         }
-        for (String p : items) {
-            boolean done = doOne(p, action, active, disabled, suspended, systemSet);
+        JSONObject results=new JSONObject();
+        for (String p : new java.util.LinkedHashSet<String>(items)) {
+            boolean done;
+            if ("restrict".equals(action)||"unrestrict".equals(action)) {
+                JSONObject r=policy().change(p,"unrestrict".equals(action));
+                done=r.optBoolean("ok");
+                try{results.put(p,r);}catch(Exception ignored){}
+            } else done = doOne(p, action, active, disabled, suspended, systemSet);
             verdicts.put(p, Boolean.valueOf(done));
             if (done) {
                 ok++;
@@ -4233,7 +4210,8 @@ public class AdbService {
             logArchivePostState(action, items, verdicts);
         }
         try {
-            out.put("ok", ok);
+            out.put("results",results);
+            out.put("ok",ok);
             out.put("fail", fail);
             out.put("adb_ok", true);
             out.put("adb_state", "ok");
@@ -4473,224 +4451,6 @@ public class AdbService {
                 logArchiveResult("unfreeze", p, allOk, path.toString());
                 return allOk;
             }
-            if ("restrict".equals(action)) {
-                // 🔴 绝不允许限制自己：本 App 的进程一旦被冻，
-                //    用户就没有任何入口能回来解除限制了。
-                if (appCtx != null && p.equals(appCtx.getPackageName())) {
-                    Log.w(TAG, "拒绝限制本应用: " + p);
-                    return false;
-                }
-                // 🔴 一次连接把五件事都做完（逐条连接每次多 ~300ms 往返）：
-                //
-                //  1) 踢出电池优化白名单 —— 不做这一步，后面全是空转：
-                //     白名单应用的 standby 分组恒为 EXEMPTED(5)，此时
-                //     set-standby-bucket / set-inactive 一律**静默失败**（命令无报错、
-                //     状态纹丝不动）。实测 org.jellyfin.mobile：留在白名单里怎么设都不动，
-                //     移出后 5→45 立刻生效。
-                //
-                //  2) set-standby-bucket restricted —— 系统最严档（bucket 45）：
-                //     后台网络、JobScheduler、闹钟全部受限，进程也会被 cgroup freezer
-                //     冻结。5.0.8 起直接跳这一档，不再先写 RARE(40)。
-                //     🔴 旧写法 `am set-inactive true` 实际就是把分组写成 40，
-                //        会和 45 互相覆盖，所以补做逻辑也一并改掉了。
-                //
-                //  3) RUN_ANY_IN_BACKGROUND=ignore —— 这一条是**兜底**：
-                //     系统给 45 档自动配的就是它（实测 bucket=45 的应用这条全是 ignore），
-                //     而 ROM 会拒绝把刚用过的应用降进 45 档（ACTIVE=10 / WORKING_SET=20 /
-                //     FREQUENT=30 推不动，60 个第三方里卡了 16 个）。这种时候
-                //     bucket 写不进去，但这条 op 写得进去且不被回滚 —— 后台起服务、
-                //     拉闹钟的执法点就是它，所以该拦的还能拦住。
-                //
-                //  4) RUN_IN_BACKGROUND=ignore —— 这条在 HyperOS 上实测无效，只作索引：
-                //     appops query-op 靠它列出整个限制名单。注意它和上面那条是**两个不同的 op**。
-                //
-                //  5) START_FOREGROUND=ignore —— 禁止它启动前台服务，堵掉
-                //     「我是前台服务」这条躲过后台清理的路。
-                //
-                //  6) WAKE_LOCK=ignore —— 禁止持有唤醒锁，待机时不会把 CPU 拽醒。
-                //
-                // 3/4/5/6 是持久 AppOps 设置（存系统库，重启也在），不用每次补做；
-                // 2 会被「用户打开应用」清掉，由 reassertRestrictions 周期补。
-                //
-                // 回读两项只为**判定与留痕**，不要求全部命中：
-                //   BUCKET —— 分组是否落到 45
-                //   INDEX  —— 索引标记是否写进去（appops query-op 靠它列名单）
-                // 不同 ROM 对个别命令的支持程度不一样（比如有的拦 doze 白名单、
-                // 有的拦 standby 分组），**任何一条成功就算限制成功** ——
-                // 已经成功的那条会一直生效，没成功的下次刷新会重来一遍。
-                // 🔴 限制命令统一走 shWrite（ADB 下直走 shell,v2,raw，不走交互式 PTY），
-                //    彻底避免 mksh 80 列行编辑回显把字面 "ignore" 混进输出导致假成功或帧丢失超时。
-                //    并逐项回读 BUCKET + 四条 AppOp（RBG/RANY/SFG/WL），绝不做模糊 contains("ignore")。
-                String out = shWrite("cmd deviceidle whitelist -" + p + " 2>&1"
-                        + "; am set-standby-bucket " + p + " restricted 2>&1"
-                        + "; cmd appops set " + p + " RUN_ANY_IN_BACKGROUND ignore 2>&1"
-                        + "; cmd appops set " + p + " RUN_IN_BACKGROUND ignore 2>&1"
-                        + "; cmd appops set " + p + " START_FOREGROUND ignore 2>&1"
-                        + "; cmd appops set " + p + " WAKE_LOCK ignore 2>&1"
-                        + "; echo \"BUCKET=$(am get-standby-bucket " + p + " 2>/dev/null | head -1)\""
-                        + "; echo \"RBG=$(cmd appops get --user 0 " + p + " RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"RANY=$(cmd appops get --user 0 " + p + " RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"SFG=$(cmd appops get --user 0 " + p + " START_FOREGROUND 2>/dev/null | tr '\\n' '~')\""
-                        + "; echo \"WL=$(cmd appops get --user 0 " + p + " WAKE_LOCK 2>/dev/null | tr '\\n' '~')\"", 30000);
-                if (out == null) return false;
-                boolean removed = out.contains("Removed:");
-                String bucketVal = extractKvLine(out, "BUCKET=");
-                String rbgVal = extractKvLine(out, "RBG=");
-                String ranyVal = extractKvLine(out, "RANY=");
-                String sfgVal = extractKvLine(out, "SFG=");
-                String wlVal = extractKvLine(out, "WL=");
-                boolean bucketOk = isRestrictedBucket(bucketVal);
-                boolean rbgOk = isAppOpMode(rbgVal, "ignore");
-                boolean ranyOk = isAppOpMode(ranyVal, "ignore");
-                boolean sfgOk = isAppOpMode(sfgVal, "ignore");
-                boolean wlOk = isAppOpMode(wlVal, "ignore");
-
-                // 自动升级兜底：若默认包维度写入后 RBG 与 RANY 均未落地（或 5 项均未生效），
-                // 自动补写一次 --user 0 与 --uid（含数字 UID，兼容 Android 10–17 与多用户/分身 ROM），
-                // 并回读全部 5 项核验（含 --uid 维度回读），绝不写死任何品牌。
-                String escOut = "";
-                if (!rbgOk && !ranyOk) {
-                    int pkgUid = resolvePkgUid(p);
-                    StringBuilder esc = new StringBuilder();
-                    if (android.os.Build.VERSION.SDK_INT >= 28) {
-                        esc.append("am set-standby-bucket --user 0 ").append(p).append(" restricted 2>&1; ");
-                    }
-                    esc.append("cmd appops set --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND ignore 2>&1")
-                       .append("; cmd appops set --user 0 ").append(p).append(" RUN_IN_BACKGROUND ignore 2>&1")
-                       .append("; cmd appops set --user 0 ").append(p).append(" START_FOREGROUND ignore 2>&1")
-                       .append("; cmd appops set --user 0 ").append(p).append(" WAKE_LOCK ignore 2>&1");
-                    if (android.os.Build.VERSION.SDK_INT >= 29) {
-                        String uidTarget = pkgUid > 0 ? String.valueOf(pkgUid) : p;
-                        esc.append("; cmd appops set --uid ").append(p).append(" RUN_ANY_IN_BACKGROUND ignore 2>&1")
-                           .append("; cmd appops set --uid ").append(p).append(" RUN_IN_BACKGROUND ignore 2>&1")
-                           .append("; cmd appops set --uid ").append(p).append(" START_FOREGROUND ignore 2>&1")
-                           .append("; cmd appops set --uid ").append(p).append(" WAKE_LOCK ignore 2>&1");
-                        if (pkgUid > 0) {
-                            esc.append("; cmd appops set --uid ").append(uidTarget).append(" RUN_ANY_IN_BACKGROUND ignore 2>&1")
-                               .append("; cmd appops set --uid ").append(uidTarget).append(" START_FOREGROUND ignore 2>&1")
-                               .append("; cmd appops set --uid ").append(uidTarget).append(" WAKE_LOCK ignore 2>&1");
-                        }
-                    }
-                    esc.append("; echo \"BUCKET=$(am get-standby-bucket ").append(p).append(" 2>/dev/null | head -1)\"")
-                       .append("; echo \"RBG=$(cmd appops get --user 0 ").append(p).append(" RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"")
-                       .append("; echo \"RANY=$(cmd appops get --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"")
-                       .append("; echo \"SFG=$(cmd appops get --user 0 ").append(p).append(" START_FOREGROUND 2>/dev/null | tr '\\n' '~')\"")
-                       .append("; echo \"WL=$(cmd appops get --user 0 ").append(p).append(" WAKE_LOCK 2>/dev/null | tr '\\n' '~')\"");
-                    if (android.os.Build.VERSION.SDK_INT >= 29) {
-                        esc.append("; echo \"RANYU=$(cmd appops get --uid ").append(p)
-                           .append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"");
-                    }
-                    String out2 = shWrite(esc.toString(), 25000);
-                    if (out2 != null) {
-                        escOut = out2;
-                        String b2 = extractKvLine(out2, "BUCKET=");
-                        if (!b2.isEmpty()) bucketVal = b2;
-                        rbgVal = extractKvLine(out2, "RBG=");
-                        ranyVal = extractKvLine(out2, "RANY=");
-                        String ranyuVal = extractKvLine(out2, "RANYU=");
-                        if (!ranyuVal.isEmpty()) {
-                            ranyVal = ranyVal.isEmpty() ? ranyuVal : (ranyVal + "~" + ranyuVal);
-                        }
-                        sfgVal = extractKvLine(out2, "SFG=");
-                        wlVal = extractKvLine(out2, "WL=");
-                        bucketOk = isRestrictedBucket(bucketVal);
-                        rbgOk = isAppOpMode(rbgVal, "ignore");
-                        ranyOk = isAppOpMode(ranyVal, "ignore");
-                        sfgOk = isAppOpMode(sfgVal, "ignore");
-                        wlOk = isAppOpMode(wlVal, "ignore");
-                    }
-                }
-                // 🔴 严禁把「仅移出电池白名单（removed）」算作限制成功：
-                //    若 5 项限制均未生效，紧接着 listJson -> getRestricted() 核验必判失效并清除记录，
-                //    表现为「提示限制成功，刷新后依然不在已限制列表」。
-                boolean ok = rbgOk || ranyOk || sfgOk || wlOk || bucketOk;
-                if (removed) rememberWhitelistRemoved(p);
-                String diagLine = "限制结果 pkg=" + p + " ok=" + ok + " chan=" + currentChannelName()
-                        + " bucket=" + bucketVal
-                        + " rbg=" + rbgOk + " rany=" + ranyOk + " sfg=" + sfgOk + " wl=" + wlOk
-                        + " rmWl=" + removed + " rawRbg=" + logClip(rbgVal, 40)
-                        + " rawRany=" + logClip(ranyVal, 40)
-                        + " rawSfg=" + logClip(sfgVal, 32)
-                        + " rawWl=" + logClip(wlVal, 32)
-                        + (ok ? "" : " rawErr=" + logClip(escOut.isEmpty() ? out : escOut, 160));
-                opDiag(diagLine);
-                if (ok) Log.i(TAG, diagLine); else Log.w(TAG, diagLine);
-                if (ok) {
-                    rememberTrackedRestricted(p);
-                    markRestricted(p, true);
-                }
-                return ok;
-            }
-            if ("unrestrict".equals(action)) {
-                // 解限必须把限制时设的全撤回（含 Android 10+ 可能触发的 --user 0 / --uid 兜底），
-                // 否则会出现「界面已解除，但应用还是启动不了前台服务 / 还是拿不到唤醒锁」的怪状态。
-                // START_FOREGROUND 和 WAKE_LOCK 用 default（恢复系统默认）而不是 allow，
-                // 避免把本来就被系统限制的应用改成完全放行。
-                int pkgUid = resolvePkgUid(p);
-                StringBuilder reset = new StringBuilder();
-                reset.append("am set-standby-bucket ").append(p).append(" active 2>&1");
-                if (android.os.Build.VERSION.SDK_INT >= 28) {
-                    reset.append("; am set-standby-bucket --user 0 ").append(p).append(" active 2>&1");
-                }
-                reset.append("; cmd appops set --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND allow 2>&1")
-                     .append("; cmd appops set --user 0 ").append(p).append(" START_FOREGROUND default 2>&1")
-                     .append("; cmd appops set --user 0 ").append(p).append(" WAKE_LOCK default 2>&1")
-                     .append("; cmd appops set --user 0 ").append(p).append(" RUN_IN_BACKGROUND allow 2>&1");
-                if (android.os.Build.VERSION.SDK_INT >= 29) {
-                    reset.append("; cmd appops set --uid ").append(p).append(" RUN_ANY_IN_BACKGROUND default 2>&1")
-                         .append("; cmd appops set --uid ").append(p).append(" RUN_IN_BACKGROUND default 2>&1")
-                         .append("; cmd appops set --uid ").append(p).append(" START_FOREGROUND default 2>&1")
-                         .append("; cmd appops set --uid ").append(p).append(" WAKE_LOCK default 2>&1");
-                    if (pkgUid > 0) {
-                        reset.append("; cmd appops set --uid ").append(pkgUid).append(" RUN_ANY_IN_BACKGROUND default 2>&1")
-                             .append("; cmd appops set --uid ").append(pkgUid).append(" START_FOREGROUND default 2>&1")
-                             .append("; cmd appops set --uid ").append(pkgUid).append(" WAKE_LOCK default 2>&1");
-                    }
-                }
-                reset.append("; echo \"BUCKET=$(am get-standby-bucket ").append(p).append(" 2>/dev/null | head -1)\"")
-                     .append("; echo \"RBG=$(cmd appops get --user 0 ").append(p).append(" RUN_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"")
-                     .append("; echo \"RANY=$(cmd appops get --user 0 ").append(p).append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"")
-                     .append("; echo \"SFG=$(cmd appops get --user 0 ").append(p).append(" START_FOREGROUND 2>/dev/null | tr '\\n' '~')\"")
-                     .append("; echo \"WL=$(cmd appops get --user 0 ").append(p).append(" WAKE_LOCK 2>/dev/null | tr '\\n' '~')\"");
-                if (android.os.Build.VERSION.SDK_INT >= 29) {
-                    reset.append("; echo \"RANYU=$(cmd appops get --uid ").append(p)
-                         .append(" RUN_ANY_IN_BACKGROUND 2>/dev/null | tr '\\n' '~')\"");
-                }
-                String out = shWrite(reset.toString(), 30000);
-                // 白名单只在「当初是我们踢出去的」时候才加回去 —— 否则会把
-                // 用户从没设过「无限制」的应用也塞进白名单，变成反向的过度放行。
-                // 放最后做：加白名单会立刻把分组写成 EXEMPTED(5)，盖掉前面的 active。
-                if (isWhitelistRemoved(p)) {
-                    shWrite("cmd deviceidle whitelist +" + p, 15000);
-                    forgetWhitelistRemoved(p);
-                }
-                if (out == null) return false;
-                String bucketVal = extractKvLine(out, "BUCKET=");
-                String rbgVal = extractKvLine(out, "RBG=");
-                String ranyVal = extractKvLine(out, "RANY=");
-                String ranyuVal = extractKvLine(out, "RANYU=");
-                if (!ranyuVal.isEmpty()) {
-                    ranyVal = ranyVal.isEmpty() ? ranyuVal : (ranyVal + "~" + ranyuVal);
-                }
-                String sfgVal = extractKvLine(out, "SFG=");
-                String wlVal = extractKvLine(out, "WL=");
-                boolean stillIgnored = isAppOpMode(rbgVal, "ignore")
-                        || isAppOpMode(ranyVal, "ignore")
-                        || isAppOpMode(sfgVal, "ignore")
-                        || isAppOpMode(wlVal, "ignore")
-                        || isRestrictedBucket(bucketVal);
-                boolean ok = !stillIgnored;
-                String diagLine = "解限结果 pkg=" + p + " ok=" + ok + " chan=" + currentChannelName()
-                        + " bucket=" + bucketVal
-                        + " rawRbg=" + logClip(rbgVal, 32) + " rawRany=" + logClip(ranyVal, 32);
-                opDiag(diagLine);
-                if (ok) Log.i(TAG, diagLine); else Log.w(TAG, diagLine);
-                if (ok) {
-                    forgetTrackedRestricted(p);
-                    markRestricted(p, false);
-                }
-                return ok;
-            }
         } catch (Exception e) {
             Log.w(TAG, "操作失败 " + p + ": " + e);
         }
@@ -4785,255 +4545,6 @@ public class AdbService {
         }
         return o.toString();
     }
-
-    /**
-     * 对「已限制 且 当前有进程在跑」的包重新写一遍最严档分组。
-     *
-     * 🔴 为什么必须补：standby 分组会被「用户打开应用」重置成 ACTIVE(10) ——
-     *    用户打开过一次，限制就失效了。不补的话界面还显示「已限制」，
-     *    实际早就不生效。
-     *
-     * 🔴 5.0.8 起补的是 `set-standby-bucket restricted`（45），不再是
-     *    `am set-inactive true`：后者写的是 RARE(40)，会把 45 降级回 40，
-     *    等于每 3 分钟替用户降一次档。两者必须统一，否则自相矛盾。
-     *
-     * 只处理有进程的包：没进程的包执行是纯浪费 —— 实测 95 个
-     * 全做要 5.2 秒，而当前有进程的通常只有 40 个左右，做 40 个约 2.2 秒。
-     * 全部拼成一条 shell 批量执行，比逐条快 3 倍（实测 10 个：895ms vs 3251ms）。
-     *
-     * 🔴 5.0.9 起改为「名单内所有 bucket ≠ 45 的包」都补，不再只补有进程的：
-     *    空闲包重启后会被系统降档到 RARE(40)，而界面仍显示「已限制」，
-     *    显示与生效脱节（2026-12-01 实测 4 个包 bucket=40、appops 仍 ignore）。
-     *    代价：先批量查一遍 bucket。串行 112 个要 6.6 秒，改用
-     *    `xargs -P 4` 并行后 1.9 秒，整体从 ~2.2 秒升到 ~4 秒。
-     *
-     * 🔴 调用时机跟着**全量刷新**走，不在这里定义间隔 ——
-     *    以后调整 full 频率时这里自动同步，不会出现两处周期不一致。
-     */
-    void reassertRestrictions() {
-        // Android 9（API 28）起才引入 App Standby Bucket，Android 7/8 靠持久 appops 生效无需补写 bucket
-        if (android.os.Build.VERSION.SDK_INT < 28) return;
-        try {
-            Set<String> restr = lastRestricted;
-            if (restr == null || restr.isEmpty()) {
-                // 前台拉列表时可能还没跑过 full，名单是空的 —— 现查一次（约 0.5 秒）
-                restr = getRestricted();
-                lastRestricted = restr;
-            }
-            if (restr == null || restr.isEmpty()) return;
-
-            // 批量查一遍当前 bucket，只挑出「还不是 45」的包。
-            // 串行 112 个实测 6.6 秒；xargs -P4 降到 1.9 秒（-P8 约 1.0 秒），
-            // 老版 toybox 若不支持 -P 则回退串行。
-            int ep = restrictEpoch;
-            StringBuilder q = new StringBuilder("printf '%s\\n'");
-            for (String p : restr) q.append(' ').append(p);
-            q.append(" | xargs -P 4 -n 1 sh -c 'b=$(am get-standby-bucket $0 2>/dev/null | head -1); [ \"$b\" != \"45\" ] && [ \"$b\" != \"RESTRICTED\" ] && echo $0' 2>&1");
-            // 走重查询专用连接：这条 6~15 秒，不能占普通连接、也不能占 PTY
-            String out = shSlow(q.toString(), 30000);
-            if (out.contains("xargs:") || out.contains("unknown option")) {
-                StringBuilder q2 = new StringBuilder("for p in");
-                for (String p : restr) q2.append(' ').append(p);
-                q2.append("; do b=$(am get-standby-bucket $p 2>/dev/null | head -1); [ \"$b\" != \"45\" ] && [ \"$b\" != \"RESTRICTED\" ] && echo $p; done");
-                out = shSlow(q2.toString(), 30000);
-            }
-            Set<String> need = new HashSet<String>();
-            for (String line : out.split("\n")) {
-                String n = line.trim();
-                // 只接受包名形态，过滤掉命令报错等杂文本
-                if (!n.isEmpty() && n.indexOf('.') > 0 && n.indexOf(' ') < 0) need.add(n);
-            }
-            // 查询期间用户可能刚点了解限：名单已变就放弃本次，等下一轮 full
-            if (ep != restrictEpoch) return;
-            if (need.isEmpty()) return;
-
-            StringBuilder sb = new StringBuilder();
-            for (String p : need) sb.append("am set-standby-bucket ").append(p).append(" restricted;");
-            long t0 = System.currentTimeMillis();
-            shWrite(sb.toString(), 30000);
-            Log.i(TAG, "补做限制: " + need.size() + " 个, 耗时 " + (System.currentTimeMillis() - t0) + "ms");
-        } catch (Throwable e) {
-            Log.w(TAG, "补做限制失败: " + e);
-        }
-    }
-
-    /**
-     * 限制 / 解限之后立刻更新内存里的名单缓存。
-     *
-     * 🔴 不更新会出事：`reassertRestrictions` 读的是 `lastRestricted`，
-     *    而它只在 full 刷新时才重新查询。解限之后前端马上 `load(true)`，
-     *    紧接着的 `listJson` 会拿着**还没更新的旧名单**再补做一次，
-     *    把刚解除的限制原样打回去 —— 实测「解限成功、4 秒内又被限制」。
-     *
-     * 用「复制 + 换引用」而不是原地增删：这个集合会被别的线程读到，
-     * 原地改可能导致并发读写异常，换引用至少是原子的。
-     */
-    private void markRestricted(String p, boolean restricted) {
-        try {
-            Set<String> s = new HashSet<String>(lastRestricted);
-            if (restricted) s.add(p); else s.remove(p);
-            lastRestricted = s;
-            restrictEpoch++;
-        } catch (Throwable ignored) { }
-    }
-
-    /**
-     * 5.0.8 一次性迁移：把已有「限制」统一升到最严档。
-     *
-     * 以前的限制是分三次叠上来的，每种都留了自己的布尔标记：
-     *   restrictMigrated       —— appops 标记 → am set-inactive（实际写 RARE=40）
-     *   deepRestrictMigrated   —— 补 START_FOREGROUND / WAKE_LOCK
-     *
-     * 🔴 5.0.8 起旧的那两次迁移**全部作废，也不再读它们的布尔值**：
-     *    哪怕那两项还是 false（老用户从没跑过、或者半路失败），也不补做 ——
-     *    这一轮的新方案把它们要的效果全覆盖了：
-     *    踢白名单 + 最严档 45 + 三个 appops 一次打齐。
-     *    反过来重跑旧方案只会写回 40，把 45 降回去、自己拆自己的台。
-     *
-     * 三个 appops 里 RUN_ANY_IN_BACKGROUND 是**兜底**：ROM 拒绝把刚用过的应用
-     * 降进 45 档时，bucket 写不进去，但这条写得进去 —— 45 档的后台拦截本来就是靠它。
-     *
-     * 只跑一次（strictBucketMigrated）。全部命令拼成一条 shell：几十个包约 5~10 秒。
-     */
-    void migrateStrictBucketOnce() {
-        if (appCtx == null) return;
-        new Thread(new Runnable() {
-            @Override public void run() {
-                try {
-                    Thread.sleep(2500);
-                    android.content.SharedPreferences sp = appCtx.getSharedPreferences(
-                            "app", android.content.Context.MODE_PRIVATE);
-                    if (sp.getBoolean("strictBucketMigrated", false)) return;
-                    // 🔴 一直等到通道就绪再迁移 —— 首次安装时 Shizuku 的 binder
-                    //    可能十几秒才到，等几秒就放弃会让用户「装了没生效」。
-                    //    间隔逐步拉长（2s → 5s → 30s），避免长时间空转。
-                    int waited = 0;
-                    while (!"ok".equals(state())) {
-                        if (waited >= 1800) return;         // 半小时还没通道 = 根本没配
-                        int step = waited < 10 ? 2 : (waited < 60 ? 5 : 30);
-                        try { Thread.sleep(step * 1000L); } catch (InterruptedException ignored) { }
-                        waited += step;
-                    }
-
-                    Set<String> olds = getRestricted();
-                    if (olds.isEmpty()) {
-                        sp.edit().putBoolean("strictBucketMigrated", true).apply();
-                        return;
-                    }
-                    StringBuilder sb = new StringBuilder();
-                    boolean hasBucket = android.os.Build.VERSION.SDK_INT >= 28;
-                    for (String p : olds) {
-                        sb.append("cmd deviceidle whitelist -").append(p).append(";");
-                        if (hasBucket) {
-                            sb.append("am set-standby-bucket ").append(p).append(" restricted;");
-                            sb.append("cmd appops set ").append(p).append(" RUN_ANY_IN_BACKGROUND ignore;");
-                            sb.append("cmd appops set ").append(p).append(" START_FOREGROUND ignore;");
-                        }
-                        sb.append("cmd appops set ").append(p).append(" WAKE_LOCK ignore;");
-                    }
-                    String out = sh(sb.toString());
-                    boolean allOk = out == null || !out.toLowerCase().contains("error");
-                    // 记下这次被踢出白名单的包：解除限制时要按名单加回去，
-                    // 否则用户原来设的「无限制」就永久丢了。
-                    if (out != null) rememberWhitelistRemovedFromOutput(out);
-                    Log.i(TAG, "最严档迁移: " + olds.size() + " 个, allOk=" + allOk);
-                    if (allOk) sp.edit().putBoolean("strictBucketMigrated", true).apply();
-                } catch (Throwable ignored) { }
-            }
-        }).start();
-    }
-
-    // ---------- 电池优化白名单的增删记录 ----------
-    //
-    // 限制时要把应用从白名单踢出去（不踢，分组写不进 45）；
-    // 用户点「解除限制」时要能原样加回来。但绝不能对从没进过白名单的
-    // 应用乱加（那等于反向过度放行），所以这里记一份「我们踢过谁」。
-    private static final String PREF_WL_REMOVED = "wlRemovedPkgs";
-    private static final String PREF_RESTRICT_TRACKED = "restrictedTrackedPkgs";
-
-    private android.content.SharedPreferences prefs() {
-        return appCtx.getSharedPreferences("app", android.content.Context.MODE_PRIVATE);
-    }
-
-    private Set<String> getTrackedRestricted() {
-        if (appCtx == null) return Collections.emptySet();
-        try {
-            return new HashSet<String>(prefs().getStringSet(PREF_RESTRICT_TRACKED,
-                    Collections.<String>emptySet()));
-        } catch (Throwable ignored) {
-            return Collections.emptySet();
-        }
-    }
-
-    private void rememberTrackedRestricted(String p) {
-        if (appCtx == null || p == null || p.isEmpty()) return;
-        try {
-            Set<String> s = new HashSet<String>(prefs().getStringSet(PREF_RESTRICT_TRACKED,
-                    Collections.<String>emptySet()));
-            if (s.add(p)) prefs().edit().putStringSet(PREF_RESTRICT_TRACKED, s).apply();
-        } catch (Throwable ignored) { }
-    }
-
-    private void forgetTrackedRestricted(String p) {
-        if (appCtx == null || p == null || p.isEmpty()) return;
-        try {
-            Set<String> s = new HashSet<String>(prefs().getStringSet(PREF_RESTRICT_TRACKED,
-                    Collections.<String>emptySet()));
-            if (s.remove(p)) prefs().edit().putStringSet(PREF_RESTRICT_TRACKED, s).apply();
-        } catch (Throwable ignored) { }
-    }
-
-    private void forgetTrackedRestrictedAll(Set<String> stale) {
-        if (appCtx == null || stale == null || stale.isEmpty()) return;
-        try {
-            Set<String> s = new HashSet<String>(prefs().getStringSet(PREF_RESTRICT_TRACKED,
-                    Collections.<String>emptySet()));
-            if (s.removeAll(stale)) prefs().edit().putStringSet(PREF_RESTRICT_TRACKED, s).apply();
-        } catch (Throwable ignored) { }
-    }
-
-    private void rememberWhitelistRemoved(String p) {
-        Set<String> s = new HashSet<String>(prefs().getStringSet(PREF_WL_REMOVED,
-                Collections.<String>emptySet()));
-        if (s.add(p)) prefs().edit().putStringSet(PREF_WL_REMOVED, s).apply();
-    }
-
-    /** 从批量命令输出里捡出 `Removed: <pkg>` 行并记下来。 */
-    private void rememberWhitelistRemovedFromOutput(String out) {
-        Set<String> rm = new HashSet<String>();
-        for (String line : out.split("\n")) {
-            String s = line.trim();
-            if (s.startsWith("Removed:")) {
-                String q = s.substring("Removed:".length()).trim();
-                if (!q.isEmpty()) rm.add(q);
-            }
-        }
-        if (rm.isEmpty()) return;
-        Set<String> s = new HashSet<String>(prefs().getStringSet(PREF_WL_REMOVED,
-                Collections.<String>emptySet()));
-        if (s.addAll(rm)) prefs().edit().putStringSet(PREF_WL_REMOVED, s).apply();
-    }
-
-    private boolean isWhitelistRemoved(String p) {
-        return prefs().getStringSet(PREF_WL_REMOVED,
-                Collections.<String>emptySet()).contains(p);
-    }
-
-    private void forgetWhitelistRemoved(String p) {
-        Set<String> s = new HashSet<String>(prefs().getStringSet(PREF_WL_REMOVED,
-                Collections.<String>emptySet()));
-        if (s.remove(p)) prefs().edit().putStringSet(PREF_WL_REMOVED, s).apply();
-    }
-
-    /**
-     * 🔴 5.0.8 起这两个旧迁移已删除（migrateRestrictOnce / migrateDeepRestrictOnce）。
-     *
-     * 它们分别写 RARE(40) 和两个 appops，效果已被 migrateStrictBucketOnce
-     * 的「白名单 + 45 + 两个 appops」完全覆盖。保留旧代码的唯一后果是：
-     * 谁要是又调一次，就会把 45 降回 40。
-     * 旧的布尔键 restrictMigrated / deepRestrictMigrated 不再读取，留在
-     * SharedPreferences 里也无害。
-     */
 
     public void close() {
         // 每条命令独立连接，无需在此释放

@@ -114,6 +114,7 @@ final class AutoPair {
     /** 由 App 内按钮调用：跳到开发者选项并把状态机挂起来 */
     static void start(Context ctx) {
         launchCtx = ctx;
+        AdbAutoRecover.pairPhase(ctx,"pairing");
         startedAt = System.currentTimeMillis();
         manualNotified = false;
         state = State.OPEN_DEV;
@@ -318,7 +319,7 @@ final class AutoPair {
                     }
                     // 被权限弹窗或任务栈顶回前台时，设置页可能根本没起来：按 3 秒间隔重试
                     if (now - lastOpenDevAt > 3000) {
-                        if (openDevTries >= 3) {
+                        if (openDevTries >= 1 || !AdbAutoRecover.devAvailable(svc)) {
                             enterManual(svc, "打不开开发者选项（可能被权限弹窗拦住）");
                             break;
                         }
@@ -458,7 +459,7 @@ final class AutoPair {
         code = gotCode;
         host = gotHost;
         port = gotPort;
-        Log.i(TAG, "读到 码=" + code + " 地址=" + host + ":" + port);
+        Log.i(TAG,"已收到本机配对信息");
         state = State.DONE;
         A11yService.refreshEventFilter();
         final AccessibilityService svc = (AccessibilityService) SvcHolder.svc;
@@ -477,10 +478,10 @@ final class AutoPair {
                     err = "异常: " + t;
                 }
                 if (err == null) {
-                    Log.i(TAG, "配对成功，开始发现连接端口");
+                    AdbAutoRecover.pairPhase(launchCtx,"discovering");
                     discoverConnectPort(launchCtx != null ? launchCtx : SvcHolder.svc);
                 } else {
-                    Log.e(TAG, "配对失败: " + err);
+                    AdbAutoRecover.pairPhase(launchCtx,"pair_failed");
                     backToApp(launchCtx != null ? launchCtx : SvcHolder.svc, err);
                 }
             }
@@ -493,32 +494,33 @@ final class AutoPair {
      * 且每次开关无线调试都会变，只能现查（mDNS）。
      */
     private static void discoverConnectPort(final Context ctx) {
-        final Mdns mdns = new Mdns(ctx, PairClient.TYPE_CONNECT, new Mdns.OnPort() {
-            @Override public void onPort(final int port, String host) {
-                new Thread(new Runnable() {
-                    @Override public void run() {
-                        AdbService.enableWireless(ctx, port);
-                        Log.i(TAG, "连接端口 " + port + "，已切到无线调试模式，尝试升级持久 tcpip 通道");
-                        boolean promoted = AdbService.promoteWirelessToTcpip(ctx);
-                        Log.i(TAG, promoted
-                                ? "已通过无线调试自动开启持久 tcpip 通道"
-                                : "保持无线调试 TLS 通道");
-                        if (AdbAutoRecover.isEnabled(ctx)) {
-                            AdbService svc = AdbService.shared(ctx, null);
-                            AdbAutoRecover.ensurePermission(ctx, svc);
-                            AdbAutoRecover.syncTrustedWifiAsync(ctx, svc, true);
-                        }
-                        backToApp(ctx, null);
+        new Thread(new Runnable(){
+            @Override public void run(){
+                boolean done=false;
+                try{
+                    AdbService svc=AdbService.shared(ctx,null);
+                    int port=svc.discoverFreshWirelessPort(8000);
+                    if(port<=0)port=svc.discoverFreshWirelessPort(5000);
+                    if(port<=0){
+                        AdbAutoRecover.pairPhase(ctx,"mdns_timeout");
+                        return;
                     }
-                }, "pair-finish").start();
+                    AdbAutoRecover.pairPhase(ctx,"checking");
+                    if(!AdbAutoRecover.verifyWithBackoff(ctx,port))return;
+                    AdbService.enableWireless(ctx,port);
+                    boolean connected=AdbService.promoteWirelessToTcpip(ctx);
+                    if(!connected)connected=svc.isLive() || "ok".equals(svc.state());
+                    boolean perm=AdbAutoRecover.hasWriteSecureSettings(ctx);
+                    if(connected&&AdbAutoRecover.isEnabled(ctx)){
+                        perm=AdbAutoRecover.ensurePermission(ctx,svc);
+                        AdbAutoRecover.syncTrustedWifiAsync(ctx,svc,true);
+                    }
+                    AdbAutoRecover.pairPhase(ctx,!connected?"retry":perm?"complete":"permission");
+                    done=connected;
+                }catch(Exception e){AdbAutoRecover.pairPhase(ctx,"retry");}
+                finally{backToApp(ctx,done?null:"请查看重启自恢复体检");}
             }
-
-            @Override public void onFail(String why) {
-                Log.w(TAG, "配对成功但没找到连接端口: " + why);
-                backToApp(ctx, "配对成功，但没发现连接端口（" + why + "）");
-            }
-        });
-        mdns.start(8000);
+        },"pair-finish").start();
     }
 
     private static void backToApp(final Context ctx, final String err) {
@@ -636,7 +638,8 @@ final class AutoPair {
     }
 
     private static void fail(Context ctx, String why) {
-        Log.e(TAG, "失败: " + why);
+        AdbAutoRecover.pairPhase(ctx,"pair_failed");
+        Log.w(TAG,"配对未完成");
         state = State.DONE;
         A11yService.refreshEventFilter();
         stopPairingToasts();
@@ -692,30 +695,9 @@ final class AutoPair {
             }
         }
 
-        AccessibilityNodeInfo always = findAny(root,
-                "Always allow on this network",
-                "始终允许通过此网络进行调试",
-                "始终允许通过此 WLAN 网络进行调试",
-                "始终允许在此网络上",
-                "始终允许连接此网络",
-                "一律允许通过此网络进行调试",
-                "一律允许在此网络上");
-        if (always != null) {
-            AccessibilityNodeInfo target = findCheckable(always);
-            boolean toggled = false;
-            if (target != null) {
-                if (!target.isChecked()) toggled = click(svc, target);
-            } else if (!always.isSelected()) {
-                toggled = click(svc, always);
-            }
-            if (toggled) {
-                try { Thread.sleep(120); } catch (InterruptedException ignored) { }
-            }
-        }
-
-        AccessibilityNodeInfo allow = findButton(root, "Allow", "允许");
-        if (allow == null) return false;
-        return click(svc, allow);
+        // The system's network trust decision belongs to the device owner.
+        pairingToastText="请核对当前网络并在系统弹窗中自行确认";
+        return true;
     }
 
     private static final Pattern DIALOG_MAC_RE =

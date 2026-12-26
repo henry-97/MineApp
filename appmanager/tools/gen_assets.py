@@ -28,19 +28,23 @@ SHIM = r"""
     var cb = pending[id];
     if (!cb) return;
     delete pending[id];
-    var data = {};
-    try { data = JSON.parse(json); } catch (e) { data = {}; }
-    cb(data);
+    clearTimeout(cb.timer);
+    try { cb.resolve(JSON.parse(json)); } catch (e) { cb.reject(new Error("invalid reply")); }
   };
   function call(method, arg){
-    return new Promise(function(resolve){
+    return new Promise(function(resolve,reject){
       var id = ++seq;
-      pending[id] = resolve;
+      var timeout = /^(restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method) ? 600000 : 120000;
+      var task = pending[id] = {resolve:resolve,reject:reject};
+      if (/^(bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
+        task.timer = setTimeout(function(){
+        delete pending[id]; reject(new Error(method+" timeout"));
+      }, timeout);
       try { Bridge[method](id, arg); }
-      catch (e) { delete pending[id]; resolve({ok:false, bridgeError:method}); }
+      catch (e) { clearTimeout(task.timer); delete pending[id]; reject(e); }
     });
   }
-  var NOARG = {list:1,usage:1,aotsync:1,aotstate:1,chanstate:1,recoveradb:1,rebootdev:1,
+  var NOARG = {requestapproval:1,bootcopy:1,usage:1,aotsync:1,aotstate:1,chanstate:1,recoveradb:1,rebootdev:1,
     shizukustate:1,shizukuask:1,a11ystate:1,a11ygrant:1,appinfo:1,a11ysettings:1,wifisettings:1,
     refreshstat:1,riskok:1,riskagree:1,historyclear:1,history:1,relaylist:1,pickapk:1,update:1,
     notice:1,keepalive:1,installprogress:1,safetystatus:1,exstatus:1,powernow:1,powerstats:1,
@@ -55,7 +59,10 @@ SHIM = r"""
     var path = String(url || '').split('?')[0];
     var ep = path.indexOf('/api/') === 0 ? path.slice(5) : '';
     var p;
-    if (NOARG[ep]) p = call(ep, '');
+    if(ep==='list') p=call(ep,'base');
+    else if(ep==='liststats') p=call(ep,String(body.snapshot||''));
+    else if(ep==='bootcheck') p=call(ep,body.action||'state');
+    else if (NOARG[ep]) p = call(ep, '');
     else if (PKGS[ep]) p = call(ep, pkgs);
     else if (BOOL_ON[ep]) p = call(ep, body.on ? '1' : '0');
     else if (RAW_JSON[ep]) p = call(ep, JSON.stringify(body || {}));
@@ -87,7 +94,7 @@ SHIM = r"""
     else if (ep === 'safetycheck') p = call(ep, (body.lang || 'zh') + '|' + pkgs);
     else if (ep === 'safetysync') p = call(ep, body.clear ? 'clear' : '');
     else if (ep === 'safetybrowse') p = call(ep, (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
-    else if (ep === 'appops') p = call(ep, String(body.pkg || ''));
+    else if (ep === 'appops' || ep === 'policycheck') p = call(ep, String(body.pkg || ''));
     else if (ep === 'setop') p = call(ep, (body.pkg || '') + '|' + (body.op || '') + '|' + (body.allow ? '1' : '0'));
     else if (ep === 'sharelog') p = call(ep, body.lang || 'zh');
     else if (ep === 'shareapk') p = call(ep, String(body.pkg || '') + '|' + String(body.lang || 'zh'));

@@ -657,6 +657,21 @@ padding-top:10px;border-top:0.5px solid var(--line)}
 .risk-btns{display:flex;gap:10px}
 .risk-btns button{flex:1}
 .modal-btns button{flex:1}
+
+.br-box{border-bottom:0.5px solid var(--line)}
+.br-head,.br-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.br-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:10px;justify-content:space-between;text-align:left;padding:13px 0;color:var(--ink);background:transparent;font-weight:400;white-space:normal;font-size:15px}
+.br-toggle:after{content:'';flex:none;width:6px;height:6px;border:solid var(--ink3);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin-right:4px}
+.br-toggle[aria-expanded=true]:after{transform:rotate(45deg)}
+.br-state{display:block;color:var(--ink3);font-size:11.5px;margin-top:3px}
+#brDetails{padding:0 0 12px}
+#brDetails[hidden]{display:none}
+.br-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.br-cell{border:1px solid var(--line);border-radius:9px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--ink2)}
+.br-good{color:var(--green)}.br-wait{color:#b57822}
+.br-note,#brResult,.br-edition{color:var(--ink2);font-size:12px;line-height:1.55;margin:8px 0}
+.br-edition{margin-top:0}.br-actions{flex-wrap:wrap;gap:6px}.br-actions .edit{white-space:nowrap;font-size:12px;padding:0 9px}
+#brResult:empty{display:none}
 </style>
 </head>
 <body>
@@ -1539,8 +1554,8 @@ var I18N = {
     tPickRestrict: '请先勾选要限制的应用',
     tPickUnrestrict: '请先勾选要解除限制的应用',
     cfmArchive: '归档所选的 {n} 个应用？\n\n普通应用优先禁用，数据完整保留；\n系统应用若无法禁用，会自动升级尝试当前用户卸载（可还原，但应用数据可能清除）；若仍受系统限制，则自动降级为「暂停归档」（图标变灰不可启动，数据保留，随时可还原）。',
-    cfmRestrict: '将限制 {n} 个应用的后台运行。\n\n效果：切到后台后系统会限制其 CPU、网络与唤醒，但这些应用可能因此收不到消息通知。',
-    cfmUnrestrict: '恢复 {n} 个应用的后台运行权限？',
+    cfmRestrict: '将限制 {n} 个应用的后台运行。可能影响通知、后台服务和唤醒。仅撤销可核验的本次修改。',
+    cfmUnrestrict: '按记录恢复 {n} 个应用。原有设置保留，历史原值未知或冲突时不覆盖。',
     cfmRelease: '还原 {n} 个应用？',
     running: '正在处理 {n} 个…',
     tDone: '{w}完成：成功 {ok} 个',
@@ -1968,8 +1983,8 @@ var I18N = {
     tPickRestrict: 'Select apps to restrict first',
     tPickUnrestrict: 'Select apps to unrestrict first',
     cfmArchive: 'Archive {n} selected apps?\n\nNormal apps are disabled first with data intact.\nIf a system app cannot be disabled, MineApp automatically escalates to per-user uninstall (restorable, but app data may be cleared); if still blocked by the OS, it falls back to suspending the app (icon greyed out, data kept, restorable anytime).',
-    cfmRestrict: 'Restrict background activity for {n} apps?\n\nThe system will limit their CPU, network and wakeups in the background, so they may stop receiving notifications.',
-    cfmUnrestrict: 'Restore background permission for {n} apps?',
+    cfmRestrict: 'Restrict {n} apps? Background services, wake locks and alerts may be affected.',
+    cfmUnrestrict: 'Restore recorded settings for {n} apps? Pre-existing, unknown or conflicting settings are preserved.',
     cfmRelease: 'Restore {n} apps?',
     running: 'Working on {n}…',
     tDone: '{w}: {ok} succeeded',
@@ -2231,6 +2246,8 @@ function startPairing(){
     ok = !!j.ok; err = j.error || '';
   } catch (e) { err = '' + e; }
   if (!ok){
+
+    if(err==='pair_busy'){toast(T('tBusy'));return false;}
     if (err === 'wifi_off'){
       toast(T('bannerWifiOffToast'), 6000);
       fetch('/api/wifisettings', {method:'POST'});
@@ -2244,15 +2261,7 @@ function startPairing(){
     return false;
   }
   toast('已开始配对，请按屏幕提示完成');
-  switchChan('wifi');
-  // 配对是异步的（要点系统弹窗、读码、SPAKE2、再发现端口）：
-  // 每 4 秒重查一次通道状态，最多 1 分钟；已配对或超时就停。
-  var n = 0;
-  var t = setInterval(function(){
-    n++;
-    renderChan();
-    if (n >= 15 || (lastChan && lastChan.paired)) clearInterval(t);
-  }, 4000);
+  watchPair();
   return true;
 }
 
@@ -2324,7 +2333,7 @@ function triggerRecoverAdb(btn){
 }
 
 window.__onAdbRecovered = function(){
-  renderChan();
+  renderChan(); if(tuneData)bootQuery('state');
   if (!adbOk) load(true);
 };
 
@@ -2337,7 +2346,7 @@ function switchChan(k){
       renderChan();
       // 切完通道主界面的「调试未连接」必须立刻重判 —— 不然要杀进程重启
       // App 才会变成已连接（用户反馈过这个坑）
-      load(true);
+      invalidatePolicy();load(true,true);
     });
 }
 
@@ -2708,7 +2717,7 @@ function collectBackupLists(){
       archived.push(a.pkg);
       if (a.label) labels[a.pkg] = a.label;
     }
-    if (a.restricted){
+    if (HAS_BRIDGE ? a.managed && a.policy==='limited' : a.restricted){
       restricted.push(a.pkg);
       if (a.label) labels[a.pkg] = a.label;
     }
@@ -2932,12 +2941,14 @@ function runBackupRestore(toFreeze, toRestrict, fileName){
   if (bkBusy) return;
   setBkBusy(true);
   renderBkStat('', T('bkRestoring'), fileName);
+  beginPolicy();
   fetch('/api/backuprestore', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({archived: toFreeze, restricted: toRestrict})
   }).then(function(r){ return r.json(); })
     .then(function(d){
+      endPolicy();
       setBkBusy(false);
       if (!d || !d.ok){
         var em = (d && (d.err === 'offline' || d.err === 'unauthorized'))
@@ -2954,9 +2965,10 @@ function runBackupRestore(toFreeze, toRestrict, fileName){
       renderBkStat(hasFail ? 'err' : 'ok', msg, fileName);
       toast(msg);
       loadHistory();
-      if (typeof load === 'function') load(true);
+      load(true,true);
     })
     .catch(function(){
+      endPolicy();load(true,true);
       setBkBusy(false);
       renderBkStat('err', T('bkRestoreFail'), '');
       toast(T('bkRestoreFail'));
@@ -4012,9 +4024,71 @@ function openSafetyInfo(pkg, allowEx){
 })();
 
 /* 状态胶囊：固定放右下角，显示 正常 / 已限制 / 已归档（或已暂停） */
+var policyEpoch=0, policyWrites=0, policyScan=0;
+function policyText(zh,en){return lang()==='en'?en:zh;}
+function policyLabel(k){
+  var labels={
+    limited:['后台已受限','Restricted'],partial:['部分限制','Partial'],
+    external:['系统已有','External'],legacy:['历史待核实','Review history'],
+    pending:['待核实','Pending'],unknown:['待核实','Unknown'],
+    conflict:['设置冲突','Conflict'],changed:['策略变化','Changed'],
+    restored:['已按原值恢复','Restored'],clear:['未见限制','Clear']
+  };
+  return (labels[k]||labels.unknown)[lang()==='en'?1:0];
+}
+function invalidatePolicy(){
+  policyEpoch++;
+  try{localStorage.removeItem(CACHE_KEY);}catch(e){}
+}
+function beginPolicy(){policyWrites++;invalidatePolicy();}
+function endPolicy(){policyWrites=Math.max(0,policyWrites-1);invalidatePolicy();updateActions();}
+function policyRow(a){
+  return '<span role="button" class="tag w" data-policy="'+escHtml(a.pkg)+'">'+escHtml(policyLabel(a.policy))+'</span>';
+}
+function policyCard(p){
+  var h='<div class="op-sec">'+policyText('后台限制体检','Background check')+'</div>';
+  h+='<div class="op-row"><div class="op-l"><div class="op-nm">'+policyLabel(p.state)+'</div><div class="op-tm">'+
+       policyText('系统等级 ','System ')+escHtml(lang()==='zh'?({background_restricted:'后台受限',adaptive_bucket:'自适应',restricted_bucket:'受限分组',exempted:'豁免',unrestricted:'无限制',hibernation:'休眠'}[p.level]||'待核实'):p.level)+' · '+policyText('待机组 ','Bucket ')+escHtml(p.bucket)+
+       ' · '+policyText('白名单 ','Allowlist ')+escHtml(lang()==='zh'?({user:'用户',system:'系统',no:'否'}[p.white]||'待核实'):p.white)+'</div></div></div>';
+  var keys=['RUN_ANY_IN_BACKGROUND','RUN_IN_BACKGROUND','START_FOREGROUND','WAKE_LOCK'];
+  keys.forEach(function(k){
+    h+='<div class="op-row"><div class="op-l"><div class="op-nm">'+escHtml(T('op_'+k))+'</div><div class="op-tm">'+
+        policyText('包级 ','Package ')+escHtml(lang()==='zh'&&p[k]!=='?'?opModeText(p[k]):p[k+'Pkg']||p[k])+(p[k+'Uid']?' · UID '+escHtml(p[k+'Uid']):'')+'</div></div></div>';
+  });
+  if(p.legacy||p.state==='legacy'||p.state==='external'||p.state==='conflict'){
+    h+='<div class="op-sec">'+policyText('来源或原值不明，不自动覆盖。请在系统应用详情中核对后台用电。','Original settings are not owned. Review battery use in system app settings.')+'</div>';
+  }
+  return h+'<div class="op-tm">'+new Date(p.at).toLocaleTimeString()+' · '+policyText('只读核验','Read only')+'</div>';
+}
+function policyRead(pkg){
+  return fetch('/api/policycheck',{method:'POST',body:JSON.stringify({pkg:pkg})})
+    .then(function(r){return r.json();}).then(function(p){if(!p||!p.ok||p.pkg!==pkg)throw Error('check');return p;});
+}
+function policyDetails(pkg){
+  var id=++policyScan;
+  showAlert(appLabelOf(pkg),T('opsLoading'));
+  policyRead(pkg).then(function(p){
+    if(id!==policyScan)return;
+    var body=document.getElementById('alertBody');
+    if(document.getElementById('alertTitle').textContent!==appLabelOf(pkg))return;
+    body.innerHTML=policyCard(p)+'<div class="choice-btns"><button class="choice-btn" id="polAgain">'+policyText('重新核验','Recheck')+'</button><button class="choice-btn" id="polOps">'+T('opsTitle')+'</button></div>';
+    document.getElementById('polAgain').onclick=function(){policyDetails(pkg);};
+    document.getElementById('polOps').onclick=function(){openAppOps(pkg);};
+  }).catch(function(){if(id===policyScan)showAlert(appLabelOf(pkg),policyLabel('unknown'));});
+}
+function checkedBatch(d,pkgs,policy){
+  if(!d||(HAS_BRIDGE&&d.adb_ok!==true)||d.adb_ok===false||d.bridgeError||!Number.isInteger(d.ok)||d.ok<0||!Array.isArray(d.fail))return false;
+  var req=new Set(pkgs),bad=new Set(d.fail);
+  if(req.size!==pkgs.length||bad.size!==d.fail.length||d.ok+bad.size!==req.size)return false;
+  if(!d.fail.every(function(p){return req.has(p);}))return false;
+  return !policy||!HAS_BRIDGE||!!(d.results&&pkgs.every(function(p){
+    var r=d.results[p];
+    return r&&typeof r.ok==='boolean'&&r.ok===!bad.has(p)&&typeof r.state==='string';
+  }));
+}
 function stateTag(a){
   return a.frozen ? '<span class="tag f">' + T(a.suspended ? 'tagSuspended' : 'tagArchived') + '</span>'
-      : (a.restricted ? '<span class="tag w">' + T('tagRestricted') + '</span>'
+      : a.policy ? policyRow(a) : (a.restricted ? '<span class="tag w">' + T('tagRestricted') + '</span>'
       : '<span class="tag">' + T('tagNormal') + '</span>');
 }
 
@@ -4063,7 +4137,7 @@ function rowHtml(a){
        +  '<span class="chk">' + (on ? '✓' : '') + '</span>'
        +  '<div class="row-body">'
        +    '<div class="row-top">'
-       +      '<div class="name"><span class="nm">' + a.label + '</span>'
+       +      '<div class="name"><span class="nm">' + escHtml(a.label) + '</span>'
        +        actBtn
        +        sysTag(a)
        +        safeTag(a)
@@ -4345,7 +4419,7 @@ function fmtOpTime(it){
 
 function opModeText(m){
   if (m === 'allow') return T('opsAllow');
-  if (m === 'ignore' || m === 'deny') return T('opsDeny');
+  if (m === 'ignore' || m === 'deny' || m === 'errored') return T('opsDeny');
   if (m === 'foreground') return T('opsFg');
   return T('opsDefault');
 }
@@ -4367,6 +4441,7 @@ function openAppOps(pkg){
       }
       var ops = d.ops || [];
       var h = '<div class="sf-pkg" style="margin:2px 0 6px">' + escHtml(pkg) + '</div>';
+      if(d.policy)h+=policyCard(d.policy);
       if (d.safe === 'u'){
         h += '<div class="sf-adv u">' + T('opsCritWarn') + '</div>';
       }
@@ -4374,13 +4449,13 @@ function openAppOps(pkg){
       for (var i = 0; i < ops.length; i++){
         var it = ops[i];
         if (it.group !== 'bg') continue;
-        var allowed = (it.mode !== 'ignore' && it.mode !== 'deny');
+        var allowed = it.mode==='allow'||it.mode==='default';
         var label = T('op_' + it.op) || it.op;
         h += '<div class="op-row">'
            +   '<div class="op-l"><div class="op-nm">' + escHtml(label) + '</div>'
            +     '<div class="op-tm">' + escHtml(fmtOpTime(it)) + '</div></div>'
            +   '<label class="switch"><input type="checkbox" data-op="' + escHtml(it.op) + '"'
-           +     (allowed ? ' checked' : '') + '><span class="slider"></span></label>'
+           + (it.mode==='?'?' disabled':allowed?' checked':'') + '><span class="slider"></span></label>'
            + '</div>';
       }
       h += '<div class="op-sec">' + T('opsSecPriv') + '</div>';
@@ -4406,27 +4481,27 @@ function openAppOps(pkg){
           var opName = el.getAttribute('data-op');
           var wantAllow = el.checked;
           el.disabled = true;
+          beginPolicy();
           fetch('/api/setop', {method:'POST', headers:{'Content-Type':'application/json'},
                 body: JSON.stringify({pkg: pkg, op: opName, allow: wantAllow})})
             .then(function(r){ return r.json(); })
             .then(function(res){
-              el.disabled = false;
+              endPolicy(); el.disabled = false;setTimeout(function(){load(true,true);},350);
               if (res && res.ok){
                 var actualAllow = (res.mode !== 'ignore' && res.mode !== 'deny');
                 el.checked = actualAllow;
                 toast(T2('opsSetOk', {op: T('op_' + opName) || opName, m: opModeText(res.mode)}), 2400);
-                if (opName === 'RUN_IN_BACKGROUND') setTimeout(function(){ load(true); }, 350);
                 permsData = null;
                 if (rulesTab === 'perms' && document.getElementById('rules').classList.contains('show')){
                   setTimeout(function(){ loadPermsSummary(true); }, 300);
                 }
               } else {
                 el.checked = !wantAllow;
-                toast(T2('opsSetFail', {m: (res && res.msg) || T('tUnknown')}), 3600);
+                toast(policyLabel(res&&res.state),3600);
               }
             })
             .catch(function(err){
-              el.disabled = false;
+              endPolicy();load(true,true); el.disabled = false;
               el.checked = !wantAllow;
               toast(T2('opsSetFail', {m: String(err)}), 3600);
             });
@@ -4527,7 +4602,7 @@ function updateActions(){
     if (!a.frozen) canRelease = false;
     if (a.frozen && a.has_icon) anyHasIcon = true;
     if (a.frozen || a.restricted) canRestrict = false;
-    if (a.frozen || !a.restricted) canUnrestrict = false;
+    if (a.frozen || !a.restricted || (HAS_BRIDGE&&!a.managed)) canUnrestrict = false;
   }
   if (canRelease){
     F.textContent = T('pinShortcut');
@@ -4536,7 +4611,7 @@ function updateActions(){
     F.textContent = T('archive');
     F.setAttribute('data-mode', 'archive');
   }
-  if (busy || !adbOk){
+  if (busy || !adbOk || policyWrites){
     F.disabled = R.disabled = S.disabled = U.disabled = true;
     return;
   }
@@ -4606,11 +4681,18 @@ function updateBanner(d){
   // 「已设置的归档与限制依然生效」这句必须一直显示 ——
   // 以前 unauthorized / error 时被条件排除了，而「刚装未授权」正好是 unauthorized，
   // 用户最需要知道「不授权也不影响已经设好的东西」，却恰恰看不到这句。
+  var manualAuth=HAS_BRIDGE&&d.adb_state==='unauthorized'&&!d.adb_tls;
+  if(manualAuth){
+    pairAfterA11y=false;
+    title=policyText('本机 ADB 等待授权','Local ADB needs approval');
+    hint=policyText('自动重连不会弹窗。仅在主动请求后核对系统提示，可随时取消。','Automatic retries are silent. Check the system prompt after requesting access.');
+  }
   var showAppInfoBtn = wirelessSupported && wifiConnected && !a11yReady && primaryMode === 'pair';
   el.innerHTML = '<b>' + title + '</b><span class="fix">' + hint + '</span>'
     + '<span class="safe">' + T('bannerOffSafe') + '</span>'
     + '<div class="banner-actions">'
-    +   (wirelessSupported
+    +   (manualAuth?'<button class="banner-act primary" id="requestApproval">'+policyText('请求授权','Request approval')+'</button>':'')
+    +   (wirelessSupported && primary
         ? '<button class="banner-act primary" id="bannerPrimary">' + primary + '</button>'
         : '')
     +   (showAppInfoBtn
@@ -4619,6 +4701,16 @@ function updateBanner(d){
     +   '<button class="banner-act pc" id="bannerPc">' + T2('bannerPc', {p: adbPort}) + '</button>'
     + '</div>';
   el.style.display = 'flex';
+  var approve=document.getElementById('requestApproval');
+  if(approve)approve.onclick=function(e){
+    if(!e.isTrusted||document.hidden||approve.disabled)return;
+    approve.disabled=true;
+    fetch('/api/requestapproval',{method:'POST'}).then(function(r){return r.json();}).then(function(d){
+      if(d&&d.state==='ok'){load(true,true);return;}
+      approve.disabled=false;
+      toast(policyText('本次未连接。请核对授权状态，稍后手动重试。','Not connected. Check approval and retry later.'),3600);
+    }).catch(function(){approve.disabled=false;toast(T('connFail'));});
+  };
   var primaryBtn = document.getElementById('bannerPrimary');
   if (primaryBtn) primaryBtn.onclick = function(){
     if (primaryMode === 'wifi' || !wifiConnected){
@@ -4693,7 +4785,96 @@ function pollA11yThenPair(tries){
 /* ---------------- 列表缓存 ----------------
    App 被杀掉再进来时（换图标也会把进程带走），1 分钟内直接用上次的快照，
    不再自动重拉一次列表；手动点刷新永远重新拉。 */
-var CACHE_KEY = 'listCache', CACHE_TTL = 60 * 1000;
+var CACHE_KEY='listCache709',CACHE_TTL=60000;
+var listGeneration=0, statsBusy=false, statTimer=0, firstPaint=0, aotAt=0, uiGuard=0;
+function progressLabel(text){
+  var el=document.getElementById('stat');if(el&&!busy)el.textContent=text;
+}
+function paintSelection(li,pkg){
+  var a=apps.find(function(e){return e.pkg===pkg;});
+  if(!a||!li)return render();
+  li.outerHTML=rowHtml(a);
+  if(sortMode==='default'&&(a.restricted||a.frozen))return render();
+  updateInfo();updateActions();
+}
+function renderStats(d,stats){
+  var byName=new Map(),changed=new Set();
+  d.apps.forEach(function(a){
+    var delta=stats.stats[a.pkg]||{};
+    var keys=['procs','wakeups','white'];
+    if(stats.with_pss)keys=keys.concat(['pss','cpu_ms','power_w','active']);
+    keys.forEach(function(k){
+      var v=delta[k]||0;
+      if((a[k]||0)!==v)changed.add(a.pkg);
+      a[k]=v;
+    });
+    byName.set(a.pkg,a);
+  });
+  if(stats.battery){d.battery=stats.battery;updateBattery(d.battery);}
+  d.with_pss=!!stats.with_pss;
+  if(stats.mem_total){
+    d.mem_total=memTotal=stats.mem_total;d.mem_pct=memPct=stats.mem_pct;d.mem_avail=memAvail=stats.mem_avail;
+  }
+  if(typeof stats.perf==='boolean'){
+    d.perf=stats.perf;
+    if(uiGuard===d.uiGuard)document.getElementById('perfChk').checked=d.perf;
+  }
+  hasPss=d.with_pss;
+  if(sortMode!=='default'&&sortMode!=='idle'){
+    render();
+  }else{
+    var rows=document.querySelectorAll('#list li[data-pkg]');
+    for(var i=0;i<rows.length;i++){
+      var key=rows[i].getAttribute('data-pkg');
+      if(changed.has(key)&&byName.has(key))rows[i].outerHTML=rowHtml(byName.get(key));
+    }
+    updateMemOnly();
+  }
+}
+function runStats(d,rev,epoch){
+  var began=loadStartedAt,base=Date.now()-began;
+  function valid(){return rev===listGeneration&&epoch===policyEpoch&&!policyWrites&&apps===d.apps;}
+  statsBusy=true;
+  function tick(){
+    if(!valid()){if(rev===listGeneration){clearInterval(statTimer);statsBusy=false;}return;}
+    progressLabel(policyText('列表就绪 · 统计中 ','List ready · ')+((Date.now()-began)/1000).toFixed(1)+'s');
+  }
+  clearInterval(statTimer);tick();statTimer=setInterval(tick,500);
+  fetch('/api/liststats',{method:'POST',body:JSON.stringify({snapshot:d.snapshot})})
+  .then(function(r){return r.json();}).then(function(s){
+    if(!valid()){if(rev===listGeneration){clearInterval(statTimer);statsBusy=false;}return;}
+    if(!s||!s.ok||s.snapshot!==d.snapshot||!s.stats)throw Error('stale');
+    renderStats(d,s);d.sampleAt=s.sampleAt;
+    clearInterval(statTimer);statsBusy=false;
+    var total=Date.now()-began;
+    progressLabel(s.with_pss?policyText('列表 ','List ')+(base/1000).toFixed(1)+'s · '+policyText('全部 ','All ')+(total/1000).toFixed(1)+'s':policyText('部分统计不可用','Partial data'));
+    setTimeout(function(){if(valid()&&!busy)updateStat();},3500);
+    setTimeout(function(){if(valid())saveCache(d);},50);
+    if(!aotSynced||Date.now()-aotAt>120000){aotAt=Date.now();syncAot();}
+  }).catch(function(){
+    if(rev!==listGeneration)return;
+    clearInterval(statTimer);statsBusy=false;
+    if(valid())progressLabel(policyText('列表就绪 · 统计未完成','List ready · metrics unavailable'));
+  });
+}
+function applyBrief(d,rev,epoch){
+  if(!d.adb_ok||!d.snapshot){applyData(d);return;}
+  var prev=new Map();
+  apps.forEach(function(a){prev.set(a.pkg,a);});
+  d.apps.forEach(function(a){
+    var old=prev.get(a.pkg);
+    if(!old||old.ver!==a.ver||a.frozen!==old.frozen)return;
+    ['pss','cpu_ms','power_w','active','procs','wakeups','white'].forEach(function(k){if(old[k]!=null)a[k]=old[k];});
+  });
+  d.uiGuard=uiGuard;
+  applyData(d);
+  requestAnimationFrame(function(){
+    if(rev!==listGeneration||epoch!==policyEpoch||policyWrites)return;
+    firstPaint=Date.now()-loadStartedAt;
+    setTimeout(function(){if(rev===listGeneration&&epoch===policyEpoch&&!policyWrites)saveCache(d);},40);
+  });
+  runStats(d,rev,epoch);
+}
 
 /* 多选一弹窗：buttons = [{label, cb}, ...]，第一个高亮 */
 function showChoice(title, body, buttons){
@@ -4728,7 +4909,7 @@ function showAlert(title, body){
 }
 
 function applyData(d){
-  updateBanner(d);
+  if(!d.cached)updateBanner(d);
   var failed = !d || d.adb_ok === false;
   if (failed){
     // 断线/错误载荷不代表“没有应用”：保留上次有效列表与归档/限制计数，
@@ -4739,11 +4920,7 @@ function applyData(d){
     return;
   }
   // 用户希望保持性能模式：一旦发现被系统回退，立即重新施加
-  if (perfWanted && d.perf === false){
-    fetch('/api/perf', {method:'POST', headers:{'Content-Type':'application/json'},
-                        body: JSON.stringify({on: true})});
-  }
-  document.getElementById('perfChk').checked = (d.perf === true) || perfWanted;
+  if(typeof d.perf==='boolean')document.getElementById('perfChk').checked=d.perf;
   apps = d.apps || [];
   // 历史面板可能比列表先打开（冷启动直接点开），那时 apps 还是空的，
   // 名字只能回落到包名。列表一到就补渲染一次，避免「历史里全是包名」的错觉。
@@ -4793,7 +4970,7 @@ function applyData(d){
   }
   if (d.battery) updateBattery(d.battery);
   // 第一次拿到数据说明 ADB 通了，这时才做保活初始化（加白名单要执行 shell）
-  if (!keepInited){ keepInited = true; keepAliveInit(); }
+  if (!d.cached&&!keepInited){keepInited=true;keepAliveInit();}
   // 右上角固定显示归档/限制数量（内存总量已在底部汇总里）
   lastFrozen = d.frozen || 0;
   lastRestricted = d.restricted_count || 0;
@@ -4805,10 +4982,10 @@ function applyData(d){
 }
 
 function saveCache(d){
-  if (!d || d.adb_ok === false) return;      // 失败/没授权的空列表不能写进缓存
+  if (policyWrites || !d || d.adb_ok === false || !Array.isArray(d.apps)) return;
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
-      t: Date.now(), apps: d.apps || [], with_pss: !!d.with_pss,
+      t:Date.now(),sampleAt:d.sampleAt||0,apps:d.apps||[],with_pss:!!d.with_pss,
       mem_total: d.mem_total, mem_pct: d.mem_pct, mem_avail: d.mem_avail,
       battery: d.battery || null, frozen: d.frozen || 0,
       restricted_count: d.restricted_count || 0, perf: d.perf,
@@ -4829,10 +5006,13 @@ function restoreCache(allowStale){
     if (!d || !d.t) return 0;
     var fresh = (Date.now() - d.t) <= CACHE_TTL;
     if (!fresh && !allowStale) return 0;
-    // 🔴 只有「过期缓存」才清进程数 —— 那种情况紧接着就会刷新，旧数字马上被覆盖。
-    //    1 分钟内的新鲜缓存不会触发刷新（load 里 state===1 直接 return），
-    //    这时清了就永远看不到进程数了。
-    if (!fresh && d.apps) for (var i = 0; i < d.apps.length; i++) d.apps[i].procs = 0;
+    if(!Array.isArray(d.apps))return 0;
+    if(!fresh||!d.sampleAt||Date.now()-d.sampleAt>CACHE_TTL){
+      d.apps.forEach(function(a){a.procs=a.pss=a.cpu_ms=a.power_w=a.wakeups=0;a.active=false;});
+      d.with_pss=false;
+    }
+    d.cached=true;
+    if(HAS_BRIDGE)adbOk=false;
     applyData(d);
     return fresh ? 1 : 2;
   } catch (e) { return 0; }
@@ -4879,7 +5059,7 @@ document.addEventListener('visibilitychange', function(){
   // 系统弹窗里点了允许，切回来必须立刻核对一次，否则要等 15 秒或手动刷新。
   // 这是用户主动切回触发的，不是常驻轮询，没有额外功耗。
   if (!adbOk){ load(true); return; }
-  if (Date.now() - lastLoadAt < 15000) return;
+  if (loadBusy || statsBusy || policyWrites || Date.now() - lastLoadAt < 15000) return;
   load(true);
 });
 
@@ -4905,7 +5085,7 @@ function load(force, mustRefresh){
   if (loadBusy){
     // 同时到达的 onResume / visibilitychange 属于同一轮自动刷新：
     // 直接合并；但刚执行完限制/归档等写操作（mustRefresh=true）绝不能被吞掉。
-    if (mustRefresh || (force && Date.now() - loadStartedAt >= 800)){
+    if (mustRefresh || (force && !HAS_BRIDGE)){
       loadQueued = true;
     }
     return;
@@ -4914,13 +5094,14 @@ function load(force, mustRefresh){
     clearTimeout(loadRetryTimer);
     loadRetryTimer = null;
   }
-  loadBusy = true;
+  var rev=++listGeneration;
+  clearInterval(statTimer);statsBusy=false;loadBusy=true;
   loadStartedAt = Date.now();
   lastLoadAt = loadStartedAt;
   // force=true 表示手动刷新或刚做过操作，必须拿新数据
   var state = force ? 0 : restoreCache(true);
   // 1 分钟内的缓存直接用它，不必再拉；过期的缓存也已经画出来了，继续后台刷新
-  if (state === 1){ loadBusy = false; return; }
+  if (state === 1 && !HAS_BRIDGE){ loadBusy = false; return; }
 
   refreshing = true;
   var btn = document.getElementById('btnRefresh');
@@ -4929,21 +5110,23 @@ function load(force, mustRefresh){
 
   // 已经有内容（旧缓存）时不要用「读取列表中」把摘要行顶掉，转圈本身就是提示
   var el = document.getElementById('stat');
-  if (state === 0 && el) el.textContent = T('loadingList');
+  if (el) el.textContent=state?policyText('缓存 · 正在核验','Cached · checking'):T('loadingList');
 
-  fetch('/api/list?pss=1').then(function(r){ return r.json(); }).then(function(d){
+  var requestedAt=policyEpoch;
+  fetch(HAS_BRIDGE?'/api/list?phase=base':'/api/list?pss=1').then(function(r){ return r.json(); }).then(function(d){
+    if(policyWrites||requestedAt!==policyEpoch){finishLoad();return;}
+    if(!d||!Array.isArray(d.apps)||d.bridgeError||(HAS_BRIDGE&&typeof d.adb_ok!=='boolean'))throw Error('list');
     var wasOk = adbOk;
-    saveCache(d);
-    applyData(d);
+    if(HAS_BRIDGE)applyBrief(d,rev,requestedAt);else{saveCache(d);applyData(d);}
     // 手动刷新（force）、首次连通或刚从「未连接」恢复时，同步一次设备真实 AOT 状态；
     // 未连接（adb_ok === false）时绝不提前置 aotSynced=true，避免配对成功后漏同步。
     if (d && d.adb_ok !== false){
       if (!wasOk) aotSynced = false;
-      if (force || !aotSynced) syncAot();
+      if (!HAS_BRIDGE&&(force||!aotSynced))syncAot();
     }
     // Shizuku 通道下，冷启动时 binder 可能晚到几百毫秒 → 首屏会被判成「未连接」。
     // 这里自动重试两次，避免用户看到一片空白还要手动刷新。
-    if (d && d.adb_ok === false && loadRetry < 2){
+    if (d && d.adb_ok === false && d.adb_state!=='unauthorized' && loadRetry < 2){
       loadRetry++;
       loadRetryTimer = setTimeout(function(){
         loadRetryTimer = null;
@@ -4962,6 +5145,7 @@ function load(force, mustRefresh){
 
 var _chkDragSuppressClick = 0;
 document.getElementById('list').addEventListener('click', function(e){
+    var pol=e.target.closest('[data-policy]');if(pol){policyDetails(pol.getAttribute('data-policy'));return;}
   if (Date.now() - _chkDragSuppressClick < 320) return;
   if (e.target.closest('.aot-sw')) return;   // AOT 开关走单独的处理
   if (e.target.closest('.kill-x')) return;   // 清理按钮也走单独的处理
@@ -4986,7 +5170,7 @@ document.getElementById('list').addEventListener('click', function(e){
   var pkg = li.getAttribute('data-pkg');
   if (!pkg) return;
   if (keep.has(pkg)) keep.delete(pkg); else keep.add(pkg);
-  saveKeep(); render();
+  saveKeep();paintSelection(li,pkg);
 });
 
 /* 复选框列滑动多选：
@@ -5718,7 +5902,7 @@ document.getElementById('btnRestrict').addEventListener('click', function(){
 
 document.getElementById('btnUnrestrict').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
-  var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen; });
+  var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen && (!HAS_BRIDGE||a.managed); });
   if (!sel.length){ toast(T('tPickUnrestrict')); return; }
   askConfirm(T2('cfmUnrestrict', {n: sel.length}), function(){
     run('/api/unrestrict', sel.map(function(a){ return a.pkg; }), T('unrestrict'));
@@ -5735,6 +5919,9 @@ document.getElementById('btnUnfreeze').addEventListener('click', function(){
 });
 
 function run(url, pkgs, word){
+  if(busy)return;
+  var policy=url==='/api/restrict'||url==='/api/unrestrict',settled=false;
+  beginPolicy();
   busy = true;
   setBusy(true);
   document.getElementById('stat').textContent = T2('running', {n: pkgs.length});
@@ -5742,9 +5929,13 @@ function run(url, pkgs, word){
               body: JSON.stringify({pkgs: pkgs})})
     .then(function(r){ return r.json(); })
     .then(function(d){
-      busy = false; setBusy(false);
-      // 操作成功的应用自动取消勾选，避免「已选」计数残留
-      var failed = d.fail || [];
+    settled=true;endPolicy();
+    busy = false; setBusy(false);
+    if(!checkedBatch(d,pkgs,policy)){
+      toast(d&&d.adb_ok===false?T('tAdbNoRun'):policyLabel('unknown'),3200);
+      load(true,true);return;
+    }
+    var failed = d.fail;
       var okSet = new Set();
       for (var i = 0; i < pkgs.length; i++){
         if (failed.indexOf(pkgs[i]) < 0){
@@ -5753,14 +5944,16 @@ function run(url, pkgs, word){
         }
       }
       saveKeep();
-      if (d.adb_ok === false){
-        // 真实原因是调试通道断了，不能报成「失败 N 个」
-        toast(T('tAdbNoRun'));
-        load(true, true);
-        return;
-      }
-      // 仅对后端已真实回读确认成功的包做 0ms 即时视图更新，避免全量刷新（4–13s）期间
-      // 界面仍停留在「正常」导致用户误判「提示成功但未加入」；随后仍由 load(true, true) 对齐真值。
+    if(policy&&HAS_BRIDGE){
+      apps.forEach(function(it){
+        var r=d.results[it.pkg];if(!r)return;
+        if(typeof r.managed==='boolean')it.managed=r.managed;
+        if(r.managed)it.restricted=true;
+        if(!r.ok)it.policy=r.state;
+        else it.policy=url==='/api/restrict'?'limited':r.residual?'partial':'';
+      });
+      render();updateActions();
+    }
       if (okSet.size > 0 && apps.length){
         var changed = false;
         for (var j = 0; j < apps.length; j++){
@@ -5784,12 +5977,19 @@ function run(url, pkgs, word){
         }
       }
       var msg = T2('tDone', {w: word, ok: d.ok});
-      if (d.fail && d.fail.length) msg += T2('tDoneFail', {n: d.fail.length});
+    if(failed.length)msg+=policy?policyText('，需复核 ',' · Review ')+failed.length:T2('tDoneFail',{n:failed.length});
+    if(policy&&failed.length&&d.results){
+      var details=failed.map(function(p){return escHtml(appLabelOf(p))+' · '+policyLabel(d.results[p].state);});
+      showAlert(msg,details.join('\n')+'<br><br>'+policyText('已保留勾选，可在应用列表查看权限详情。','Selection retained. Review permissions in the app list.'));
+    }
       toast(msg);
-      load(true, true);
+      if(policy && HAS_BRIDGE && !failed.length && !loadBusy && !statsBusy && typeof saveCache==='function'){
+        saveCache({apps:apps,frozen:lastFrozen,restricted_count:lastRestricted,idx_at:idxAt,idx_partial:idxPartial});
+      }else load(true,true);
     })
     .catch(function(e){
-      busy = false; setBusy(false);
+    if(!settled)endPolicy();
+    busy=false;setBusy(false);load(true,true);
       toast(T2('tRunFail', {w: word, m: e}));
     });
 }
@@ -5811,7 +6011,7 @@ document.querySelectorAll('#sortbar .seg').forEach(function(btn){
     document.querySelectorAll('#sortbar .seg').forEach(function(b){ b.classList.remove('on'); });
     btn.classList.add('on');
     if (m === 'idle' && !idleMap) { ensureIdle(render); return; }
-    if ((m === 'mem' || m === 'power') && !hasPss) { load(true); } else { render(); }
+    if ((m==='mem'||m==='power')&&!hasPss&&!statsBusy)load(true);else render();
   });
 });
 
@@ -5826,10 +6026,8 @@ document.getElementById('info').addEventListener('click', function(e){
 
 document.getElementById('btnRefresh').addEventListener('click', function(){
   if (busy) { toast('正在处理，请稍候'); return; }
+  if(statsBusy){toast(policyText('统计正在更新','Metrics in progress'));return;}
   load(true);
-  // 同时让常驻服务立刻补一次全量：电池健康 / 归档数 / 限制数平时 3 分钟才刷，
-  // 用户手点了刷新就不该等 —— 后台跑一轮，通知栏那条也跟着更新
-  try { fetch('/api/refreshstat', {method:'POST'}).catch(function(){}); } catch (e) { }
 });
 
 /* 点电池信息看明细 */
@@ -5841,7 +6039,7 @@ var perfWanted = localStorage.getItem('perf') === '1';
 document.getElementById('perfChk').checked = perfWanted;
 
 document.getElementById('perfChk').addEventListener('change', function(){
-  perfWanted = this.checked;
+  uiGuard++;perfWanted = this.checked;
   localStorage.setItem('perf', perfWanted ? '1' : '0');
   fetch('/api/perf', {method:'POST', headers:{'Content-Type':'application/json'},
                       body: JSON.stringify({on: perfWanted})})
@@ -5853,7 +6051,126 @@ document.getElementById('perfChk').addEventListener('change', function(){
 });
 
 /* ---------- 性能调优面板 ---------- */
-var tuneData = null;
+var tuneData=null;
+var bootEpoch=0, bootBusy=false, bootPoll=0, bootResult='', bootSeen='';
+var bootExpanded=false;
+function recoveryWord(key){
+  var words={
+    pairing:['等待系统配对','Waiting for Android'],discovering:['配对完成 · 正在发现端口','Paired · locating service'],
+    checking:['正在验证调试连接','Checking connection'],verified:['无线连接已验证','Wireless verified'],
+    complete:['连接与权限核验完成','Connection and permission verified'],retry:['连接待复核，配对记录已保留','Connection needs verification'],
+    mdns_timeout:['未发现连接端口','Service not found'],revoked:['系统已撤销配对','Pairing revoked'],
+    permission:['调试已连接 · 权限未就绪','Connected · permission missing'],pair_failed:['本次配对未完成','Pairing incomplete'],
+    no_perm:['缺少设置写入权限','Settings permission missing'],waiting_wifi:['等待 WLAN','Waiting for Wi-Fi'],
+    no_pair:['尚未配对','Not paired'],untrusted_wifi:['等待你确认当前 WLAN','Check Wi-Fi consent'],
+    wireless_off:['无线调试已关闭，无法在线复验','Wireless debugging off'],
+    write_blocked:['上次系统拒绝写入','Last write was blocked'],ok:['恢复成功','Recovered'],
+    failed:['上次恢复未完成','Recovery incomplete'],promote_failed:['本机通道未就绪','Local channel unavailable']};
+  return words[key]?words[key][lang()==='en'?1:0]:policyText('暂无记录','No history');
+}
+function bootState(s){
+  if(!s.supported)return policyText('需要 Android 11 或更高版本','Android 11+ required');
+  if(!s.enabled)return policyText('已关闭','Off');
+  if(s.recovering)return policyText('正在恢复','Restoring');
+  if(s.dev===false&&!s.paired)return policyText('已开启 · 请核对开发者选项','On · check developer options');
+  if(!s.paired)return s.hasFile?policyText('已开启 · 配对待复核','On · verify pairing'):policyText('已开启 · 等待配对','On · pair first');
+  if(!s.hasPerm)return policyText('已开启 · 等待权限','On · permission required');
+  if(!s.wifiConnected&&!s.connected)return recoveryWord('waiting_wifi');
+  if(s.phase==='retry'||s.phase==='mdns_timeout'||s.phase==='pair_failed')return policyText('已开启 · 连接待核实','On · verify connection');
+  if(!s.connected&&s.status==='untrusted_wifi')return recoveryWord('untrusted_wifi');
+  if(!s.verifiedAt)return policyText('已开启 · 待验证无线连接','On · verify wireless');
+  return policyText('已开启 · 条件就绪','On · prerequisites met');
+}
+function bootPanel(s){
+  if(!s||!s.supported)return '';
+  var tx=policyText, name=s.edition==='multi'?tx('多通道版','Multi'):tx('经典版','Classic');
+  function cell(title,value,ok){return '<div class="br-cell"><span>'+title+'</span><strong class="'+(ok?'br-good':'br-wait')+'">'+escHtml(value)+'</strong></div>';}
+  var seen=s.verifiedAt?new Date(s.verifiedAt).toLocaleString():tx('未验证','Not verified');
+  return '<div class="br-box"><div class="br-head">'
+   +'<button type="button" class="br-toggle" id="brToggle" aria-expanded="'+bootExpanded+'" aria-controls="brDetails"><span>'+T('bootRecTitle')+'<span class="br-state">'+escHtml(bootState(s))+'</span></span></button>'
+   +'<label class="switch"><input type="checkbox" aria-label="'+escHtml(T('bootRecTitle'))+'" data-tune="boot_recover" '+(s.enabled?'checked ':'')+(bootBusy?'disabled':'')+'><span class="slider"></span></label></div>'
+   +'<div id="brDetails"'+(bootExpanded?'':' hidden')+'><div class="br-edition">'+name+' · '+tx('仅本版本生效','This edition only')+'</div><div class="br-grid">'
+   +cell(tx('开发者选项','Developer options'),s.dev===false?tx('待确认','Check in Settings'):tx('已开启','Enabled'),!!s.dev)
+   +cell(tx('无线调试','Wireless ADB'),s.wireless?tx('开启','On'):tx('当前关闭','Off'),!!s.wireless)
+   +cell(tx('无线配对','Pairing'),s.paired?tx('已记录','Recorded'):s.hasFile?tx('待复核','Review'):tx('未配对','Missing'),s.paired)
+   +cell(tx('设置写入权限','Permission'),s.hasPerm?tx('已具备','Granted'):tx('缺少','Missing'),s.hasPerm)
+   +cell('WLAN',s.wifiConnected?tx('已连接','Connected'):tx('未连接','Offline'),s.wifiConnected)
+   +cell(tx('本机 ADB','Local ADB'),s.connected?tx('已连接','Connected'):tx('未连接','Offline'),s.connected)
+   +'</div><div class="br-note">'+tx('最近无线验证 · ','Last wireless check · ')+escHtml(seen)
+   +'<br>'+tx('上次恢复 · ','Last recovery · ')+escHtml(recoveryWord(s.status))+(s.lastAt?' · '+new Date(s.lastAt).toLocaleString():'')
+   +(s.phase?'<br>'+tx('配对进度 · ','Pairing · ')+escHtml(recoveryWord(s.phase)):'')
+   +'<br>'+tx('重启后需连接可信 WLAN，系统确认由你完成。','Reconnect to trusted Wi-Fi and review Android prompts.')
+   +'</div><div class="br-actions"><button class="edit" id="brCheck">'+tx('重新检测','Check')+'</button>'
+   +'<button class="edit" id="brPair">'+tx('无线配对','Pair')+'</button><button class="edit" id="brCopy">'+tx('复制摘要','Copy')+'</button>'
+   +'<button class="edit" id="tuneRebootBtn">'+T('rebootBtn')+'</button></div>'
+   +'<div role="status" id="brResult">'+escHtml(bootResult)+'</div></div></div>';
+}
+function paintBoot(){
+  var host=document.getElementById('bootPanel');
+  if(!host||!tuneData)return;
+  host.innerHTML=bootPanel(tuneData.recovery);
+  wireBoot(tuneData); bindReboot(tuneData);
+}
+function bootQuery(action){
+  if(!HAS_BRIDGE)return;if(bootBusy){paintBoot();return;}
+  var id=++bootEpoch;
+  bootBusy=true;
+  if(action!=='state'){bootResult=policyText('正在核验…','Checking…');paintBoot();}
+  return fetch('/api/bootcheck',{method:'POST',body:JSON.stringify({action:action})}).then(function(r){return r.json();}).then(function(s){
+    if(id!==bootEpoch)return;
+    if(!s||!s.ok)throw Error('state');
+    bootBusy=false;
+    if(tuneData){
+      tuneData.recovery=s;tuneData.boot_recover_ready=s.ready;tuneData.boot_recover=s.enabled;
+      tuneData.boot_recover_connected=s.connected;
+    }
+    if(action==='check')bootResult=recoveryWord(s.probe);
+    if(action==='on'||action==='off')bootResult=s.enabled===(action==='on')?bootState(s):policyText('开关未保存','Not saved');
+    if(bootPoll&&s.phase!==bootSeen){
+      bootSeen=s.phase;
+      if(s.phase)toast(recoveryWord(s.phase),2500);
+      if(['complete','permission','retry','mdns_timeout','pair_failed','revoked'].indexOf(s.phase)>=0){
+        clearInterval(bootPoll);bootPoll=0;bootResult=recoveryWord(s.phase);renderChan();load(true,true);
+      }
+    }
+    paintBoot();
+  }).catch(function(){bootBusy=false;bootResult=policyText('未取得状态，请重新检测','Retry check');paintBoot();});
+}
+function watchPair(){
+  clearInterval(bootPoll);bootSeen='';bootResult=recoveryWord('pairing');
+  var until=Date.now()+170000;
+  bootPoll=setInterval(function(){
+    if(Date.now()>until){clearInterval(bootPoll);bootPoll=0;}
+    if(!document.hidden)bootQuery('state');
+  },1800);
+}
+function wireBoot(d){
+  var toggle=document.getElementById('brToggle'), details=document.getElementById('brDetails');
+  if(toggle&&details)toggle.onclick=function(){
+    bootExpanded=!bootExpanded;
+    details.hidden=!bootExpanded;
+    toggle.setAttribute('aria-expanded',String(bootExpanded));
+  };
+  var ck=document.getElementById('brCheck'),pair=document.getElementById('brPair'),copy=document.getElementById('brCopy');
+  if(ck)ck.onclick=function(){bootQuery('check');};
+  if(pair)pair.onclick=function(){
+    if(bootBusy||bootPoll)return;
+    askConfirm(policyText('即将前往系统无线调试。请自行确认网络授权，配对仅属于当前版本。','Open Android wireless debugging? Confirm network trust yourself.'),function(){
+      document.getElementById('tune').classList.remove('show');startPairing();
+    });
+  };
+  if(copy)copy.onclick=function(e){
+    if(!e.isTrusted||document.hidden)return;
+    fetch('/api/bootcopy',{method:'POST'}).then(function(r){return r.json();}).then(function(r){
+      toast(r.ok?policyText('已复制脱敏摘要','Summary copied'):T('connFail'));
+    }).catch(function(){toast(T('connFail'));});
+  };
+}
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden)return;
+  var el=document.getElementById('tune');
+  if(bootPoll||(el&&el.classList.contains('show')))bootQuery('state');
+});
 
 function tunePost(k){
   return fetch('/api/tune', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -5877,6 +6194,7 @@ function renderTune(){
   var d = tuneData || {};
   var r = d.root || {};
   var h = '';
+  if(HAS_BRIDGE)h+='<div id="bootPanel">'+bootPanel(d.recovery)+'</div>';
   h += trowSwitch('perf', T('tunePerf'), T('tunePerfSub'), d.perf);
   // 说明紧跟「性能模式」：这个开关最容易被误解成费电，解释要贴着它
   h += '<div class="info-note" style="border-top:0;margin:2px 0 0;padding:0 0 12px;'
@@ -5919,28 +6237,6 @@ function renderTune(){
   if (d.freezer_supported !== false) {
     h += trowSwitch('freezer', T('tuneFreezer'), T('tuneFreezerSub'), !!d.freezer);
   }
-  if (d.boot_recover_supported !== false) {
-    var brReady = !!d.boot_recover_ready && d.boot_recover_status !== 'write_blocked';
-    var brOn = brReady && d.boot_recover !== false;
-    var brTag = '', brCol = 'var(--ink3)';
-    if (!brReady){
-      brTag = T('bootRecNotReady');
-      brCol = '#b85c00';
-    } else if (brOn){
-      if (d.boot_recover_status === 'untrusted_wifi' && !d.boot_recover_connected){ brTag = T('bootRecUntrusted'); brCol = '#b85c00'; }
-      else { brTag = T('bootRecReady'); brCol = 'var(--green)'; }
-    }
-    h += '<div class="trow"><div style="flex:1;min-width:0;padding-right:8px">'
-       + '<div class="tl" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
-       +   '<span>' + T('bootRecTitle') + '</span>'
-       +   (brTag ? '<span style="font-size:11.5px;font-weight:500;color:' + brCol + '">' + brTag + '</span>' : '')
-       + '</div>'
-       + '<div class="ts">' + (d.boot_recover_os_bug ? T('bootRecOsBugNote') : T('bootRecNote')) + '</div></div>'
-       + '<div style="display:flex;align-items:center;gap:8px;flex:none">'
-       +   '<button class="edit" id="tuneRebootBtn" style="padding:0 11px' + (d.boot_recover_connected === false ? ';opacity:0.45' : '') + '">' + T('rebootBtn') + '</button>'
-       +   '<label class="switch"><input type="checkbox" data-tune="boot_recover"' + (brOn ? ' checked' : '') + '><span class="slider"></span></label>'
-       + '</div></div>';
-  }
   h += '<div class="trow"><div style="flex:1"><div class="tl">' + T('milletTitle') + '</div>'
      + '<div class="ts">' + T2('milletSub', {n: (d.millet_count || 0)}) + '</div></div>'
      + '<button class="edit" id="milletOpen">' + T('edit') + '</button></div>';
@@ -5973,6 +6269,10 @@ function renderTune(){
       saveCleanMin(n, false);
     };
   }
+  if(HAS_BRIDGE)wireBoot(d);
+  bindReboot(d);
+}
+function bindReboot(d){
   var rb = document.getElementById('tuneRebootBtn');
   if (rb) rb.onclick = function(){
     if (d.boot_recover_connected === false){
@@ -5993,13 +6293,21 @@ function renderTune(){
 }
 
 function openTune(){
+  bootExpanded=false;
+  bootResult='';
+  if(tuneData&&HAS_BRIDGE)paintBoot();
   document.getElementById('tune').classList.add('show');
   // 面板立刻弹出；数据没到之前先给个占位，别让用户以为点空了
   if (!tuneData){
     var tb = document.getElementById('tuneBody');
     if (tb) tb.innerHTML = '<div class="panel-loading">' + T('loading') + '</div>';
   }
-  tunePost('').then(function(d){ tuneData = d; renderTune(); }).catch(function(){});
+  var epoch=bootEpoch;bootResult='';
+  tunePost('').then(function(d){
+    if(!d||!d.recovery&&HAS_BRIDGE){toast(T('connFail'));return;}
+    if(tuneData&&epoch!==bootEpoch)d.recovery=tuneData.recovery;
+    tuneData=d; renderTune();
+  }).catch(function(){toast(T('connFail'));});
 }
 
 /* 用事件委托绑定，避免元素尚未就绪时绑定失效 */
@@ -6179,22 +6487,7 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
   var cb = e.target.closest('[data-tune]');
   if (!cb) return;
   var key = cb.getAttribute('data-tune');
-  if (key === 'boot_recover' && cb.checked && tuneData){
-    if (tuneData.boot_recover_status === 'write_blocked'){
-      cb.checked = false;
-      toast(T('bootRecBlockedHint'), 4000);
-      return;
-    }
-    if (!tuneData.boot_recover_paired){
-      cb.checked = false;
-      askConfirm(T('bootRecGuidePair'), function(){
-        tunePost('boot_recover=1').catch(function(){});
-        document.getElementById('tune').classList.remove('show');
-        startPairing();
-      });
-      return;
-    }
-  }
+  if(key==='boot_recover'){bootQuery(cb.checked?'on':'off');return;}
   cb.disabled = true;
   tunePost(key + '=' + (cb.checked ? '1' : '0')).then(function(d){
     tuneData = d;
@@ -6211,12 +6504,6 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
       toast(cb.checked ? T2('tuneCleanOn', {m: cm}) : T('tuneCleanOff'));
     } else if (key === 'freezer'){
       toast(T('tuneFreezerSaved'));
-    } else if (key === 'boot_recover'){
-      if (cb.checked && (!d || !d.boot_recover_ready)){
-        toast(T('bootRecNeedPermHint'), 4000);
-      } else {
-        toast(cb.checked ? T('bootRecOn') : T('bootRecOff'));
-      }
     }
   });
 });

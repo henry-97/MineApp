@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.0.6"><img alt="v7.0.6 APKs under 300 KiB" src="https://img.shields.io/badge/v7.0.6%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.0.9"><img alt="v7.0.9 APKs under 300 KiB" src="https://img.shields.io/badge/v7.0.9%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -27,9 +27,9 @@
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Small downloads.** In [v7.0.6](https://github.com/henry-97/MineApp/releases/tag/v7.0.6), Classic is **257.2 KiB** and Multi-Channel is **269.2 KiB**. Both use platform APIs and ship without native `.so` libraries.
-> - **Zero-PC Wireless Auto-Pairing & Hardened Boot Auto-Recover**: On Android 11+, Mine App pairs Wireless debugging right on the phone in ~6–7 seconds and promotes it to a persistent local `127.0.0.1:5555` channel. Enable **Boot Auto-Recover** (with trusted-BSSID reboot hardening in 7.0) and the channel restores automatically (~2 s) once Wi-Fi connects after a reboot, with zero idle drain outdoors.
-> - **Restrictions survive a reboot**: **set it once, and it's permanent**. Archive and restrict are written into system state, so they **stay in effect after the phone reboots** — even if ADB has not reconnected yet.
+> - **Small downloads.** In [v7.0.9](https://github.com/henry-97/MineApp/releases/tag/v7.0.9), Classic is **277.4 KiB** and Multi-Channel is **289.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
+> - **Wireless pairing on Android 11+.** Expand **Auto-recover ADB on reboot** in Performance Tuning to review pairing, permissions and the last recovery. Pair each edition separately.
+> - **Safer restrictions.** Unrestrict restores only verified changes. A refresh never reapplies a background restriction.
 > - **Faster, Lighter & Quieter**: Pair the OS-agnostic **4-tier L1–L4 Archive engine** + **Home-Screen Archive Shortcuts** (with opt-in **Pin screen-on keep-alive** and **Clean memory after screen off**), 3-step deep Restrictions, and a rootless **Cached Apps Freezer** toggle. **Dynamic Zero-Event Accessibility** stays at `eventTypes = 0` 99.9% of the time (no privacy-log spam); RAM & live power polling use system APIs with zero shell forks in 45 s background tests.
 > - **"Performance" mode is not a battery hog**: it only lifts the CPU's peak-frequency cap — it does not pin the CPU at full tilt, and clocks drop back down as soon as foreground work is done. The real standby drain is background wakeups, so we recommend **Performance + Restrict**: faster *and* thriftier than capping the CPU.
 > - **Low-Level Acceleration & Daily Utilities**: Built-in Android AOT Speed per-app/batch compilation + **Nightly AOT Keeper** (02:00–05:00 while fully charged & screen off), 105,000-app risk DB (pruned strictly to locally installed apps) + Exclusive User Feedback, zero-copy APK sharing, local `.apk`/`.apk.1` ADB installer, and zero-permission archive/restrict list backup & restore.
@@ -46,12 +46,12 @@ Mine App takes a different route: **single-app deployment, without giving up an 
 
 **The phone connects to its own adbd — and since 6.0, no PC is even required.**
 
-- **Android 11+ (Recommended)**: Mine App ships a pure-Java RFC 8446 TLS 1.3 pairing client (`PairTls.java`, 64–101 ms handshake, 0 native `.so` files). It automatically pairs Wireless debugging right on the phone in ~6–7 s and promotes the session to a persistent local `127.0.0.1:5555` channel. Turn on **Boot Auto-Recover** under Performance Tuning and the channel restores automatically once Wi-Fi connects after a reboot.
+- **Android 11+**. Pair on the phone using a trusted Wi-Fi network. Review Android’s confirmation prompt. The app verifies the wireless connection and can restore local ADB after a reboot.
 - **Android 7–10 or without accessibility**: Run `adb tcpip 5555` once via USB or PC Wireless debugging (see **First-time setup** below).
 
 The app ships a minimal ADB client (with shell v2 transport), authenticates with an RSA key kept in its private storage, and talks to `pm` / `am` / `cmd` directly. That key survives a covering install untouched — **so updates inherit the authorization automatically**.
 
-**After that the PC is completely out of the picture** — 4-tier L1–L4 archiving, home-screen archive shortcuts, deep restrictions, Cached Apps Freezer toggle, screen-off memory cleanup, AOT compilation, local APK install, and performance profiles all happen on the phone. Even before re-connecting after a reboot, every archive and restriction remains active in Android system state.
+After setup, you can manage applications on the phone. Android or vendor policies may change restrictions over time. Check the current state after reconnecting.
 
 The Classic edition handles these tasks on its own. Its ongoing notification shows battery and memory use.
 
@@ -67,7 +67,7 @@ A resident tool is at risk of becoming the very thing it is meant to fix. Mine A
 | Frequency | What is fetched | How |
 |---|---|---|
 | **Every 3 s while the screen is on / every 60 s while off** | Memory usage | `ActivityManager.MemoryInfo` — **no shell command at all** |
-| **Every 3 min while the screen is on / every 30 min while off** | Battery health, archive count, restriction count, **restriction re-assert** | `dumpsys battery` + `dumpsys batterystats` + four `pm` / `appops` calls + one `ps` + batched `am set-standby-bucket` |
+| **Every 3 min with the screen on / 30 min off** | Battery and policy counts | Reuse recent samples when available |
 
 Four notes:
 
@@ -80,22 +80,13 @@ Four notes:
   triggers an immediate refresh — you never see a stale number.
 - **Heavy work stays rare.** Battery health and archive/restriction counts need `dumpsys` and `pm`,
   so they run every 3 minutes on-screen and every 30 minutes off-screen.
-- **The restriction re-assert rides the full refresh.** An app's **standby bucket** is reset whenever
-  you launch it — one launch puts it back in an active bucket and the restriction silently stops
-  working. So every full refresh re-applies the strictest bucket to each **restricted app that
-  currently has a process**. Typically around 38 packages, batched into a single shell call, roughly
-  1.7 s. Packages with no running process are skipped (nothing is running, and the next round catches
-  them once they start). There is **no separate timer** here — change `FULL_GAP` and this follows
-  automatically.
+- **Staged refresh.** The list shows names and statuses while memory, CPU, power and wakeup data load. A new snapshot supersedes late replies.
 
 Turning the screen back on also refreshes immediately, so you will never be looking at pre-sleep numbers.
 
-There is also a **manual refresh button**: besides reloading the list, it forces an immediate full
-refresh of the notification's battery / archive / restriction figures, so you never wait for the
-timer.
+The refresh button updates the list and shows separate timings for the list and full statistics. The notification reuses recent results.
 
-In short: **poll the lightest metric often, do the heavy work rarely, and do almost nothing with the
-screen off.**
+
 
 ### Compared to the usual options
 
@@ -105,7 +96,7 @@ screen off.**
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **257.2 KiB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **277.4 KiB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -142,7 +133,7 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Feature | What it does |
 |---|---|
-| **On-device wireless pairing & Boot Auto-Recover** (6.0–7.0) | Pure-Java RFC 8446 TLS 1.3 pairing (64–101 ms, 0 `.so`) pairs Android 11+ Wireless debugging in ~6–7 s and promotes to persistent `127.0.0.1:5555`; optional Boot Auto-Recover restores `5555` once Wi-Fi connects after reboot (7.0 adds a strict 5-gate trusted-BSSID allowlist fallback inside a 10 s recovery window for Android 11/12 & OEM ROMs that drop `<wifiAP>` trust, hard-rejecting USB/RSA dialogs) |
+| **Wireless pairing and boot recovery** | Android 11+. Tap the recovery title in Performance Tuning to check the connection, retry or copy a redacted summary. |
 | **Anti-brick redlines, 105k DB & Exclusive Feedback** (6.1–6.5.1) | Built-in live Home/IME guard + cross-ROM anti-brick redlines (offline), plus an optional on-demand public DB (105,096 apps, SHA-256 verified, zero telemetry). **After download, the DB is pruned strictly to packages installed on this device** so un-installed rules waste zero storage. Includes **Exclusive User Feedback** (`ExclusiveClient`, Keystore P-256 signed per-package lookups, human-reviewed community overrides) and full Android 7–17 back-gesture support |
 | **Live battery power & drain ranking** (6.1–7.0.2) | Native `BatteryManager` live power readout (0 shell, skipped when screen is off, with 7.0.2 physics-based `µA/mA` auto-calibration for ColorOS/Oplus/Samsung HALs) shown beside temperature and in the notification (`Power / Chg / Full`); Battery details modal adds a ~0.6 s on-demand per-app power drain ranking and persistent custom design-capacity calibration |
 | **Power estimates and list controls** (7.0.4–7.0.5) | Sort running apps by estimated power in watts. In the default view, expand archived and restricted groups separately. Turn off **Show tags** in Settings → Rules & Perms to make room for long app names. Safety checks stay active. |
@@ -150,7 +141,7 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 | **4-tier automatic escalation Archive (`L1 → L2 → L3 → L4`)** (6.7+) | OS-agnostic, outcome-driven escalation without hardcoding ROMs: **L1** `pm disable-user --user 0` (all apps, keeps APK & data); fail-closed system-only **L2** `pm uninstall --user 0`; fail-closed system-only **L3** direct Binder `IPackageManager.deletePackageVersioned` via bundled `BinderUninstaller` + `app_process` (bypasses OEM CLI blocks such as HyperOS 4 on ADB/Shizuku, restorable via `cmd package install-existing`); and **L4** universal non-destructive fallback `am force-stop` + `cmd package suspend --user 0` (`Suspended` badge, one-tap `unsuspend` restore) |
 | **Archive Shortcut & Pin screen-on keep-alive** (6.0–7.0.1) | Pin a lock-badged shortcut for any archived app on your home screen; tap to thaw & launch; auto re-archives after leaving/locking (30 s default, configurable 1 s–6 h). Enable opt-in **Pin screen-on keep-alive** (7.0.1) under Performance Tuning to keep shortcut-launched apps awake while the screen is on (zero foreground polling / `MODE_IDLE`), starting the countdown only after screen off via inexact `AlarmManager.setAndAllowWhileIdle` and cancelling on early wake |
 | **Clean memory after screen off** (7.0.1) | Opt-in switch under Performance Tuning (OFF by default, customizable `1–180` min delay, presets `1m/5m/10m/30m`, default `5m`). Schedules one inexact alarm on screen off, cancels immediately on early wake, fires at most once per screen-off session via safe `am kill-all` (never kills music, navigation, VPN, alarms, push, or MineApp itself; never opens wireless-ADB prompts or interrupts AOT) |
-| **Restrict** | Three steps in one go: **remove it from the system battery-optimisation allowlist** → write the system's **strictest background bucket** (`set-standby-bucket restricted`, skipped on `< API 28`) → apply four background permissions (background run / run-any-in-background / start foreground service / wake lock), with a pure-Java `dumpsys appops` fallback on Android 7–9 (no `awk` needed). Skipping the allowlist removal makes everything else a no-op: an allowlisted app sits permanently in `EXEMPTED`, where every write **fails silently**. Opening the app resumes **the same process** |
+| **Restrict** | Checks package policies, standby bucket and battery exemptions. Partial results and conflicts are shown separately. |
 | **Instant APK share** (6.7.5–6.7.6) | Selecting any app (including system or archived apps) turns its inline locate button into a matching wireframe **Share APK** button: single-APK apps stream zero-copy via `LogShareProvider` without duplicating files on disk; Split APKs are packed uncompressed as `.apks`. Temporary share/install caches auto-clear on every version upgrade (6.7.7) |
 | **Local `.apk` / `.apk.1` ADB installer** (6.7.3–6.7.5) | Under Settings → **App install & authorization**, pick local `.apk` or WeChat/QQ `.apk.1` files via Android's document picker (no storage permission), verify ZIP & `AndroidManifest.xml` integrity, and install directly via `pm install -r` (auto `--bypass-low-target-sdk-block` on Android 14+) to bypass ROM sideload blocks; result card auto-clears after 5 s |
 | **Archive & Restrict list backup / restore** (6.7.5) | Operation History sheet exports your archive & restrict lists to `Download/MineApp/` with zero storage permissions (custom SAF folder supported), shares backup JSONs, and imports from anywhere with an itemized preview and MineApp self-exclusion for one-tap restore |
@@ -174,7 +165,7 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 >
 > | Where you touch it | What it actually changes | Which layer it governs |
 > |---|---|---|
-> | This app → **Restrict** | Strictest standby bucket (`restricted`) + four background permissions | Background processes get frozen and background services / alarms cannot start; foreground use is unaffected |
+> | Mine App → **Restrict** | Package policies and supported standby controls | May delay alerts and background tasks |
 > | This app → **Allowlist** | The system doze / standby allowlist (`EXEMPTED`) | Whether the system throttles it as "unused" |
 > | MIUI Settings → **Battery saver** | Private state kept by `com.miui.powerkeeper` | MIUI's own power logic |
 >
@@ -258,8 +249,8 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.0.6.apk` | Wireless or local ADB, **257.2 KiB** | Most users, including those without root or Shizuku |
-| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.0.6-multi.apk` | All Classic features plus optional Shizuku and root support, **269.2 KiB** | Users who already use Shizuku or root |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.0.9.apk` | Wireless or local ADB, **277.4 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.0.9-multi.apk` | All Classic features plus optional Shizuku and root support, **289.4 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).
@@ -270,14 +261,14 @@ The app talks to the adbd listening on **port 5555 of the same device** (a custo
 supported), so adbd has to be told to listen on TCP. Do this **once, at install time** — after that
 it is all taps inside the app, with no PC involved.
 
-> **Configure once, permanent effect**: every archive and restriction you set in the app is written into system state and **survives a reboot**. A reboot only means the list can't be read for now and no new restrictions can be applied — apps you already restricted or archived keep their state.
+> Install the same edition when upgrading to keep its settings. To check a restriction, tap the status label in the list.
 
 #### New in 6.0: On-Device Accessibility Auto-Pairing (Android 11+, No PC — Recommended)
 
 On Android 11 and newer, the first screen guides you through on-device wireless auto-pairing — **no USB cable and no PC required**:
 
 1. **Connect to any WLAN**: Enable Developer options and connect to any Wi-Fi network or external hotspot (**no internet access needed** — pairing only uses local loopback and LAN mDNS; a Wi-Fi switch with no AP association or a self-hosted hotspot alone does not satisfy Android's Wireless debugging gate, so the app prompts upfront with a one-tap **Open WLAN settings** button).
-2. **Enable accessibility & auto-pair**: Follow the prompt to enable **MineApp Accessibility** in system Settings, then return to the app. Mine App automatically pairs Wireless debugging in ~6–7 s and promotes the session to a persistent local `tcpip:5555` channel (which stays online until reboot even if the OS later turns off Wireless debugging, disconnects Wi-Fi, or unbinds accessibility).
+2. **Pair on the phone.** Enable MineApp Accessibility for guided pairing. Check any network trust prompt yourself. The app verifies the wireless connection separately.
 3. **Vendor Settings fallback**: If a vendor's Settings layout cannot be detected automatically, the app stops tapping and asks you to open **Wireless debugging → Pair device with pairing code** manually; once the pairing-code dialog is open, Mine App still reads the code and completes pairing automatically (rate-limited Toasts remind you not to leave the page).
 
 > **Accessibility greyed out / "Restricted setting" dialog on Android 13–15+?** (Common on Lenovo ZUI, Pixel, OnePlus, Samsung sideloads)
@@ -410,10 +401,10 @@ Then open the app and tick "Always allow" on the phone.
 
 #### After a reboot
 
-- **Android 11+ with Boot Auto-Recover enabled (Recommended)**: Once the phone reconnects to any saved Wi-Fi network after rebooting, Mine App restores the local `5555` channel automatically (~2 s) with no PC or manual re-pairing (with 7.0's trusted-BSSID fallback for ROMs that clear `<wifiAP>` trust on reboot); when outdoors without Wi-Fi it stays completely idle with zero polling drain.
+- **Android 11+**. With boot recovery enabled, a working pairing and the required permission, Mine App attempts to restore local ADB on trusted Wi-Fi. Some systems ask you to confirm again.
 - **Android 7–10 or without Auto-Recover**: Port 5555 closes on reboot (`persist.adb.tcp.port` cannot be written without root); simply tap auto-pair in-app or run `adb tcpip 5555` again whenever convenient.
 
-**Either way, every restriction and archive you already set is permanent**: they live in Android system state, so one reboot or ten makes no difference. Only the channel to refresh/edit the list needs restoring.
+Use the recovery details to check the last attempt. You can save your preference even when setup is incomplete.
 
 ## Build from source
 
@@ -463,7 +454,7 @@ MineApp/
 │   │   │                               Wireless debugging SPAKE2 pairing & local mDNS discovery
 │   │   ├── AutoPair.java               Android 11+ on-device wireless auto-pairing orchestrator
 │   │   ├── AdbAutoRecover.java / AdbRecoverJobService.java / BootReceiver.java
-│   │   │                               Automatic local 5555 recovery on Wi-Fi connect + trusted BSSID fallback
+│   │   │                               Pairing checks and boot recovery
 │   │   ├── AdbService.java             Core logic: list, L1–L4 archive, 3-step restrict, freezer, AOT, stats
 │   │   ├── BinderUninstaller.java      L3 direct Binder system-app archive helper via app_process
 │   │   ├── ArchiveShortcut.java / LaunchProxyActivity.java
@@ -480,7 +471,8 @@ MineApp/
 │   │   ├── RootShell.java / ShizukuShell.java / BuildCfg.java
 │   │   │                               Multi-Channel execution backends (stubbed out in Classic)
 │   │   ├── Bridge.java / MainActivity.java / OpHistory.java / MiniSqlite.java / AppNames.java
-│   │   └── KeepAliveService.java       Ongoing notification, restriction re-assert & screen-off hooks
+│   │   ├── RestrictionPolicy.java      Restore verified changes
+│   │   └── KeepAliveService.java       Notification and screen events
 │   ├── res/                            Static resources (values / xml; lossless WebP via gen_icon.py)
 │   ├── assets/                         Minified front-end bundled into APK (generated, don't edit)
 │   └── tools/
@@ -524,7 +516,7 @@ Attribution:
 
 ## Known limitations
 
-- **Port 5555 recovery after reboot.** Without root, Android closes TCP port 5555 on reboot (SELinux blocks the shell user from writing `persist.adb.tcp.port`). On Android 11+, enabling **Boot Auto-Recover** restores the local 5555 channel automatically once Wi-Fi connects (7.0 also adds a strict trusted-BSSID fallback for ROMs that drop `<wifiAP>` trust on reboot); on Android 7–10 (or if disabled), run auto-pair or `adb tcpip 5555` again whenever convenient. **This never affects already-applied restrictions or archives**, which remain active in system state across any number of reboots.
+- **Local ADB after reboot.** Review the recovery panel in Performance Tuning. On Android 7–10, reconnect using USB.
 - **Cached Apps Freezer on vendor ROMs.** Some ROMs (e.g. HyperOS / MIUI with its built-in Millet freezer) forcibly reset AOSP `cached_apps_freezer` on boot to avoid dual-freezer conflicts; the UI explicitly notes *"Some ROMs forcibly override this setting"*.
 - **Full AOT compilation is memory-hungry.** dex2oat can peak above 2 GB, so the app refuses to start
   below ~2.5 GB of free memory and tells you why. A few very large apps (many plugin dex files, e.g.
@@ -533,28 +525,7 @@ Attribution:
   greyed-out disabled state). That's system behaviour, not an uninstall — tap "Restore" in the
   app and it returns to its original spot.
 
-- **In 5.0.8 the "Restrict" button got a new implementation**, because the old approach had two
-  real-world traps. The old `am set-inactive` really just wrote the app's **standby bucket** to the
-  "rare" tier — but as long as the app is on the system **battery-optimisation allowlist** (you gave
-  it "No restrictions" somewhere), its bucket is pinned to `EXEMPTED` and every write afterwards
-  **fails silently**: no error, no state change, while the UI happily kept showing "Restricted".
-
-  It now does three steps: remove the app from the battery-optimisation allowlist → write the
-  system's strictest tier (`restricted`) → apply four background permissions (background run /
-  run-any-in-background / start foreground service / wake lock). The system's own enforcement point
-  for the strictest tier is that run-any-in-background permission, so it doubles as the fallback.
-
-  Worth knowing: **the OS refuses to demote an app that was used within the last few minutes** — in
-  practice a dozen or so of 60 restricted apps never reach the strictest tier. In that case the
-  bucket write is dropped, but the background permissions still land and are not rolled back, so
-  background services and alarms stay blocked.
-
-  **Restrictions from the old mechanism are migrated automatically** after upgrading; you don't need
-  to re-apply anything. The migration runs exactly once and never repeats.
-
-  If an app misbehaves after being restricted (missing messages, broken background tasks), tap
-  "Unrestrict" in the app. The restriction only affects the background — opening and using the app
-  works normally.
+- **Background restrictions in 7.0.9.** Mine App records original settings before making a change. If notifications stop, select the affected app and choose Unrestrict. Existing rules remain in place. If the original value is missing or another app has changed it, review the details before making further changes.
 
 - **Never approve an unexpected "Allow USB debugging?" dialog on a public network.**
   `adb tcpip 5555` makes adbd listen on all interfaces, so anyone on the same network can trigger
