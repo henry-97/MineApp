@@ -297,21 +297,43 @@ final class AdbAutoRecover {
      * 当已有可用 shell 通道时，静默为自身授予 WRITE_SECURE_SETTINGS（幂等，已授权则零开销返回）。
      * 必须在后台线程调用。
      */
-    static boolean ensurePermission(Context ctx, AdbService svc) {
-        if (!supported() || ctx == null) return false;
-        Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-        if (hasWriteSecureSettings(app)) return true;
-        if (svc == null) return false;
-        try {
-            String cmd = "pm grant " + app.getPackageName() + " " + PERM_WSS;
-            svc.shellQuick(cmd, 5000);
-            boolean ok = hasWriteSecureSettings(app);
-            Log.i(TAG, "自动授予 WRITE_SECURE_SETTINGS: " + (ok ? "成功" : "未生效"));
-            return ok;
-        } catch (Throwable t) {
-            Log.w(TAG, "自动授予 WRITE_SECURE_SETTINGS 异常: " + t);
-            return false;
-        }
+    private static final AtomicBoolean granting=new AtomicBoolean();
+    private static volatile long grantRetryAt;
+    private static volatile String grantResult="none";
+    private static volatile int grantExit=-1;
+    static boolean ensurePermission(Context ctx,AdbService svc){
+        return "granted".equals(requestPermission(ctx,svc,false));
+    }
+    static String requestPermission(Context ctx,AdbService svc,boolean manual){
+        if(ctx==null||!supported())return "unsupported";
+        Context app=ctx.getApplicationContext()!=null?ctx.getApplicationContext():ctx;
+        if(hasWriteSecureSettings(app))return "granted";
+        if(svc==null)return "offline";
+        if(!manual&&(!isEnabled(app)||android.os.SystemClock.elapsedRealtime()<grantRetryAt))return "deferred";
+        if(!granting.compareAndSet(false,true))return "busy";
+        try{
+            if(hasWriteSecureSettings(app))return "granted";
+            if(!manual&&android.os.SystemClock.elapsedRealtime()<grantRetryAt)return "deferred";
+            String why="unconfirmed";
+            grantExit=-1;
+            try{
+                AdbService.ShellDiag result=svc.shDiag("pm grant "+app.getPackageName()+" "+PERM_WSS,5000,false);
+                grantExit=result.exitCode;
+                String raw=result.combined.toLowerCase(Locale.ROOT);
+                if(raw.contains("unknown package")||raw.contains("not requested"))why="package";
+                else if(raw.contains("securityexception")||raw.contains("permission denial")||
+                    raw.contains("denied")||raw.contains("not allowed")||raw.contains("not a changeable"))why="denied";
+                else if(grantExit>0||raw.contains("error:")||raw.contains("exception"))why="failed";
+            }catch(AdbClient.AuthPendingException e){why="untrusted";}
+            catch(java.net.SocketTimeoutException e){why="timeout";}
+            catch(Exception e){why="transport";}
+            for(int i=0;i<3&&!hasWriteSecureSettings(app);i++)sleepQuiet(200);
+            if(hasWriteSecureSettings(app))why="granted";
+            grantResult=why;
+            grantRetryAt="granted".equals(why)?0L:android.os.SystemClock.elapsedRealtime()+60000L;
+            Log.i(TAG,"WRITE_SECURE_SETTINGS manual="+manual+" rc="+grantExit+" result="+why);
+            return why;
+        }finally{granting.set(false);}
     }
 
     /** 异步尝试补授 WRITE_SECURE_SETTINGS（带 15 秒退避，避免频繁跑 pm grant）。 */
@@ -1010,6 +1032,9 @@ final class AdbAutoRecover {
             o.put("enabled", en);
             o.put("paired", paired);
             o.put("hasPerm", perm);
+            o.put("grantResult",perm?"granted":grantResult);
+            o.put("grantExit",grantExit);
+            o.put("usbDebug",Settings.Global.getInt(ctx.getContentResolver(),Settings.Global.ADB_ENABLED,-1));
             o.put("ready", sup && paired && perm);
             o.put("wifiConnected", wifi);
             o.put("connected", conn);

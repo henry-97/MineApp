@@ -36,7 +36,7 @@ SHIM = r"""
       var id = ++seq;
       var timeout = /^(restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method) ? 600000 : 120000;
       var task = pending[id] = {resolve:resolve,reject:reject};
-      if (/^(bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
+      if (/^(bootsetup|recoveradb|bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
         task.timer = setTimeout(function(){
         delete pending[id]; reject(new Error(method+" timeout"));
       }, timeout);
@@ -61,6 +61,7 @@ SHIM = r"""
     var p;
     if(ep==='list') p=call(ep,'base');
     else if(ep==='liststats') p=call(ep,String(body.snapshot||''));
+    else if(ep==='bootsetup') p=call(ep,(body.action||'')+'|'+(body.lang==='en'?'en':'zh'));
     else if(ep==='bootcheck') p=call(ep,body.action||'state');
     else if (NOARG[ep]) p = call(ep, '');
     else if (PKGS[ep]) p = call(ep, pkgs);

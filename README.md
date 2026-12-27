@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.0.9"><img alt="v7.0.9 APKs under 300 KiB" src="https://img.shields.io/badge/v7.0.9%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1"><img alt="v7.1 APKs under 300 KiB" src="https://img.shields.io/badge/v7.1%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -27,9 +27,10 @@
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Small downloads.** In [v7.0.9](https://github.com/henry-97/MineApp/releases/tag/v7.0.9), Classic is **277.4 KiB** and Multi-Channel is **289.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
+> - **Small downloads.** In [v7.1](https://github.com/henry-97/MineApp/releases/tag/v7.1), Classic is **281.4 KiB** and Multi-Channel is **293.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
 > - **Wireless pairing on Android 11+.** Expand **Auto-recover ADB on reboot** in Performance Tuning to review pairing, permissions and the last recovery. Pair each edition separately.
 > - **Safer restrictions.** Unrestrict restores only verified changes. A refresh never reapplies a background restriction.
+> - **[7.1](docs/RELEASE-7.1.md)** · In Performance Tuning, expand Auto-recover ADB on reboot. A Set up button appears beside each item that needs attention, covering Developer options, wireless debugging, pairing, secure settings access, Wi-Fi and local ADB. Status refreshes when you return.
 > - **Faster, Lighter & Quieter**: Pair the OS-agnostic **4-tier L1–L4 Archive engine** + **Home-Screen Archive Shortcuts** (with opt-in **Pin screen-on keep-alive** and **Clean memory after screen off**), 3-step deep Restrictions, and a rootless **Cached Apps Freezer** toggle. **Dynamic Zero-Event Accessibility** stays at `eventTypes = 0` 99.9% of the time (no privacy-log spam); RAM & live power polling use system APIs with zero shell forks in 45 s background tests.
 > - **"Performance" mode is not a battery hog**: it only lifts the CPU's peak-frequency cap — it does not pin the CPU at full tilt, and clocks drop back down as soon as foreground work is done. The real standby drain is background wakeups, so we recommend **Performance + Restrict**: faster *and* thriftier than capping the CPU.
 > - **Low-Level Acceleration & Daily Utilities**: Built-in Android AOT Speed per-app/batch compilation + **Nightly AOT Keeper** (02:00–05:00 while fully charged & screen off), 105,000-app risk DB (pruned strictly to locally installed apps) + Exclusive User Feedback, zero-copy APK sharing, local `.apk`/`.apk.1` ADB installer, and zero-permission archive/restrict list backup & restore.
@@ -96,7 +97,7 @@ The refresh button updates the list and shows separate timings for the list and 
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **277.4 KiB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **281.4 KiB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -249,8 +250,8 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.0.9.apk` | Wireless or local ADB, **277.4 KiB** | Most users, including those without root or Shizuku |
-| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.0.9-multi.apk` | All Classic features plus optional Shizuku and root support, **289.4 KiB** | Users who already use Shizuku or root |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.1.apk` | Wireless or local ADB, **281.4 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.1-multi.apk` | All Classic features plus optional Shizuku and root support, **293.4 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).
@@ -525,7 +526,7 @@ Attribution:
   greyed-out disabled state). That's system behaviour, not an uninstall — tap "Restore" in the
   app and it returns to its original spot.
 
-- **Background restrictions in 7.0.9.** Mine App records original settings before making a change. If notifications stop, select the affected app and choose Unrestrict. Existing rules remain in place. If the original value is missing or another app has changed it, review the details before making further changes.
+- **Background restrictions in 7.1.** Mine App records original settings before making a change. If notifications stop, select the affected app and choose Unrestrict. Existing rules remain in place. If the original value is missing or another app has changed it, review the details before making further changes.
 
 - **Never approve an unexpected "Allow USB debugging?" dialog on a public network.**
   `adb tcpip 5555` makes adbd listen on all interfaces, so anyone on the same network can trigger

@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
     static final int REQ_PICK_BACKUP_FILE = 7003;
 
     private WebView web;
+    boolean bootSettingsOpened;
     /** 监听应用装卸更新：列表里的 versionCode 和 AOT 状态都会变，需要重拉 */
     private android.content.BroadcastReceiver pkgReceiver;
     private AdbService service;
@@ -581,6 +582,10 @@ public class MainActivity extends Activity {
         pushSystemNight(isSystemNight(this));
         ArchiveShortcut.onHostActivityResumed();
         AdbAutoRecover.onHostResumed();
+        if(bootSettingsOpened && web!=null){
+            bootSettingsOpened=false;
+            web.evaluateJavascript("window.__bootSettingsReturn && window.__bootSettingsReturn()", null);
+        }
         // 正常流程 onActivityResult 先于 onResume；若极少数 ROM 漏回调，在此兜底复位
         if (activePickerReq != 0) {
             int stale = activePickerReq;

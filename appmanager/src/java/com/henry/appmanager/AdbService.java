@@ -1172,7 +1172,7 @@ public class AdbService {
     }
 
     /** 归档写命令诊断：保留 shell v2 的 stdout / stderr / exitCode 分离结果。 */
-    private static final class ShellDiag {
+    static final class ShellDiag {
         final String stdout;
         final String stderr;
         final String combined;
@@ -1454,7 +1454,7 @@ public class AdbService {
      * 归档/还原写命令专用：与 sh() 的通道选择一致，但在 shell v2 可用时保留
      * stdout / stderr / 退出码分开供诊断日志使用。写命令默认 retry=false，绝不双执行。
      */
-    private ShellDiag shDiag(String cmd, int timeoutMs, boolean retry) throws Exception {
+    ShellDiag shDiag(String cmd, int timeoutMs, boolean retry) throws Exception {
         if (ShizukuShell.active() || RootShell.active()
                 || (tlsMode && ptySuitable(cmd)) || !useShellV2()) {
             String out = sh(cmd, timeoutMs, retry);

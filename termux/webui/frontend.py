@@ -668,6 +668,15 @@ padding-top:10px;border-top:0.5px solid var(--line)}
 #brDetails[hidden]{display:none}
 .br-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .br-cell{border:1px solid var(--line);border-radius:9px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--ink2)}
+.br-cell{min-width:0;justify-content:center;overflow-wrap:anywhere}
+.br-cell.br-missing{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:center;column-gap:4px;padding-right:6px}
+.br-cell.br-missing>span,.br-cell.br-missing>strong{grid-column:1}
+.br-cell .br-setup{grid-area:1/2/3/3;min-height:40px;border-radius:8px;background:var(--greenbg);color:var(--green);font-size:12px;font-weight:600;padding:0 8px;min-width:42px}
+html.dark .br-cell .br-setup{background:#183c32;color:#90e2c2}
+html.dark .br-cell .br-good{color:#a3cf7d}
+html.dark .br-cell .br-wait{color:#f2bb62}
+.br-cell .br-setup:active{opacity:.65}
+@media(max-width:355px){.br-grid{grid-template-columns:1fr}.br-cell .br-setup{min-height:40px}}
 .br-good{color:var(--green)}.br-wait{color:#b57822}
 .br-note,#brResult,.br-edition{color:var(--ink2);font-size:12px;line-height:1.55;margin:8px 0}
 .br-edition{margin-top:0}.br-actions{flex-wrap:wrap;gap:6px}.br-actions .edit{white-space:nowrap;font-size:12px;padding:0 9px}
@@ -6054,6 +6063,118 @@ document.getElementById('perfChk').addEventListener('change', function(){
 var tuneData=null;
 var bootEpoch=0, bootBusy=false, bootPoll=0, bootResult='', bootSeen='';
 var bootExpanded=false;
+var bootActing=false,bootPendingRefresh=false;
+window.__bootSettingsReturn=function(){
+  var pane=document.getElementById('tune');
+  if(pane&&pane.classList.contains('show')){
+    bootResult='';
+    bootQuery('state');
+  }
+};
+function bootNeedsPair(s){
+  return !s.paired||!s.verifiedAt||['revoked','retry','mdns_timeout','pair_failed'].indexOf(s.phase)>=0;
+}
+function bootSetting(key){
+  if(bootBusy||bootActing||document.hidden)return;
+  var s=tuneData&&tuneData.recovery;
+  if(!s||!s.supported)return;
+  var tx=policyText;
+  function option(c,e,fn){return {label:tx(c,e),cb:fn};}
+  function choice(c,e,body,items){
+    showChoice(tx(c,e),body,items.concat([option('取消','Cancel',null)]));
+  }
+  function guide(){showGuide();}
+  function pairNow(){
+    if(bootPoll){toast(T('tBusy'));return;}
+    askConfirm(tx('即将前往系统无线调试。请自行确认网络授权，配对仅属于当前版本。','Open Android wireless debugging? Confirm network trust yourself.'),function(){
+      document.getElementById('tune').classList.remove('show');
+      startPairing();
+    });
+  }
+  function requestLocal(){
+    if(bootActing||document.hidden)return;
+    bootActing=true;
+    fetch('/api/requestapproval',{method:'POST'}).then(function(r){return r.json();}).then(function(r){
+      bootActing=false;
+      if(r&&r.state==='ok'){load(true,true);bootQuery('state');return;}
+      bootQuery('state');
+      toast(tx('未建立连接。请核对调试授权或使用无线配对。','Unable to connect. Check authorization or pair wirelessly.'),4200);
+    }).catch(function(){bootActing=false;toast(T('connFail'));});
+  }
+  function restoreLocal(){
+    if(bootActing||document.hidden)return;
+    bootActing=true;
+    bootResult=tx('正在恢复本机 ADB…','Restoring local ADB…');paintBoot();
+    fetch('/api/recoveradb',{method:'POST'}).then(function(r){return r.json();}).then(function(r){
+      bootActing=false;
+      bootResult=r&&r.recovered?T('bannerRecoverOk'):recoveryWord(r&&r.status);
+      toast(bootResult,3500);bootQuery('state');
+      if(r&&r.recovered)load(true,true);
+    }).catch(function(){bootActing=false;bootResult=T('connFail');paintBoot();});
+  }
+  function local(){
+    var opts=[];
+    if(s.paired&&s.hasPerm&&s.wifiConnected)opts.push(option('恢复本机 ADB','Restore local ADB',restoreLocal));
+    opts.push(option('请求 ADB 授权','Request ADB approval',requestLocal));
+    opts.push(option('无线配对','Pair wirelessly',pairNow));
+    opts.push(option('电脑连接指南','Connect with a computer',guide));
+    choice('连接本机 ADB','Connect local ADB',tx('若已开启本机调试端口，可请求一次授权。只确认由你发起的系统提示。尚未建立通道时，可选无线配对或电脑连接。','Request approval once if the local port is active. Review the system prompt. Otherwise pair wirelessly or use a computer.'),opts);
+  }
+  function manual(reason){
+    var offline=reason==="offline";
+    var pkg=s.edition==='multi'?'com.henry.appmanager.multi':'com.henry.appmanager';
+    var why=offline?tx('尚未连接可用通道。先连接本机 ADB，再回来申请。','Connect local ADB before requesting the permission.'):
+      tx('未确认授权成功。系统可能拒绝了请求，或调试连接已中断。','Permission was not confirmed. Android may have rejected the request or the connection may have dropped.');
+    if(reason==='denied')why=tx('系统拒绝授予安全设置权限。请检查开发者选项中的调试授权限制，或咨询设备管理员。','Android denied this grant. Check debugging restrictions in Developer options or contact your device administrator.');
+    if(reason==='timeout'||reason==='transport'||reason==='untrusted')why=tx('调试连接未能完成请求，请先检查本机 ADB。','The debugging connection did not complete the request. Check local ADB first.');
+    if(reason==='package')why=tx('系统没有识别当前版本的权限声明，请核对安装包。','Check the installed edition and permission declaration.');
+    if(s.usbDebug===0)why+='\n'+tx('检测到 USB 调试关闭。如需电脑连接，请在开发者选项中手动开启，并只确认可信电脑。','USB debugging appears off. To use a computer, enable it in Developer options and approve only a trusted computer.');
+    var text=why+'\n\n'+tx('此权限不能在普通权限页开启。也可以用已获授权的电脑对当前版本执行以下命令，再点「重新检测」。','This permission has no regular Android toggle. On an authorized computer, run the command for this edition, then tap Check.')+
+     '<code style="display:block;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;margin-top:10px">adb shell pm grant '+pkg+' android.permission.WRITE_SECURE_SETTINGS</code>';
+    choice('设置写入权限','Secure settings permission',text,[option('连接本机 ADB','Connect local ADB',local),option('开发者选项','Developer options',function(){open('dev');})]);
+  }
+  function open(action){
+    if(bootActing||document.hidden)return;
+    bootActing=true;
+    var perm=action==='grant';
+    if(perm){bootResult=tx('正在核对设置写入权限…','Checking secure settings access…');paintBoot();}
+    fetch('/api/bootsetup',{method:'POST',body:JSON.stringify({action:action,lang:lang()})})
+     .then(function(r){return r.json();}).then(function(r){
+       bootActing=false;
+       var result=r&&r.result;
+       if(!perm&&bootPendingRefresh)bootQuery('state');
+       if(perm){
+         bootResult=result==='granted'?tx('设置写入权限已授予','Secure settings permission granted'):
+           result==='cancel'?tx('已取消申请','Request cancelled'):result==='busy'?T('tBusy'):tx('权限未就绪','Permission not confirmed');
+         bootQuery('state');
+         if(['denied','offline','unconfirmed','timeout','failed','package','transport','untrusted'].indexOf(result)>=0)manual(result);
+         else toast(bootResult);
+       }else if(result==='unavailable'||result==='busy'||!result){
+         toast(result==='busy'?T('tBusy'):tx('无法跳转，请在系统设置中搜索对应项目。','Open Android Settings and search for this option.'),4000);
+       }
+     }).catch(function(){bootActing=false;bootResult=T('connFail');paintBoot();toast(bootResult);});
+  }
+  if(key==='grant'){if(!s.hasPerm)open('grant');return;}
+  if(key==='wifi'){open('wifi');return;}
+  if(key==='local'){local();return;}
+  if(key==='pair'){
+    if(bootPoll){toast(T('tBusy'));return;}
+    if(s.hasFile&&s.wireless&&s.phase!=='revoked'){
+      choice('验证无线配对','Verify wireless pairing',tx('可先用现有配对验证连接，无需重复配对。','Check the existing pairing before pairing again.'),[
+       option('重新检测','Check',function(){bootQuery('check');}),option('重新配对','Pair again',pairNow)]);
+    }else pairNow();
+    return;
+  }
+  if(key==='wireless'){
+    choice('无线调试','Wireless debugging',tx('在开发者选项中找到「无线调试」，按系统提示确认可信网络。已连接本机 ADB 时，平时可以保持关闭。','Find Wireless debugging in Developer options and review the network prompt. It can stay off when local ADB is connected.'),[
+      option('前往设置','Open settings',function(){open('wireless');}),option('连接 WLAN','Wi-Fi settings',function(){open('wifi');})]);
+    return;
+  }
+  if(key==='dev'){
+    choice('开发者选项','Developer options',tx('若找不到开发者选项，请在「关于手机」中连续点按版本号 7 次。部分机型的入口在「软件信息」内。','If Developer options is hidden, open About phone and tap Build number seven times. Some phones place it under Software information.'),[
+      option('开发者选项','Developer options',function(){open('dev');}),option('关于手机','About phone',function(){open('about');})]);
+  }
+}
 function recoveryWord(key){
   var words={
     pairing:['等待系统配对','Waiting for Android'],discovering:['配对完成 · 正在发现端口','Paired · locating service'],
@@ -6078,27 +6199,32 @@ function bootState(s){
   if(!s.wifiConnected&&!s.connected)return recoveryWord('waiting_wifi');
   if(s.phase==='retry'||s.phase==='mdns_timeout'||s.phase==='pair_failed')return policyText('已开启 · 连接待核实','On · verify connection');
   if(!s.connected&&s.status==='untrusted_wifi')return recoveryWord('untrusted_wifi');
+  if(!s.connected)return policyText('已开启 · 本机 ADB 未连接','On · local ADB offline');
   if(!s.verifiedAt)return policyText('已开启 · 待验证无线连接','On · verify wireless');
   return policyText('已开启 · 条件就绪','On · prerequisites met');
 }
 function bootPanel(s){
   if(!s||!s.supported)return '';
   var tx=policyText, name=s.edition==='multi'?tx('多通道版','Multi'):tx('经典版','Classic');
-  function cell(title,value,ok){return '<div class="br-cell"><span>'+title+'</span><strong class="'+(ok?'br-good':'br-wait')+'">'+escHtml(value)+'</strong></div>';}
+  function cell(key,title,value,ok){
+    var setup=tx('设置','Set up');
+    var button=ok?'':'<button type="button" class="br-setup" data-br-action="'+key+'" aria-label="'+escHtml(setup+' · '+title)+'"'+(bootBusy||bootActing?' disabled':'')+'>'+setup+'</button>';
+    return '<div class="br-cell'+(ok?'':' br-missing')+'"><span>'+title+'</span><strong class="'+(ok?'br-good':'br-wait')+'">'+escHtml(value)+'</strong>'+button+'</div>';
+  }
   var seen=s.verifiedAt?new Date(s.verifiedAt).toLocaleString():tx('未验证','Not verified');
   return '<div class="br-box"><div class="br-head">'
    +'<button type="button" class="br-toggle" id="brToggle" aria-expanded="'+bootExpanded+'" aria-controls="brDetails"><span>'+T('bootRecTitle')+'<span class="br-state">'+escHtml(bootState(s))+'</span></span></button>'
    +'<label class="switch"><input type="checkbox" aria-label="'+escHtml(T('bootRecTitle'))+'" data-tune="boot_recover" '+(s.enabled?'checked ':'')+(bootBusy?'disabled':'')+'><span class="slider"></span></label></div>'
    +'<div id="brDetails"'+(bootExpanded?'':' hidden')+'><div class="br-edition">'+name+' · '+tx('仅本版本生效','This edition only')+'</div><div class="br-grid">'
-   +cell(tx('开发者选项','Developer options'),s.dev===false?tx('待确认','Check in Settings'):tx('已开启','Enabled'),!!s.dev)
-   +cell(tx('无线调试','Wireless ADB'),s.wireless?tx('开启','On'):tx('当前关闭','Off'),!!s.wireless)
-   +cell(tx('无线配对','Pairing'),s.paired?tx('已记录','Recorded'):s.hasFile?tx('待复核','Review'):tx('未配对','Missing'),s.paired)
-   +cell(tx('设置写入权限','Permission'),s.hasPerm?tx('已具备','Granted'):tx('缺少','Missing'),s.hasPerm)
-   +cell('WLAN',s.wifiConnected?tx('已连接','Connected'):tx('未连接','Offline'),s.wifiConnected)
-   +cell(tx('本机 ADB','Local ADB'),s.connected?tx('已连接','Connected'):tx('未连接','Offline'),s.connected)
+   +cell('dev',tx('开发者选项','Developer options'),s.dev?tx('已开启','Enabled'):tx('待确认','Check'),!!s.dev)
+   +cell('wireless',tx('无线调试','Wireless ADB'),s.wireless?tx('开启','On'):tx('当前关闭','Off'),!!s.wireless)
+   +cell('pair',tx('无线配对','Pairing'),!bootNeedsPair(s)?tx('已记录','Recorded'):s.hasFile?tx('待复核','Review'):tx('未配对','Missing'),!bootNeedsPair(s))
+   +cell('grant',tx('设置写入权限','Secure settings'),s.hasPerm?tx('已具备','Granted'):tx('缺少','Missing'),!!s.hasPerm)
+   +cell('wifi','WLAN',s.wifiConnected?tx('已连接','Connected'):tx('未连接','Offline'),!!s.wifiConnected)
+   +cell('local',tx('本机 ADB','Local ADB'),s.connected?tx('已连接','Connected'):tx('未连接','Offline'),!!s.connected)
    +'</div><div class="br-note">'+tx('最近无线验证 · ','Last wireless check · ')+escHtml(seen)
    +'<br>'+tx('上次恢复 · ','Last recovery · ')+escHtml(recoveryWord(s.status))+(s.lastAt?' · '+new Date(s.lastAt).toLocaleString():'')
-   +(s.phase?'<br>'+tx('配对进度 · ','Pairing · ')+escHtml(recoveryWord(s.phase)):'')
+   +(s.phase?'<br>'+tx('配对进度 · ','Pairing · ')+escHtml(recoveryWord(s.hasPerm&&s.phase==='permission'?'complete':s.phase)):'')
    +'<br>'+tx('重启后需连接可信 WLAN，系统确认由你完成。','Reconnect to trusted Wi-Fi and review Android prompts.')
    +'</div><div class="br-actions"><button class="edit" id="brCheck">'+tx('重新检测','Check')+'</button>'
    +'<button class="edit" id="brPair">'+tx('无线配对','Pair')+'</button><button class="edit" id="brCopy">'+tx('复制摘要','Copy')+'</button>'
@@ -6112,7 +6238,9 @@ function paintBoot(){
   wireBoot(tuneData); bindReboot(tuneData);
 }
 function bootQuery(action){
-  if(!HAS_BRIDGE)return;if(bootBusy){paintBoot();return;}
+  if(!HAS_BRIDGE)return;
+  if(bootBusy||bootActing){if(action==='state')bootPendingRefresh=true;return;}
+  bootPendingRefresh=false;
   var id=++bootEpoch;
   bootBusy=true;
   if(action!=='state'){bootResult=policyText('正在核验…','Checking…');paintBoot();}
@@ -6125,6 +6253,7 @@ function bootQuery(action){
       tuneData.boot_recover_connected=s.connected;
     }
     if(action==='check')bootResult=recoveryWord(s.probe);
+    if(s.hasPerm&&s.phase==='permission')s.phase='complete';
     if(action==='on'||action==='off')bootResult=s.enabled===(action==='on')?bootState(s):policyText('开关未保存','Not saved');
     if(bootPoll&&s.phase!==bootSeen){
       bootSeen=s.phase;
@@ -6134,6 +6263,7 @@ function bootQuery(action){
       }
     }
     paintBoot();
+    if(bootPendingRefresh)bootQuery('state');
   }).catch(function(){bootBusy=false;bootResult=policyText('未取得状态，请重新检测','Retry check');paintBoot();});
 }
 function watchPair(){
@@ -6151,14 +6281,15 @@ function wireBoot(d){
     details.hidden=!bootExpanded;
     toggle.setAttribute('aria-expanded',String(bootExpanded));
   };
+  if(details&&details.querySelectorAll){
+    var controls=details.querySelectorAll('[data-br-action]');
+    for(var i=0;i<controls.length;i++)controls[i].onclick=function(e){
+      if(e.isTrusted&&!this.disabled)bootSetting(this.getAttribute('data-br-action'));
+    };
+  }
   var ck=document.getElementById('brCheck'),pair=document.getElementById('brPair'),copy=document.getElementById('brCopy');
   if(ck)ck.onclick=function(){bootQuery('check');};
-  if(pair)pair.onclick=function(){
-    if(bootBusy||bootPoll)return;
-    askConfirm(policyText('即将前往系统无线调试。请自行确认网络授权，配对仅属于当前版本。','Open Android wireless debugging? Confirm network trust yourself.'),function(){
-      document.getElementById('tune').classList.remove('show');startPairing();
-    });
-  };
+  if(pair)pair.onclick=function(e){if(e.isTrusted&&!bootPoll)bootSetting('pair');};
   if(copy)copy.onclick=function(e){
     if(!e.isTrusted||document.hidden)return;
     fetch('/api/bootcopy',{method:'POST'}).then(function(r){return r.json();}).then(function(r){

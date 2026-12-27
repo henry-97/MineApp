@@ -226,6 +226,96 @@ public class Bridge {
     public void liststats(final int id,final String token){
         meterResult.execute(new Runnable(){public void run(){replyNow(id,service.stats(token));}});
     }
+    private final java.util.concurrent.atomic.AtomicBoolean setupBusy =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private void finishSetup(int id,String result) {
+        setupBusy.set(false);
+        replyNow(id,"{\"result\":"+JSONObject.quote(result)+"}");
+    }
+
+    private void grantRecoveryPermission(final int id, final MainActivity host, boolean en) {
+        if(AdbAutoRecover.hasWriteSecureSettings(host)){finishSetup(id,"granted");return;}
+        if(!service.isLive()&&!ShizukuShell.active()&&!RootShell.active()){
+            finishSetup(id,"offline");return;
+        }
+        final String edition=BuildCfg.IS_MULTI?(en?"Multi-Channel":"多通道版"):(en?"Classic":"经典版");
+        new android.app.AlertDialog.Builder(host)
+            .setTitle(en?"Allow secure settings access?":"允许写入安全设置？")
+            .setMessage(en?"Mine App ("+edition+") needs WRITE_SECURE_SETTINGS to restore ADB after reboot. This system permission allows changes to secure settings. Use the connected debugging channel to request it for this edition?":
+                "Mine App "+edition+"需要 WRITE_SECURE_SETTINGS 来恢复重启后的 ADB。此权限允许修改系统安全设置。是否通过当前调试通道，仅为本版本申请此权限？")
+            .setNegativeButton(android.R.string.cancel,new android.content.DialogInterface.OnClickListener(){
+                public void onClick(android.content.DialogInterface dialog,int which){finishSetup(id,"cancel");}
+            })
+            .setOnCancelListener(new android.content.DialogInterface.OnCancelListener(){
+                public void onCancel(android.content.DialogInterface dialog){finishSetup(id,"cancel");}
+            })
+            .setPositiveButton(en?"Request":"申请权限",new android.content.DialogInterface.OnClickListener(){
+                public void onClick(android.content.DialogInterface dialog,int which){
+                    new Thread(new Runnable(){
+                        public void run(){
+                            String outcome="denied";
+                            try{
+                                if(!FOREGROUND||host.isFinishing()||host.isDestroyed()){finishSetup(id,"cancel");return;}
+                                if(!service.isLive()&&!ShizukuShell.active()&&!RootShell.active()){
+                                    finishSetup(id,"offline");return;
+                                }
+                                outcome=AdbAutoRecover.requestPermission(host,service,true);
+                            }catch(Exception ignored){}
+                            finishSetup(id,outcome);
+                        }
+                    },"recovery-permission").start();
+                }
+            }).show();
+    }
+
+    // Only explicit, foreground actions with fixed destinations; no arbitrary intents or grant targets.
+    @JavascriptInterface
+    public void bootsetup(final int id,final String arg){
+        final String[] parts=(arg==null?"":arg).split("\\|",-1);
+        if(!FOREGROUND||!setupBusy.compareAndSet(false,true)){
+            replyNow(id,"{\"result\":\"busy\"}");return;
+        }
+        main.post(new Runnable(){
+            public void run(){
+                MainActivity host=hostActivity();
+                if(!FOREGROUND||host==null||host.isFinishing()||host.isDestroyed()){
+                    finishSetup(id,"cancel");return;
+                }
+                try{
+                    String k=parts[0];
+                    boolean en=parts.length>1 && "en".equals(parts[1]);
+                    if("grant".equals(k)){
+                        grantRecoveryPermission(id,host,en);
+                        return;
+                    }
+                    String dev=android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS;
+                    String info=android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS;
+                    String wifi=android.provider.Settings.ACTION_WIFI_SETTINGS;
+                    String system=android.provider.Settings.ACTION_SETTINGS;
+                    String wireless="android.settings.WIRELESS_DEBUGGING_SETTINGS";
+                    String[] actions;
+                    if("dev".equals(k))actions=new String[]{dev,info,system};
+                    else if("about".equals(k))actions=new String[]{info,system};
+                    else if("wireless".equals(k))actions=new String[]{wireless,dev,system};
+                    else if("wifi".equals(k))actions=new String[]{wifi,system};
+                    else {finishSetup(id,"unavailable");return;}
+                    for(String action:actions){
+                        try{
+                            android.content.Intent it=new android.content.Intent(action);
+                            if(wireless.equals(action))it.setPackage("com.android.settings");
+                            host.startActivity(it);
+                            host.bootSettingsOpened=true;
+                            finishSetup(id,dev.equals(action)?"developer":system.equals(action)?"settings":"opened");
+                            return;
+                        }catch(android.content.ActivityNotFoundException|SecurityException ignored){}
+                    }
+                }catch(Exception ignored){}
+                finishSetup(id,"unavailable");
+            }
+        });
+    }
+
     @JavascriptInterface
     public void bootcheck(final int id,final String action){
         dispatchDiag(id,new Task(){
@@ -249,7 +339,7 @@ public class Bridge {
                 android.content.Context c=web.getContext();
                 JSONObject o=AdbAutoRecover.health(c,service,false);
                 JSONObject safe=new JSONObject();
-                for(String key:new String[]{"edition","version","sdk","dev","enabled","paired","hasPerm","connected","wifiConnected","wireless","ready","phase","status"}){
+                for(String key:new String[]{"edition","version","sdk","dev","enabled","paired","hasPerm","connected","wifiConnected","wireless","ready","phase","status","grantResult","grantExit","usbDebug"}){
                     Object val=o.opt(key);
                     if(val instanceof Boolean||val instanceof Number||
                             val instanceof String&&val.toString().matches("[a-zA-Z0-9_.-]{0,40}"))safe.put(key,val);
