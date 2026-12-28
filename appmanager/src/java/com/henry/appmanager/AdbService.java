@@ -2522,7 +2522,7 @@ public class AdbService {
 
 
     /**
-     * 读取系统学习到的满电容量，返回 {last, min, max}（mAh）。每次刷新都重新取。
+     * 读取系统学习到的满电容量，返回 {last, min, max}（mAh）。缓存未换算的原始值。
      *
      * 注意：grep 不能加 -m1 —— 提前退出会让上游 dumpsys 收到 SIGPIPE，
      * 实测会导致 shell 挂住。让它读完整个输出更稳。
@@ -2540,6 +2540,7 @@ public class AdbService {
                         Pattern.compile("(\\d+)\\s*mAh").matcher(line);
                 if (!m.find()) continue;
                 int v = Integer.parseInt(m.group(1));
+                if (v < 1 || v > 30000) continue;
                 if (line.contains("Last learned")) last = v;
                 else if (line.contains("Min learned")) min = v;
                 else if (line.contains("Max learned")) max = v;
@@ -2552,27 +2553,7 @@ public class AdbService {
         return lastCapacity.clone();
     }
 
-    /**
-     * 电池设计容量（mAh）。四级来源，按优先级排序：
-     *
-     *   ① 用户在设置里手动填的值 —— 最高优先级。部分双电芯机型内核节点只报单电芯容量
-     *      （例如 2371 mAh），必须允许用户手动覆盖；留空（mah=0）则删除配置回到自动探测。
-     *   ② 系统节点 charge_full_design（µAh）—— 单电芯机型通常最准。但很多机型对 shell
-     *      直接 Permission denied（实测 Redmi Note 12 Turbo / HyperOS 整个目录都读不了）。
-     *   ③ 内置机型表 DESIGN_TABLE —— 返回 design_src=device。
-     *   ④ 兜底 5000 —— 返回 design_src=default，界面提示「按 5000 mAh 估算」。
-     *
-     * 为什么不能写死：5000 只对一部分机型成立。换 4500 的机器健康度会虚低 10%，
-     * 换 6000 的会虚高 20%，而且用户完全看不出来。
-     */
-    /**
-     * 常见机型的标称容量（mAh）。键是 ro.product.device（代号，跨地区版本稳定）。
-     *
-     * 🔴 加新条目之前请核对官方参数页。填错比不填更糟 —— 用户看到「93%」不会怀疑
-     * 这个分母本身是错的。界面会显示来源「按机型表」，所以错了至少是可见的。
-     *
-     * 只收本应用真正会遇到的机型（小米 / 红米 / POCO，走 MIUI / HyperOS）。
-     */
+    // 手动整机容量 > 已核对的串联机型等效容量 > 系统节点 > 普通机型表 > 估算。
     private static final Map<String, Integer> DESIGN_TABLE = new HashMap<String, Integer>();
     static {
         DESIGN_TABLE.put("marble", 5000);    // Redmi Note 12 Turbo / POCO F5 —— 本机「我的设备」页实测
@@ -2619,6 +2600,11 @@ public class AdbService {
                 }
             } catch (Throwable ignored) { }
         }
+        int typical = BatteryScale.device();
+        if (typical > 0) {
+            designSrc = "device";
+            return designMahCache = typical;
+        }
         // ② 系统节点 charge_full_design（µAh）
         try {
             String out = shR("cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null;"
@@ -2627,7 +2613,7 @@ public class AdbService {
                 String t = line.trim();
                 if (!t.matches("\\d+")) continue;
                 long v = Long.parseLong(t);
-                if (v >= 1000000L) {                 // µAh；小于 1Ah 的肯定是坏数据
+                if (v >= 1000000L && v <= 30000000L) {                 // µAh；小于 1Ah 的肯定是坏数据
                     designMahCache = (int) (v / 1000);
                     designSrc = "auto";
                     return designMahCache;
@@ -2649,7 +2635,14 @@ public class AdbService {
 
     /** 用户在设置里改设计容量后调用：更新缓存 + 同步落盘；mah <= 0 时清除手动值回到自动探测 */
     public void setDesignMah(int mah) {
-        batteryAt=0;capacityNext=0;
+        synchronized (batteryGate) {
+            sharedBattery = null;
+            capacityNext = 0;
+            changeDesignMah(mah);
+        }
+    }
+
+    private void changeDesignMah(int mah) {
         if (mah >= 1000 && mah <= 30000) {
             designMahCache = mah;
             designSrc = "user";
@@ -2671,6 +2664,22 @@ public class AdbService {
         }
     }
 
+    static volatile String batteryDiagnostic = "";
+
+    JSONObject calibrateBattery(String modes) throws Exception {
+        JSONObject result = new JSONObject();
+        if (appCtx == null || modes == null || !modes.matches("[012][012]"))
+            return result.put("ok", false);
+        synchronized (batteryGate) {
+            boolean saved = appCtx.getSharedPreferences("app", 0).edit()
+                    .putInt("battery_cap_mode", modes.charAt(0) - '0')
+                    .putInt("battery_power_mode", modes.charAt(1) - '0').commit();
+            if (!saved) return result.put("ok", false);
+            sharedBattery = null;
+            return result.put("ok", true).put("battery", batterySample());
+        }
+    }
+
     private JSONObject getBattery() throws Exception {
         JSONObject o = new JSONObject();
         Map<String, String> info = new HashMap<String, String>();
@@ -2683,7 +2692,15 @@ public class AdbService {
         double temp = Math.round(num(info, "temperature", 10.0) * 10.0) / 10.0;
         int charge = (int) num(info, "Charge counter", 1.0);
         int[] cap = getLearnedCapacity();
-        int learnedLast = cap[0], learnedMin = cap[1], learnedMax = cap[2];
+        int designMah = designMah();
+        int typical = BatteryScale.device();
+        int mode = appCtx == null ? 0 : appCtx.getSharedPreferences("app", 0).getInt("battery_cap_mode", 0);
+        int scale = BatteryScale.capacity(mode, typical, designMah, cap[0], cap[2]);
+        int learnedLast = cap[0] * scale, learnedMin = cap[1] * scale;
+        // Mixed firmware histories may include a pre-converted high.
+        int learnedMax = cap[2] * BatteryScale.capacity(mode, typical, designMah, cap[2], cap[2]);
+        String key = typical + "/" + designMah + "/" + scale;
+        AppOpsPower.rawLearned = cap[0];
         // 健康度：Last + EMA 平滑（α=0.3）。
         // 规则：默认只降不升（老化）；唯一例外是「平滑值比基线高 ≥5%」→ 视为换电池/重校准，
         // 重设基线并进入 24h 校准期，允许继续上升直到稳定，之后恢复只降。
@@ -2691,17 +2708,18 @@ public class AdbService {
         //   · 不用 Max 直接当显示值：单次过读会永久抬高（实测 Max=4786）
         int capBase = 0;
         int capSmooth = 0;
-        int designMah = designMah();
         if (learnedLast > 0 && designMah > 0 && appCtx != null) {
             boolean plausible = learnedLast <= designMah * 1.10;   // 过滤异常过读
             if (plausible) {
                 try {
                     android.content.SharedPreferences sp =
                             appCtx.getSharedPreferences("app", 0);
-                    int smooth = sp.getInt("cap_smooth", 0);
-                    int base = sp.getInt("cap_base", 0);
-                    long baseMs = sp.getLong("cap_base_ms", 0L);
-                    if (smooth <= 0) smooth = sp.getInt("cap_min", learnedLast);  // 兼容旧口径
+                    boolean reuse = BatteryScale.reuse(sp.getString("cap_units", ""), key, typical, scale);
+                    int smooth = reuse ? sp.getInt("cap_smooth", 0) : 0;
+                    int base = reuse ? sp.getInt("cap_base", 0) : 0;
+                    long baseMs = reuse ? sp.getLong("cap_base_ms", 0L) : 0L;
+                    if (reuse && smooth <= 0 && !sp.contains("cap_units"))
+                        smooth = sp.getInt("cap_min", learnedLast);
                     if (smooth <= 0) smooth = learnedLast;
                     smooth = (int) Math.round(smooth * 0.7 + learnedLast * 0.3);
                     if (base <= 0) base = smooth;
@@ -2716,7 +2734,7 @@ public class AdbService {
                     } else if (smooth < base) {
                         base = smooth;                 // 正常老化：只降
                     }
-                    sp.edit().putInt("cap_smooth", smooth).putInt("cap_base", base)
+                    sp.edit().putString("cap_units", key).putInt("cap_smooth", smooth).putInt("cap_base", base)
                             .putLong("cap_base_ms", baseMs).apply();
                     capSmooth = smooth;
                     capBase = base;
@@ -2725,8 +2743,7 @@ public class AdbService {
         }
         // 没有上下文（极少数调用路径）时退回 Last，保证仍能出数
         if (capBase <= 0 && learnedLast > 0) capBase = learnedLast;
-        int rawPct = (capBase > 0 && designMah > 0)
-                ? (int) Math.round(capBase * 100.0 / designMah) : 0;
+        int rawPct = BatteryScale.percent(capBase, designMah);
         // 🔴 必须封顶 100：设计容量是用户手填的（允许 1000~30000），
         //    填成 1000 而学习容量是 4270 时会算出 427%（实测确认）。
         int healthPct = Math.min(100, rawPct);
@@ -2747,7 +2764,10 @@ public class AdbService {
             o.put("design_mah", designMah);
             o.put("design_src", designSrc);
             o.put("design_low", designLow);
+            o.put("raw_last", cap[0]).put("raw_min", cap[1]).put("raw_max", cap[2]);
+            o.put("cap_factor", scale).put("cap_mode", mode).put("typical_2s", typical);
             AppOpsPower.attachLivePower(appCtx, o);
+            batteryDiagnostic = o.toString();
         } catch (Exception ignored) { }
         return o;
     }

@@ -477,6 +477,11 @@ html.dark .perm-tag.fg{background:#17293a;color:#8cc4f8}
 .pwr-box{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;
 border-radius:11px;background:var(--bg);border:0.5px solid var(--line);margin:8px 0 10px}
 .pwr-val{font-size:19px;font-weight:700;font-family:ui-monospace,monospace;color:var(--ink)}
+.cell-cal{margin:12px 0;color:var(--ink);font-size:13px}
+.cell-cal summary{cursor:pointer;padding:7px 0;color:var(--ink)}
+.cell-cal label{display:flex;justify-content:space-between;align-items:center;gap:6px;margin:8px 0}
+.cell-cal select{font:inherit;max-width:55%;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.cell-cal button{width:100%;margin-top:8px}
 .pwr-val.chg{color:#0f6e56}
 .pwr-val.dis{color:var(--red)}
 .pwr-sub{font-size:11.5px;color:var(--ink3);font-family:ui-monospace,monospace;margin-top:2px}
@@ -1210,9 +1215,9 @@ var I18N = {
     portSaved: '端口已改为 {p}，请在电脑上执行：adb tcpip {p}',
     guideNote: '<b>一次限制，永久生效。</b>重启后即使暂未授权，已设置的归档与限制依然有效；不授权只是暂时读不到应用列表、不能新设限制，待方便时再授权（即执行步骤 3、5）即可。<br>软件更新（覆盖安装）不会丢授权 —— adb 的授权记录在系统侧，与安装包无关。',
     ok: '知道了', cancel: '取消', confirm: '确定',
-    battTitle: '电池健康度 {p}',
+    battTitle: '电池健康度估算 {p}',
     battLevel: '当前电量', battSys: '系统状态',
-    battMax: '历史最高', battLast: '最近一次学习', battMin: '历史最低（换电池则重置）',
+    battMax: '历史最高', battLast: '最近一次学习', battMin: '历史最低',
     battDesign: '电池设计容量',
     battDesignNote: '部分机型无法读取或双电芯读取偏小，建议&nbsp;&nbsp;<a href="#" id="lnkBattSet">查看</a>&nbsp;&nbsp;后手动填写覆盖，留空恢复自动。<br>建标保活时间：退台后默认 30s 自动归档，上限 21600s（6h）。',
     battDesignSaved: '已保存：{n} mAh',
@@ -1230,9 +1235,11 @@ var I18N = {
     battDesignDefault: '系统读不到，估算',
     battDesignDevice: '按机型表匹配',
     battDesignUser: '手动设置',
-    battNote: '系统在每次完整充电后，会用实际充入的电量反推电池当时的真实满电容量，记为一个学习值。<br>健康度 = 学习容量 ÷ 设计容量。<br>因为电池健康只会下降不会回升，这里取<b>历史最低值</b> 作为依据，避免个别偏高的学习值把结果拉高。<br>若学习值比历史最低高出 5% 以上，视为更换电池或重新校准，自动重置为新的学习值。<br>这个口径偏保守，结果可能略低于实际值，但偏差在可控范围内。'
-      + '<br><br><b>关于数值波动</b>：首次检测结果可能滞后或有波动，这是系统的学习机制决定的 —— 它需要若干个完整的充放电周期才能收敛。'
-      + '<b>日常使用一周左右</b>即可得到比较稳定的值；刚装好时看到的数字仅供参考，不必在意一两天的跳动。',
+    battNote: '健康度按平滑后的满电学习值与设计容量估算。历史高低值仅供参考。厂商系统可能采用不同算法，请以系统的电池健康页面为准。',
+    cellTitle: '双电芯校准', cellCap: '学习容量', cellVolt: '功率计算', cellAuto: '自动', cellRaw: '原始值', cellDouble: '容量 ×2', cellPack: '电压 ×2', cellSave: '应用校准',
+    cellHint: '仅当系统按单节上报时才需要换算。已是整组电压或容量时不再翻倍。设计容量请在设置中填写整机等效值。',
+    cellLearned: '双电芯等效容量 · 原始 {n} mAh ×2', cellVolts: '估算组电压 · {n} V ×2',
+    cellUnchanged: '当前保留系统读数', cellBase: '估算基准', cellSmooth: '平滑后的容量',
     tSaved: '已保存 {n} 个应用', tCompiling: '正在编译，请稍候',
     tFail: '操作失败：{m}', tCompiled: '预编译完成 {n}s', tReverted: '已取消预编译 {n}s',
     tAlready: '已经是 AOT 状态，无需重复编译',
@@ -1484,7 +1491,7 @@ var I18N = {
     pwrRankSub: '自上次充满至今 · 估算总耗电 {t} mAh（屏幕 {s} mAh）',
     pwrRankEmpty: '暂无应用耗电记录（可能刚拔电或尚未累积统计）',
     pwrRankNote: '点击任意应用可跳转至主列表并筛选该应用；按需读取系统 batterystats，零后台采样。',
-    pwrDualNote: '实时功率由系统 BatteryManager API 直接读取，零后台开销；部分双电芯串联机型内核只报单电芯电压，功率仅供参考。',
+    pwrDualNote: '功率按电池端电流与电压估算，受手机自身耗电和转换损耗影响，不能用来判断充电器的输出功率。',
     riskTitle: '使用前请留意',
     riskBody: '本软件通过 ADB 直接调用系统命令，能力很强。请勿随意冻结或限制系统必要组件（时钟、桌面启动器、输入法等），否则可能导致闹钟不响、桌面异常、收不到来电等。',
     riskLink: '查看完整「使用须知」→',
@@ -1640,9 +1647,9 @@ var I18N = {
     portSaved: 'Port set to {p} — run on your PC: adb tcpip {p}',
     guideNote: '<b>Restrict once, permanent effect.</b> After a reboot your archives and restrictions stay in force even before you re-authorise — without authorisation you simply cannot read the app list or add new restrictions, so re-authorise whenever convenient (i.e. redo steps 3 and 5).<br>A covering install does not lose the authorisation — the adb grant lives in system state, not in the APK.',
     ok: 'Got it', cancel: 'Cancel', confirm: 'OK',
-    battTitle: 'Battery health {p}',
+    battTitle: 'Est. battery health {p}',
     battLevel: 'Level', battSys: 'System status',
-    battMax: 'All-time high', battLast: 'Latest learned', battMin: 'All-time low (resets on battery swap)',
+    battMax: 'All-time high', battLast: 'Latest learned', battMin: 'All-time low',
     battDesign: 'Design capacity',
     battDesignNote: 'Some models cannot read it or report half on dual-cell batteries — <a href="#" id="lnkBattSet">check here</a> and enter manually to override (clear to restore auto).<br>Pin keep-alive: default 30s after leaving foreground, max 21600s (6h).',
     battDesignSaved: 'Saved: {n} mAh',
@@ -1657,9 +1664,11 @@ var I18N = {
     battDesignDefault: 'unreadable, estimated',
     battDesignDevice: 'matched by model',
     battDesignUser: 'manual',
-    battNote: 'After each full charge the system infers the real full capacity from the charge actually delivered, and records it as a learned value.<br>Health = learned capacity ÷ design capacity.<br>Battery health only decreases, so the <b>all-time low</b> is used to keep occasional high readings from inflating the result.<br>If a learned value exceeds the all-time low by more than 5%, it is treated as a battery replacement or recalibration and the baseline resets.<br>This is deliberately conservative: the figure may sit slightly below the true capacity, but the deviation stays within a small, predictable range.'
-      + '<br><br><b>About fluctuations</b>: the first reading may lag or bounce around. That is how the system learns — it needs a few complete charge cycles to converge. '
-      + 'Expect a stable figure after <b>about a week of normal use</b>; right after installing, treat the number as a rough reference and do not worry about day-to-day jitter.',
+    battNote: 'Estimated from a smoothed learned capacity and the design capacity. Historical extremes are for reference only. Check the phone settings for the manufacturer’s health figure.',
+    cellTitle: 'Dual-cell calibration', cellCap: 'Learned capacity', cellVolt: 'Power', cellAuto: 'Auto', cellRaw: 'Raw', cellDouble: 'Capacity ×2', cellPack: 'Voltage ×2', cellSave: 'Apply',
+    cellHint: 'Convert only per-cell readings. Pack values are protected against doubling. Use the equivalent device capacity in Settings.',
+    cellLearned: 'Equivalent capacity · raw {n} mAh ×2', cellVolts: 'Est. pack · {n} V ×2',
+    cellUnchanged: 'Using system reading', cellBase: 'Health basis', cellSmooth: 'Smoothed',
     tSaved: 'Saved {n} apps', tCompiling: 'Compiling, please wait',
     tFail: 'Failed: {m}', tCompiled: 'Compiled in {n}s', tReverted: 'Reverted in {n}s',
     tAlready: 'Already AOT-compiled, nothing to do',
@@ -1912,7 +1921,7 @@ var I18N = {
     pwrRankSub: 'Since last full charge · Total est. {t} mAh (Screen {s} mAh)',
     pwrRankEmpty: 'No per-app power drain data yet.',
     pwrRankNote: 'Tap any app to filter it in the main list. Read on demand from batterystats with zero background sampling.',
-    pwrDualNote: 'Live power is read on demand via Android BatteryManager API (zero background cost). Dual-cell phones may report single-cell voltage.',
+    pwrDualNote: 'Power is estimated at the battery. Device load and conversion losses affect the reading. Charger output can differ.',
     riskTitle: 'Before you start',
     riskBody: 'This app drives system commands directly through ADB and is genuinely powerful. Do not freeze or restrict components the system depends on (Clock, launcher, keyboard, …) — alarms, the home screen and incoming calls can break, among other things.',
     riskLink: 'Read the full usage notes →',
@@ -4303,17 +4312,18 @@ function updateBattery(b){
       ? ' ' + healthName(b.health)
       : ' <span style="color:#a32d2d;font-weight:600">' + healthName(b.health) + '</span>';
   }
-  if (b.health_pct > 0) s += ' · ' + T('health') + b.health_pct + '%';
+  if (b.health_pct > 0) s += ' · ' + T('health') + '≈' + b.health_pct + '%';
   if (b.temp > 0) s += ' · ' + b.temp + T('temp');
   if (b.voltage_mv > 0 && b.watts !== undefined && b.watts !== null) {
     var absW = Math.abs(Number(b.watts));
     var isChg = !!b.charging || (!!b.full && b.plugged > 0);
+    var approx = b.power_factor === 2 ? '≈' : '';
     if (b.full && b.plugged > 0 && absW < 0.1) {
       s += ' · ' + T('pwrFullShort');
     } else if (isChg) {
-      s += ' · ' + T('pwrChgShort') + absW.toFixed(1) + 'W';
+      s += ' · ' + T('pwrChgShort') + approx + absW.toFixed(1) + 'W';
     } else {
-      s += ' · ' + absW.toFixed(1) + 'W';
+      s += ' · ' + approx + absW.toFixed(1) + 'W';
     }
   }
   el.innerHTML = s + ' <span class="tip-i" style="color:var(--ink3)">ⓘ</span>';
@@ -4333,11 +4343,14 @@ function fmtPowerBox(p){
   var headline = p.full && p.plugged > 0
     ? (absW >= 0.05 ? T('pwrFullShort') + ' · ' + absW.toFixed(2) + ' W' : T('pwrFullShort'))
     : (isChg ? T('pwrChgShort') + ' ' + absW.toFixed(2) + ' W' : T('pwrDisShort') + ' ' + absW.toFixed(2) + ' W');
+  if (p.power_factor === 2 && absW > 0) headline = '≈' + headline;
   var stLabel = p.charging ? T('pwrCharging') : (p.full ? T('pwrFull') : T('pwrDischarging'));
   return '<div class="pwr-box">'
        +   '<div>'
        +     '<div class="pwr-val' + cls + '">' + headline + '</div>'
        +     '<div class="pwr-sub">' + stLabel + ' · ' + absMa + ' mA · ' + v + ' V</div>'
+       +     (p.power_factor === 2 ? '<div class="pwr-sub">' + T2('cellVolts',{n:(p.voltage_mv/2000).toFixed(3)}) + '</div>'
+               : p.power_mode === 2 ? '<div class="pwr-sub">' + T('cellUnchanged') + '</div>' : '')
        +   '</div>'
        +   '<button class="edit" id="btnPwrRef" style="padding:0 12px;flex:none">' + T('pwrRefresh') + '</button>'
        + '</div>';
@@ -4349,7 +4362,7 @@ function refreshLivePowerBox(){
   fetch('/api/powernow', {method:'POST'})
     .then(function(r){ return r.json(); })
     .then(function(p){
-      if (!document.getElementById('pwrLiveSlot')) return;
+      if (slot !== document.getElementById('pwrLiveSlot')) return;
       document.getElementById('pwrLiveSlot').innerHTML = fmtPowerBox(p);
       var rb = document.getElementById('btnPwrRef');
       if (rb) rb.onclick = refreshLivePowerBox;
@@ -4522,6 +4535,36 @@ function openAppOps(pkg){
     });
 }
 
+function cellControls(b){
+  if (!HAS_BRIDGE || b.cap_mode === undefined) return '';
+  function choice(id, label, mode, twice){
+    return '<label>' + T(label) + '<select id="' + id + '">' +
+      ['cellAuto','cellRaw',twice].map(function(k,i){
+        return '<option value="' + i + '"' + (i === mode ? ' selected' : '') + '>' + T(k) + '</option>';
+      }).join('') + '</select></label>';
+  }
+  return '<details class="cell-cal"><summary>' + T('cellTitle') + '</summary>'
+    + choice('cellCap','cellCap',b.cap_mode,'cellDouble')
+    + choice('cellVolt','cellVolt',b.power_mode,'cellPack')
+    + '<div class="info-note">' + T('cellHint') + '</div>'
+    + '<button class="ghost" id="applyCell">' + T('cellSave') + '</button></details>';
+}
+function saveCellModes(){
+  var btn = document.getElementById('applyCell');
+  if (!btn || btn.disabled) return;
+  var modes = document.getElementById('cellCap').value + document.getElementById('cellVolt').value;
+  btn.disabled = true;
+  fetch('/api/batterycal', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({modes:modes})})
+    .then(function(r){return r.json();}).then(function(d){
+      if (!d || !d.ok || !d.battery) throw Error('batterycal');
+      updateBattery(d.battery);
+      try {
+        var c = JSON.parse(localStorage.getItem(CACHE_KEY));
+        if (c) { c.battery=d.battery; localStorage.setItem(CACHE_KEY,JSON.stringify(c)); }
+      } catch(e){}
+      if (btn === document.getElementById('applyCell') && document.getElementById('modal').classList.contains('show')) showBatteryInfo();
+    }).catch(function(){btn.disabled=false;toast(T('tFail'));});
+}
 function showBatteryInfo(){
   var b = lastBattery;
   if (!b) return;
@@ -4531,9 +4574,12 @@ function showBatteryInfo(){
     rows += '<div class="info-kv"><span>' + k + '<span class="info-sub">' + tip
           + '</span></span><b>' + v + ' mAh</b></div>';
   }
+  if (b.cap_factor === 2) rows += '<div class="info-note">' + T2('cellLearned',{n:Number(b.raw_last)}) + '</div>';
+  else if (b.cap_mode === 2) rows += '<div class="info-note">' + T('cellUnchanged') + '</div>';
   kv('Max', b.learned_max, T('battMax'));
   kv('Last', b.learned_last, T('battLast'));
   kv('Min', b.learned_min, T('battMin'));
+  if (b.cap_base && b.cap_base !== b.learned_last) kv(T('cellBase'),b.cap_base,T('cellSmooth'));
   if (b.design_mah > 0){
     var srcKey = 'battDesign' + (b.design_src === 'auto' ? 'Auto'
                                : b.design_src === 'user' ? 'User'
@@ -4542,7 +4588,7 @@ function showBatteryInfo(){
   }
   var initPwr = (b.voltage_mv > 0 && b.current_ma !== undefined)
     ? {supported: true, watts: b.watts, current_ma: b.current_ma, voltage_mv: b.voltage_mv,
-       charging: b.charging, full: b.full, plugged: b.plugged}
+       power_factor:b.power_factor, power_mode:b.power_mode, charging: b.charging, full: b.full, plugged: b.plugged}
     : null;
   askInfo(
     '<div class="info-title">' + T2('battTitle', {p: (b.health_pct > 0 ? b.health_pct + '%' : '—')}) + '</div>'
@@ -4553,11 +4599,14 @@ function showBatteryInfo(){
     + rows
     + '<div class="pwr-acts"><button class="ghost" id="btnPwrRank">' + T('pwrRankBtn') + '</button></div>'
     + (b.design_low ? '<div class="info-note" style="color:var(--red)">'
-        + T2('battDesignLow', {d: b.design_mah, m: b.learned_min}) + '</div>' : '')
+        + T2('battDesignLow', {d: b.design_mah, m: b.cap_base || b.learned_last}) + '</div>' : '')
+    + cellControls(b)
     + '<div class="info-note">' + T('battNote') + '<br>' + T('pwrDualNote') + '</div>'
   );
   var rb = document.getElementById('btnPwrRef');
   if (rb) rb.onclick = refreshLivePowerBox;
+  var applyCell = document.getElementById('applyCell');
+  if (applyCell) applyCell.onclick = saveCellModes;
   var rkb = document.getElementById('btnPwrRank');
   if (rkb) rkb.onclick = openPowerRank;
   refreshLivePowerBox();
@@ -4794,7 +4843,7 @@ function pollA11yThenPair(tries){
 /* ---------------- 列表缓存 ----------------
    App 被杀掉再进来时（换图标也会把进程带走），1 分钟内直接用上次的快照，
    不再自动重拉一次列表；手动点刷新永远重新拉。 */
-var CACHE_KEY='listCache709',CACHE_TTL=60000;
+var CACHE_KEY='listCache711',CACHE_TTL=60000;
 var listGeneration=0, statsBusy=false, statTimer=0, firstPaint=0, aotAt=0, uiGuard=0;
 function progressLabel(text){
   var el=document.getElementById('stat');if(el&&!busy)el.textContent=text;
@@ -7430,8 +7479,9 @@ window.__onMem = function(total, avail, pct){
 };
 
 /* 电池实时功率同样由 KeepAliveService 顺手推送，主界面温度后的「3.2W」常显并随亮屏实时刷新 */
-window.__onPower = function(watts, currentMa, voltageMv, charging, full, plugged, temp){
+window.__onPower = function(watts, currentMa, voltageMv, charging, full, plugged, temp, factor){
   if (!lastBattery || !voltageMv) return;
+  lastBattery.power_factor = factor || 1;
   lastBattery.watts = watts;
   lastBattery.current_ma = currentMa;
   lastBattery.voltage_mv = voltageMv;

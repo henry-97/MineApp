@@ -87,6 +87,7 @@ SHIM = r"""
     else if (ep === 'procs') p = call(ep, String(body.pkg || ''));
     else if (ep === 'historylimit') p = call(ep, String(body.limit === undefined ? '' : body.limit));
     else if (ep === 'relayset') p = call(ep, String((body.pkg || '') + '|' + (body.on ? '1' : '0')));
+    else if (ep === 'batterycal') p = call(ep, String(body.modes || ''));
     else if (ep === 'design') p = call(ep, String(body.mah || 0));
     else if (ep === 'opensetting') p = call(ep, String(body.k || ''));
     else if (ep === 'installupdate') p = call(ep, String(body.url || '') + '|' + String(body.sha256 || '') + '|' + String(body.site_url || '') + '|' + String(body.site_sha256 || ''));

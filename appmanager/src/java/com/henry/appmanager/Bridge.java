@@ -3662,6 +3662,16 @@ public class Bridge {
     }
 
     @JavascriptInterface
+    public void batterycal(int id, final String arg) {
+        dispatch(id, new Task() {
+            @Override public String run() {
+                try { return service.calibrateBattery(arg).toString(); }
+                catch (Throwable ignored) { return "{\"ok\":false}"; }
+            }
+        });
+    }
+
+    @JavascriptInterface
     public void design(int id, String arg) {
         int v = 0;
         try { v = Integer.parseInt(arg.trim()); } catch (Throwable ignored) { }
@@ -3964,7 +3974,7 @@ public class Bridge {
     }
 
     static void pushPower(final double watts, final int currentMa, final int voltageMv,
-                          final boolean charging, final boolean full, final int plugged, final double temp) {
+                          final boolean charging, final boolean full, final int plugged, final double temp, final int factor) {
         if (!FOREGROUND) return;
         final WebView w = (LIVE_WEB == null) ? null : LIVE_WEB.get();
         if (w == null) return;
@@ -3976,7 +3986,7 @@ public class Bridge {
                             + (charging ? "true" : "false") + ","
                             + (full ? "true" : "false") + ","
                             + plugged + ","
-                            + temp + ")", null);
+                            + temp + "," + factor + ")", null);
                 } catch (Throwable ignored) { }
             }
         });

@@ -190,6 +190,9 @@ public final class AppOpsPower {
     }
 
     /** 读取实时充/放电功率（纯系统 API，不跑 shell，无后台耗电）。 */
+    static volatile int rawLearned;
+    private static volatile boolean seenEquivalentCounter;
+
     public static JSONObject readLivePower(Context ctx) {
         JSONObject o = new JSONObject();
         try {
@@ -226,6 +229,8 @@ public final class AppOpsPower {
                 if (pm != null) screenOn = pm.isInteractive();
             } catch (Throwable ignored) { }
 
+            int typical = BatteryScale.device();
+            int counter = 0;
             int rawNow = 0;
             int rawAvg = 0;
             try {
@@ -235,6 +240,10 @@ public final class AppOpsPower {
                     int a = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
                     if (n != Integer.MIN_VALUE) rawNow = n;
                     if (a != Integer.MIN_VALUE) rawAvg = a;
+                    if (typical > 0) {
+                        int c = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+                        if (c > 0) counter = c;
+                    }
                 }
             } catch (Throwable ignored) { }
 
@@ -249,9 +258,12 @@ public final class AppOpsPower {
 
             int chosen = rawNow != 0 ? rawNow : rawAvg;
             double absMa = normalizeAbsCurrentMa(chosen, microUnit);
-            double absWatts = (voltageMv > 0 && chosen != 0)
-                    ? Math.round((absMa / 1000.0) * (voltageMv / 1000.0) * 100.0) / 100.0
-                    : 0.0;
+            int rawMv = voltageMv;
+            int mode = ctx.getSharedPreferences("app", 0).getInt("battery_power_mode", 0);
+            if (BatteryScale.equivalentCounter(typical, level, counter)) seenEquivalentCounter = true;
+            int factor = BatteryScale.voltage(mode, typical, rawMv, seenEquivalentCounter, rawLearned);
+            voltageMv *= factor;
+            double absWatts = BatteryScale.watts(absMa, voltageMv);
             // 状态语义：插电且非放电视为充电/满电涓流；未插电为电池放电功耗，watts/current_ma 一律为非负绝对值
             boolean isChargingState = charging || (isPlugged && !full);
             if (full && absMa < 5.0) {
@@ -260,6 +272,10 @@ public final class AppOpsPower {
             }
 
             o.put("supported", voltageMv > 0 && (chosen != 0 || full));
+            o.put("raw_mv", rawMv).put("raw_watts", BatteryScale.watts(absMa, rawMv));
+            o.put("power_factor", factor).put("power_mode", mode).put("typical_2s", typical);
+            o.put("counter_equiv", seenEquivalentCounter);
+            if (counter > 0) o.put("counter_uah", counter);
             o.put("voltage_mv", voltageMv);
             o.put("current_ma", Math.round(absMa));
             o.put("watts", absWatts);
@@ -284,7 +300,11 @@ public final class AppOpsPower {
         if (ctx == null || batteryObj == null) return;
         try {
             JSONObject p = readLivePower(ctx);
+            batteryObj.put("power_mode", p.optInt("power_mode"));
             if (p.optBoolean("supported")) {
+                batteryObj.put("power_factor", p.optInt("power_factor", 1));
+                batteryObj.put("raw_mv", p.optInt("raw_mv"));
+                batteryObj.put("raw_watts", p.optDouble("raw_watts", 0));
                 batteryObj.put("voltage_mv", p.optInt("voltage_mv"));
                 batteryObj.put("current_ma", p.optInt("current_ma"));
                 batteryObj.put("watts", p.optDouble("watts"));

@@ -489,6 +489,8 @@ public class LogShareProvider extends ContentProvider {
                 sb.append("Safety   : ").append(PkgSafety.statusJson(ctx)).append('\n');
             } catch (Throwable ignored) { }
             try {
+                String snapshot = AdbService.batteryDiagnostic;
+                if (!snapshot.isEmpty()) sb.append("Battery  : ").append(snapshot).append('\n');
                 sb.append("Power    : ").append(AppOpsPower.readLivePower(ctx).toString()).append('\n');
             } catch (Throwable ignored) { }
             try {

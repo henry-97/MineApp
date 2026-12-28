@@ -312,10 +312,11 @@ public class KeepAliveService extends Service {
                 boolean isFull = livePwr.optBoolean("full", false);
                 int plugged = livePwr.optInt("plugged", 0);
                 double tp = livePwr.optDouble("temp", 0);
-                String key = Math.round(w * 10.0) + "|" + chg + "|" + isFull + "|" + plugged + "|" + Math.round(tp * 10.0);
+                int factor = livePwr.optInt("power_factor", 1);
+                String key = factor + "|" + Math.round(w * 10.0) + "|" + chg + "|" + isFull + "|" + plugged + "|" + Math.round(tp * 10.0);
                 if (!key.equals(lastPwrPushKey)) {
                     lastPwrPushKey = key;
-                    Bridge.pushPower(w, ma, mv, chg, isFull, plugged, tp);
+                    Bridge.pushPower(w, ma, mv, chg, isFull, plugged, tp, factor);
                 }
             }
             if (full) {
@@ -343,6 +344,7 @@ public class KeepAliveService extends Service {
                     boolean chg = livePwr.optBoolean("charging", false);
                     boolean isFull = livePwr.optBoolean("full", false);
                     boolean plugged = livePwr.optInt("plugged", 0) != 0;
+                    if (livePwr.optInt("power_factor", 1) == 2) head.append("≈");
                     if (chg) {
                         head.append("充电 ").append(String.format(java.util.Locale.US, "%.1fW", absW));
                     } else if (isFull && plugged) {
