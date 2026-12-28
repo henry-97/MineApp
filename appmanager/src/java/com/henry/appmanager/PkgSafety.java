@@ -743,6 +743,19 @@ public final class PkgSafety {
         return pub;
     }
 
+    // The check stays offline. A less restrictive source must not mask a stricter one.
+    static String optimizerLevel(Context ctx,String pkg){
+        ensureLoaded(ctx);
+        if(pkg.equals(activeHomePkg)||pkg.equals(activeImePkg))return "";
+        BuiltinRule builtin=getBuiltinMap().get(pkg);
+        if(builtin!=null&&"u".equals(builtin.level))return "";
+        Map<String,String[]> dict=downloadedMap;
+        String[] x=dict==null?null:dict.get(pkg);
+        if(x!=null&&(x.length<4||"web_daily".equals(x[3])||x[0]==null||x[0].isEmpty()))return "";
+        return OptimizationRules.strictest(builtin==null?null:builtin.level,
+            x==null?null:x[0],cachedExclusiveLevel(ctx,pkg));
+    }
+
     private static String publicLevelOf(Context ctx, String pkg) {
         if (pkg == null || pkg.isEmpty()) return "";
         if (pkg.equals(activeHomePkg)) return "u";

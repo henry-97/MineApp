@@ -20,6 +20,7 @@
 -keep public class com.henry.appmanager.KeepAliveService { public <init>(); }
 -keep public class com.henry.appmanager.BootReceiver { public <init>(); }
 -keep public class com.henry.appmanager.AdbRecoverJobService { public <init>(); }
+-keep public class com.henry.appmanager.SystemOptimizeJob { public <init>(); }
 -keep public class com.henry.appmanager.MineAppAccessibilityService { public <init>(); }
 -keep public class com.henry.appmanager.RelayProvider { public <init>(); }
 -keep public class com.henry.appmanager.LogShareProvider { public <init>(); }

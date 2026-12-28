@@ -2,8 +2,8 @@
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="394"
-    android:versionName="7.1.3">
+    android:versionCode="404"
+    android:versionName="7.1.4">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
 
@@ -30,6 +30,7 @@
 
         <activity
             android:name="com.henry.appmanager.MainActivity"
+            android:hardwareAccelerated="false"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
@@ -238,6 +239,10 @@
             </intent-filter>
         </receiver>
 
+        <service
+            android:name="com.henry.appmanager.SystemOptimizeJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name="com.henry.appmanager.AdbRecoverJobService"
             android:exported="false"

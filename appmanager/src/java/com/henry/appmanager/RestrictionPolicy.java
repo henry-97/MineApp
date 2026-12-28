@@ -69,7 +69,7 @@ final class RestrictionPolicy {
         String n=s.trim().split("\\s+")[0];
         return n.matches("5|10|20|30|40|50")?n:UNKNOWN;
     }
-    private String identity(String p)throws Exception{
+    String identity(String p)throws Exception{
         if(!valid(p)||p.equals(ctx.getPackageName())||android.os.Process.myUid()/100000!=0)throw new Exception("identity");
         PackageManager pm=ctx.getPackageManager();
         PackageInfo info=pm.getPackageInfo(p,PackageManager.GET_SIGNATURES);
@@ -279,7 +279,7 @@ final class RestrictionPolicy {
         return result(ok?"restored":"settings",ok).put("managed",false)
             .put("backgroundResidual",after.backgroundEvidence()).put("residual",after.hasEvidence()).put("actual",after.json());
     }
-    private JSONObject apply(String p,boolean undo,boolean resetAllowed)throws Exception{
+    private JSONObject apply(String p,boolean undo,boolean resetAllowed,boolean backgroundOnly)throws Exception{
         String id=identity(p);
         JSONObject j=entry(p);
         JSONObject original=j.optJSONObject("before");
@@ -297,14 +297,21 @@ final class RestrictionPolicy {
             for(int i=0;i<4;i++)if(!t.parsed.get(OPS[i]).uid.isEmpty())return result("legacy",false);
             if(!known(t.get(OPS[0]))&&Build.VERSION.SDK_INT>=28)return result("unknown",false);
             original=new JSONObject();
-            // No implicit change to system exemptions or an unverified UID.
-            if("user".equals(t.get(WHITE)))changes.put(WHITE,"no");
-            String old=t.get(BUCKET);
-            if(Build.VERSION.SDK_INT>=31 && old.matches("10|20|30|40") && "no".equals(t.get(WHITE)))
-                changes.put(BUCKET,"45");
-            for(int i=0;i<4;i++){
-                String k=OPS[i];
-                if("allow".equals(t.get(k)))changes.put(k,"ignore");
+            if(backgroundOnly){
+                // Keep all device-idle exemptions, wake locks and foreground service policy intact.
+                if(Build.VERSION.SDK_INT<28||t.hasEvidence()||!"allow".equals(t.get(OPS[0]))||
+                       db.contains(PREFIX+p))return result("changed",false);
+                changes.put(OPS[0],"ignore");
+                j.put("backgroundOnly",true);
+            }else{
+                if("user".equals(t.get(WHITE)))changes.put(WHITE,"no");
+                String old=t.get(BUCKET);
+                if(Build.VERSION.SDK_INT>=31 && old.matches("10|20|30|40") && "no".equals(t.get(WHITE)))
+                    changes.put(BUCKET,"45");
+                for(int i=0;i<4;i++){
+                    String k=OPS[i];
+                    if("allow".equals(t.get(k)))changes.put(k,"ignore");
+                }
             }
             if(changes.isEmpty())return result(t.hasEvidence()?"external":"unknown",false);
             if(changes.size()==1&&changes.containsKey(WHITE))return result("unknown",false);
@@ -356,7 +363,7 @@ final class RestrictionPolicy {
         }else{
             boolean full=hits>0&&!uncertain&&!conflict&&after.imposed()
                     &&(!known(after.level)||after.systemBlocked()||"restricted_bucket".equals(after.level));
-            for(int i=0;i<4;i++){
+            for(int i=0;i<(backgroundOnly?1:4);i++){
                 if((i==0&&Build.VERSION.SDK_INT<28)||(i==1&&Build.VERSION.SDK_INT<26)||(i==2&&Build.VERSION.SDK_INT<28))continue;
                 if(!blocked(after.get(OPS[i])))full=false;
             }
@@ -374,10 +381,15 @@ final class RestrictionPolicy {
     }
     JSONObject change(String p,boolean undo){return change(p,undo,false);}
     JSONObject change(String p,boolean undo,boolean resetAllowed){
+        OptimizationRules.Rule rule=undo?null:OptimizationRules.RULES.get(p);
+        boolean narrow=rule!=null&&OptimizationRules.narrowOnly(rule,PkgSafety.optimizerLevel(ctx,p));
+        return changeInternal(p,undo,resetAllowed,narrow);
+    }
+    private JSONObject changeInternal(String p,boolean undo,boolean resetAllowed,boolean backgroundOnly){
         synchronized(WRITER){
             long start=SystemClock.elapsedRealtime();
             JSONObject res;
-            try{res=apply(p,undo,resetAllowed);}
+            try{res=apply(p,undo,resetAllowed,backgroundOnly);}
             catch(Exception e){
                 res=new JSONObject();
                 try{res.put("state",e.getMessage()!=null&&e.getMessage().matches("scope|identity")?"conflict":"pending").put("ok",false);}

@@ -34,9 +34,9 @@ SHIM = r"""
   function call(method, arg){
     return new Promise(function(resolve,reject){
       var id = ++seq;
-      var timeout = /^(restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method) ? 600000 : 120000;
+      var timeout = /^(optimize|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method) ? 600000 : 120000;
       var task = pending[id] = {resolve:resolve,reject:reject};
-      if (/^(bootsetup|recoveradb|bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
+      if (/^(optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
         task.timer = setTimeout(function(){
         delete pending[id]; reject(new Error(method+" timeout"));
       }, timeout);
@@ -51,7 +51,7 @@ SHIM = r"""
     appopssummary:1,backupstate:1,backuppick:1};
   var PKGS = {freeze:1,unfreeze:1,shortcut:1,restrict:1,unrestrict:1};
   var BOOL_ON = {perf:1,aotkeep:1,a11ykeep:1,hiderecents:1};
-  var RAW_JSON = {safetyfeedback:1,backupsave:1,backupshare:1,backuprestore:1};
+  var RAW_JSON = {optimize:1,safetyfeedback:1,backupsave:1,backupshare:1,backuprestore:1};
   window.fetch = function(url, opts){
     var body = {};
     if (opts && opts.body) { try { body = JSON.parse(opts.body); } catch (e) {} }

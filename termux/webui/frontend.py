@@ -445,6 +445,36 @@ padding:0 11px;min-height:26px;height:26px;border-radius:8px;white-space:nowrap}
 .rule-top{display:flex;align-items:center;gap:8px}
 .rule-auto{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:9px;padding-top:9px;border-top:0.5px solid var(--line);font-size:12.5px;color:var(--ink2)}
 .rule-auto-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#rules>.sheet-hd{flex-wrap:wrap;gap:9px 0}
+#rulesTabs{order:3;width:100%;margin:0}
+#rulesTabs .rtab{flex:1;padding:0 3px;font-size:13px;height:32px}
+#optScroll{overflow-y:auto;flex:1;min-height:0;padding:14px 16px 32px}
+.opt-box{border:0.5px solid var(--line);background:var(--card);border-radius:14px;padding:14px}
+.opt-line,.opt-report,.opt-row,#optFoot,.opt-stats{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.opt-line b,.opt-report b{font-size:15px}
+.opt-note,#optLast,.opt-report span,.opt-row small,.opt-why,.opt-empty{font-size:12px;color:var(--ink2);line-height:1.6}
+.opt-note{margin:6px 0 0}
+#optOffline{color:var(--green);font-weight:600}
+#optScan{width:100%;margin-top:13px;min-height:40px}
+.opt-report{margin:18px 0 10px;flex-wrap:wrap}
+.opt-report span,#optLast{font-size:11px}
+.opt-stats{gap:4px;background:var(--card);padding:12px 4px;border-radius:12px;border:0.5px solid var(--line)}
+.opt-stats div{flex:1;text-align:center}
+.opt-stats strong,.opt-stats small,.opt-row small,.opt-why{display:block}
+.opt-stats strong{font-size:19px;line-height:1.4}
+.opt-stats div:nth-child(2) strong,.opt-stats div:nth-child(3) strong{color:var(--green)}
+.opt-stats small{font-size:11.5px;color:var(--ink2)}
+.opt-empty{padding:24px 10px;text-align:center}
+#optRows h3,#optRows summary{font-size:14px;font-weight:600;margin:18px 0 3px;cursor:pointer}
+.opt-row{border-bottom:.5px solid var(--line);padding:10px 0}
+.opt-row label{flex:1;min-width:0;display:flex;align-items:center;gap:10px}
+.opt-row input{width:19px;height:19px;min-height:0;flex:none;accent-color:#0f6e56}
+.opt-row label>span{min-width:0;overflow-wrap:anywhere}
+.opt-row b{font-size:14px;font-weight:550}
+.opt-row small{font-family:monospace;color:var(--ink3)}
+.opt-row .opt-link{min-height:34px;font-size:12px;padding:0 7px;background:transparent;border:0;color:var(--blue);flex:none}
+#optFoot{flex:none;padding:10px 16px calc(12px + env(safe-area-inset-bottom));border-top:.5px solid var(--line);background:var(--card)}
+#optFoot button{flex:1;padding:0 4px;min-width:0;min-height:43px;font-size:14px}
 .rule-pane{flex:1;min-height:0;display:flex;flex-direction:column}
 .rule-row{padding:11px 16px;border-bottom:0.5px solid var(--line);background:var(--card);cursor:pointer}
 .rule-row:active{background:var(--bg)}
@@ -618,6 +648,7 @@ transition:color .12s}
 body.no-info .tip-i{display:none}
 /* 白名单 / 规则与权限面板标题上的 ⓘ 是展开说明与更新区的唯一入口，不能跟着界面提示一起隐藏 */
 body.no-info #milletInfo,body.no-info #rulesInfo{display:inline-flex}
+#rules #rulesInfo[hidden]{display:none!important}
 /* 设置页的图标选择器 */
 .icon-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:6px}
 .icon-cell{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;
@@ -955,6 +986,7 @@ html.dark .br-cell .br-wait{color:#f2bb62}
     <div class="rules-tabs" id="rulesTabs">
       <button class="rtab on" data-rtab="rules" data-t="rulesTabRules">规则</button>
       <button class="rtab" data-rtab="perms" data-t="rulesTabPerms">权限</button>
+      <button class="rtab" id="optTab" data-rtab="opt" data-t="optTab">系统优化</button>
     </div>
     <button class="close" id="rulesClose" style="margin-left:auto">×</button>
   </div>
@@ -987,6 +1019,19 @@ html.dark .br-cell .br-wait{color:#f2bb62}
     </div>
     <div class="rule-sum" id="rulesSum"></div>
     <div id="rulesList" style="flex:1;overflow-y:auto;margin-top:6px;padding-bottom:calc(16px + env(safe-area-inset-bottom))"></div>
+  </div>
+  <div class="rule-pane" id="optPane" style="display:none">
+    <div id="optScroll">
+      <div class="opt-box">
+        <div class="opt-line"><b id="optAutoLabel"></b><label class="switch"><input type="checkbox" id="optWeekly" aria-labelledby="optAutoLabel" disabled><span class="slider"></span></label></div>
+        <p class="opt-note" id="optWeeklyNote"></p>
+        <p class="opt-note" id="optOffline"></p>
+        <div id="optLast"></div>
+        <button id="optScan" class="primary" disabled>一键体检</button>
+      </div>
+      <div id="optRows" aria-live="polite"></div>
+    </div>
+    <div id="optFoot" style="display:none"><button class="ghost" id="optChosen"></button><button class="primary" id="optAll"></button></div>
   </div>
   <div class="rule-pane" id="permsPane" style="display:none">
     <div class="msearch"><input type="search" id="permsQ" data-tp="permsSearchPh" placeholder="搜索应用名、包名或权限" autocomplete="off"></div>
@@ -1418,7 +1463,7 @@ var I18N = {
     sfFbLimit: '提交过于频繁，请稍后再试',
     sfFbFail: '提交失败：{m}',
     rulesTitle: '规则与权限', rulesSearchPh: '搜索包名或中文/英文说明',
-    rulesTabRules: '规则', rulesTabPerms: '权限',
+    optTab:'系统优化', rulesTabRules: '规则', rulesTabPerms: '权限',
     rulesAll: '全部', rulesEmpty: '没有匹配的规则', rulesMore: '上滑加载更多…',
     rulesSrcHome: '本机桌面', rulesSrcIme: '本机输入法', rulesSrcBuiltin: '内置', rulesSrcDict: '词典',
     rulesSrcWebDaily: '网络公开信息', rulesSrcUad: 'UAD-ng', rulesSrcTelemetry: 'TelemetryCleaner',
@@ -1569,7 +1614,7 @@ var I18N = {
     cfmShortcutPerm: '系统拦截了桌面快捷方式创建，请先开启「桌面快捷方式」权限。\n\n是否立即前往本应用权限页开启？',
     tPickRestrict: '请先勾选要限制的应用',
     tPickUnrestrict: '请先勾选要解除限制的应用',
-    cfmArchive: '归档所选的 {n} 个应用？\n\n普通应用优先禁用，数据完整保留；\n系统应用若无法禁用，会自动升级尝试当前用户卸载（可还原，但应用数据可能清除）；若仍受系统限制，则自动降级为「暂停归档」（图标变灰不可启动，数据保留，随时可还原）。',
+    cfmArchive: '归档所选的 {n} 个应用？\n\n优先停用。若失败，仅对符合条件的预装应用尝试移除当前用户实例并请求保留数据，最后尝试强停和暂停。还原后部分设置或权限可能改变。',
     cfmRestrict: '将限制 {n} 个应用的后台运行。可能影响通知、后台服务和唤醒。仅撤销可核验的本次修改。',
     cfmUnrestrict: '按记录恢复 {n} 个应用。原有设置保留，历史原值未知或冲突时不覆盖。',
     cfmRelease: '还原 {n} 个应用？',
@@ -1848,7 +1893,7 @@ var I18N = {
     sfFbLimit: 'Too many submissions — please wait a moment',
     sfFbFail: 'Submission failed: {m}',
     rulesTitle: 'Rules & Perms', rulesSearchPh: 'Search package or description',
-    rulesTabRules: 'Rules', rulesTabPerms: 'Perms',
+    optTab:'Optimize', rulesTabRules: 'Rules', rulesTabPerms: 'Perms',
     rulesAll: 'All', rulesEmpty: 'No matching rules', rulesMore: 'Scroll for more…',
     rulesSrcHome: 'Home', rulesSrcIme: 'IME', rulesSrcBuiltin: 'Built-in', rulesSrcDict: 'DB',
     rulesSrcWebDaily: 'Public web', rulesSrcUad: 'UAD-ng', rulesSrcTelemetry: 'TelemetryCleaner',
@@ -2000,7 +2045,7 @@ var I18N = {
     cfmShortcutPerm: 'Shortcut creation was blocked by the system. Please enable the "Home screen shortcuts" permission for Mine App.\n\nOpen app permission settings now?',
     tPickRestrict: 'Select apps to restrict first',
     tPickUnrestrict: 'Select apps to unrestrict first',
-    cfmArchive: 'Archive {n} selected apps?\n\nNormal apps are disabled first with data intact.\nIf a system app cannot be disabled, MineApp automatically escalates to per-user uninstall (restorable, but app data may be cleared); if still blocked by the OS, it falls back to suspending the app (icon greyed out, data kept, restorable anytime).',
+    cfmArchive: 'Archive {n} selected apps?\n\nMineApp tries disabling first. If needed, eligible preloads may be removed for this user with data retention requested. The last resort is to stop and suspend. Some permissions or settings may change after restore.',
     cfmRestrict: 'Restrict {n} apps? Background services, wake locks and alerts may be affected.',
     cfmUnrestrict: 'Restore recorded settings for {n} apps? Pre-existing, unknown or conflicting settings are preserved.',
     cfmRelease: 'Restore {n} apps?',
@@ -3435,6 +3480,7 @@ function loadSafetyStatus(cb){
       if (cb) cb(d);
     })
     .catch(function(){});
+  if(document.getElementById('rulesCard').style.display==='none' || rulesTab==='opt')return;
   fetch('/api/exstatus', {method:'POST'})
     .then(function(r){ return r.json(); })
     .then(function(d){
@@ -3532,10 +3578,234 @@ function loadRules(reset){
       if (reset) box.innerHTML = '<div class="his-empty">' + T('tUnknown') + '</div>';
     });
 }
+/* Offline device check. No provider URLs, package uploads or online rule lookups. */
+var optState=null,optSeen=null,optPicked=new Set(),optBusy='',optTimer=0,optEpoch=0,optDirty=false;
+function ot(zh,en){return lang()==='en'?en:zh;}
+function optWord(key){
+  var labels={
+    promo:['预装推广','Preloaded promotion'],optional:['可选系统组件','Optional system feature'],
+    ads:['系统广告','System advertising'],stats:['使用统计','Usage analytics'],
+    collection:['运营商采集相关','Carrier data collection'],content:['内容推荐','Content suggestions'],
+    carrier:['入网注册或设备配置','Network registration or provisioning'],core:['系统基础服务','Core system service'],
+    diagnostic:['系统诊断','System diagnostics'],protected:['系统依赖或共享身份，保留','Protected dependency or identity'],
+    qcc:['高通云连接组件','Qualcomm Cloud Connect'],misight:['小米质量诊断','Xiaomi quality diagnostics'],
+    chip:['芯片平台诊断与配置','Chipset diagnostics and provisioning'],platform:['系统广告接口或隐私服务','Platform ad APIs or privacy services'],
+    telephony:['SIM、通话或运营商配置','SIM, calling or carrier configuration'],mixed:['统计或诊断兼有其他用途','Mixed-use metrics or diagnostics'],
+    qccPersistent:['系统常驻，解限后重启可能仍受限，保留','Persistent, limits may return after restart. Keep.'],suspended:['已暂停，后台进程仍可能运行','Suspended, process may still run'],
+    unsupported:['系统不支持单项后台限制','Background control unavailable'],setup:['首次设置尚未完成，保留','Setup incomplete, preserved'],
+    archiveDenied:['系统拒绝停用，未归档','System blocked disabling. Not archived.'],
+    reporter:['系统界面报告组件','System UI reporting'],feedback:['用户反馈与日志','Feedback and logs'],
+    systemUid:['使用系统 UID，保留','System UID, preserved'],phoneUid:['使用电话服务 UID，保留','Phone service UID, preserved'],
+    sharedUid:['共享应用身份，保留','Shared identity, preserved'],systemScope:['系统或其他用户身份，保留','System or other profile, preserved'],
+    persistent:['系统标记为常驻，保留','Persistent system process, preserved'],observe:['仅识别，不自动处理','Informational only'],
+    ordinary:['非系统预装，保留','User app, preserved'],common:['常用、活跃或有桌面入口','In use or has a launcher'],
+    white:['电池豁免，保留','Exempt from battery limits'],risk:['安全规则保护','Protected by a safety rule'],
+    unrated:['档位未确认或受保护，已跳过','Unrated or protected, skipped'],
+    unknown:['状态不完整，已跳过','Skipped, incomplete status'],offline:['本机通道未就绪','Local channel unavailable'],
+    ignored:['已排除','Excluded'],changed:['安装状态已变，已跳过','Installation changed, skipped'],
+    existing:['已有管理策略','Existing policy'],archived:['已归档','Already archived'],
+    partial:['部分生效','Partially applied'],failed:['未能确认生效','Could not verify'],
+    cancelled:['已停止','Stopped'],busy:['体检正在进行','Check in progress'],
+    profile:['请在主用户空间运行','Use the primary Android profile'],invalid:['建议已变化，请重新体检','Run a new check'],
+    stale:['报告已过期，请重新体检','Report expired. Run a new check.'],
+    schedule:['系统未能安排每周任务','Android could not schedule this job'],
+    archive:['归档','Archive'],restrict:['限制','Restrict']
+  };
+  return labels[key]?labels[key][lang()==='en'?1:0]:ot('操作未完成','Action unavailable');
+}
+function optTime(ms){return new Date(ms).toLocaleString(lang()==='en'?'en-US':'zh-CN',{hour12:false});}
+function optReason(row){
+  if(row.grade==='e'||row.grade==='u')return ot('高风险档位，仅建议手动限制后台，不归档。','Higher risk. Only a manual background limit is suggested.');
+  if(row.group==='collection')return ot('可能兼有运营商配置功能，仅限后台，保留唤醒和电池设置。','Possible carrier configuration. Limit background only and retain wake and power settings.');
+  if(row.narrow)return ot('兼有其他功能，仅限制后台运行，保留唤醒、前台服务及电池设置。','Mixed-use service. Limit background use only, preserving wake locks, foreground services and battery settings.');
+  var why={
+    promo:ot('预装推广入口，停用可减少推荐','Preload offers. Disabling can reduce recommendations.'),
+    optional:ot('可选预装组件，停用后对应功能不可用','Optional preload. Its feature will be unavailable.'),
+    ads:ot('系统广告服务，停用可减少广告请求','System advertising. Disabling may reduce ad requests.'),
+    stats:row.action==='archive'?ot('统计或体验调查，建议停用','Analytics or surveys. Disable if unused.'):ot('统计与采样，限制后台以保留组件','Analytics. Limit background activity without disabling.'),
+    collection:ot('运营商采集相关。保留入网注册能力，仅建议限制后台。','Carrier collection. Limit background use only.'),
+    content:ot('后台推荐内容，限制后可能延迟刷新','Background suggestions. Updates may be delayed.')
+  };
+  return why[row.group]||optWord(row.group);
+}
+function optCall(body){
+  return fetch('/api/optimize',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(function(r){return r.json();}).then(function(d){if(!d||d.ok!==true)throw Error(d&&d.error||'failed');return d;});
+}
+function optSummary(){
+  if(!HAS_BRIDGE)return;
+  var seq=optEpoch;
+  optCall({op:'summary'}).then(function(d){
+    if(seq!==optEpoch)return;
+    optSeen=d.seen;updateIdxHint();
+  }).catch(function(){});
+}
+function optEligible(row){
+  var allowed=row.action==='archive'?(row.grade==='r'||row.grade==='a'):
+    row.action==='restrict'&&(['r','a'].includes(row.grade)||(['e','u'].includes(row.grade)&&row.narrow===true));
+  return row.state==='ready' && allowed && (optState.ignored||[]).indexOf(row.pkg)<0;
+}
+function optActions(){
+  var box=document.getElementById('optFoot'),report=optState&&optState.report;
+  var ready=report?report.rows.filter(optEligible):[];
+  if(!ready.length){box.style.display='none';return;}
+  var num=ready.filter(function(x){return optPicked.has(x.pkg);}).length;
+  box.style.display='flex';
+  var all=document.getElementById('optAll'),some=document.getElementById('optChosen');
+  all.textContent=ot('全部优化','Apply all')+' ('+ready.length+')';
+  some.textContent=ot('优化所选','Selected')+' ('+num+')';
+  all.disabled=!!optBusy||!!optState.busy;some.disabled=all.disabled||!num;
+}
+function renderOpt(){
+  var d=optState||{},rep=d.report,body=document.getElementById('optRows');
+  var scan=document.getElementById('optScan'),toggle=document.getElementById('optWeekly');
+  scan.disabled=!!optBusy||!optState||!!d.busy;
+  scan.textContent=optBusy==='apply'?ot('正在优化…','Applying…'):optBusy==='scan'||d.busy?ot('体检中…','Checking…'):rep?ot('重新体检','Check again'):ot('一键体检','Run check');
+  toggle.checked=!!d.enabled;toggle.disabled=!!optBusy||!optState;
+  document.getElementById('optAutoLabel').textContent=ot('每周自动体检并优化','Weekly check and optimization');
+  document.getElementById('optOffline').textContent=ot('仅用本机已保存的规则离线执行，0 上传、0 下载。','Uses only saved local rules. No uploads or downloads.');
+  document.getElementById('optWeeklyNote').textContent=ot('开启后由系统每周安排，自动处理所有符合条件的建议，包括新发现的应用。','Android schedules this weekly. Includes new eligible apps.');
+  document.getElementById('optLast').textContent=d.lastAuto?ot('上次自动体检 ','Last weekly check ')+optTime(d.lastAuto)+ot('，完成 ',' · Applied ')+d.lastAutoDone:'';
+  if(!rep){
+    body.innerHTML='<div class="opt-empty">'+(optBusy?ot('正在检查本机应用…','Checking installed apps…'):ot('查找可归档的推广和统计组件，检查可限制的后台服务。体检本身不会更改应用。','Find promotion and analytics components and background services. A check alone changes nothing.'))+'</div>';
+    optActions();return;
+  }
+  var groups={archive:[],restrict:[],offline:[],other:[]},done=0;
+  rep.rows.forEach(function(x){
+    var pending=x.state==='offline'&&(d.ignored||[]).indexOf(x.pkg)<0;
+    groups[optEligible(x)?x.action:pending?'offline':'other'].push(x);
+    if(x.state==='done')done++;
+  });
+  var a=groups.archive.length,r=groups.restrict.length;
+  var h='<div class="opt-report"><b>'+ot('体检报告','Report')+'</b><span>'+ot(rep.auto?'每周自动':'手动',rep.auto?'Weekly':'Manual')+'　'+optTime(rep.at)+'</span></div>'
+   +'<div class="opt-stats">'+[[rep.limited?ot('命中规则','Matched'):ot('扫描','Checked'),rep.limited?rep.matched:rep.total],[ot('建议归档','Archive'),a],[ot('建议限制','Restrict'),r],[ot('已完成','Applied'),done]].map(function(v){return '<div><strong>'+Number(v[1])+'</strong><small>'+v[0]+'</small></div>';}).join('')+'</div>';
+  if(rep.limited)h+='<p class="opt-note">'+ot('应用列表不完整，已按本机规则逐项查询。仅显示可核实的组件。','The app list is incomplete. Only components found using local rules are shown.')+'</p>';
+  if(rep.offline){
+    var issue=rep.issue==='auth'?ot('本机 ADB 尚未授权。仅确认自己发起的系统提示。','Local ADB needs approval. Only approve your own request.'):
+      rep.issue==='target'?ot('通道连接的系统与当前容器不符，已停止。','Wrong system connected. Check stopped.'):
+      rep.issue==='timeout'?ot('本机通道响应超时，请稍后重新体检。','Local channel timed out. Try the check again.'):
+      rep.issue==='port'&&rep.andvm?ot('容器内的 ADB 端口未连接。请先建立指向该容器的本机转发，再重新体检。','Connect a local bridge to this guest before checking again.'):
+      rep.issue==='port'?ot('本机 ADB 端口未连接，请先检查调试连接。','Check the local ADB port and reconnect.'):
+      ot('本机管理通道未能读取状态，相关条目已跳过。','Local status unavailable. Affected items were skipped.');
+    h+='<p class="opt-note">'+issue+'</p>';
+    if(rep.issue==='auth')h+='<button type="button" class="opt-link" id="optApprove">'+ot('请求 ADB 授权','Request ADB approval')+'</button>';
+  }
+  if(!a&&!r&&!rep.offline&&!rep.limited)h+='<p class="opt-note">'+ot('当前没有可执行的建议。','No actionable items right now.')+'</p>';
+  h+='<p class="opt-note">'+ot('手动归档可逐级尝试停用、移除当前用户的系统应用和暂停。每周任务只尝试停用或限制。可在应用列表还原。','Manual archive can disable, remove a system app for this user or suspend it. Weekly checks only disable or restrict. Restore from the app list.')+'</p>';
+  function section(key,label){
+    var rows=groups[key];if(!rows.length)return;
+    var other=key==='other'||key==='offline';
+    if(key==='other')h+='<details id="optOthers"><summary>'+label+' ('+rows.length+')</summary>';
+    else h+='<h3>'+label+' ('+rows.length+')</h3>';
+    rows.forEach(function(x){
+      var ignored=(d.ignored||[]).indexOf(x.pkg)>=0;
+      var p=escHtml(x.pkg),name=escHtml(x.name||x.pkg);
+      var note=other?optWord(x.group):optReason(x);
+      if(!other&&x.grade)note=T('sf'+x.grade.toUpperCase())+' · '+note;
+      if(other&&x.group==='qcc'&&x.qdma)note=ot('高通设备管理与分析（QDMA）','Qualcomm Device Management and Analytics (QDMA)');
+      if(other)note+=' · '+(x.state==='done'?ot('已','')+optWord(x.action)+ot('',' applied'):optWord(ignored?'ignored':x.state));
+      if(x.state==='done'&&x.tier){
+        var tierLabels={disable:ot('L1 已停用','L1 Disabled'),uninstall:ot('L2 已移除用户实例','L2 Removed for user'),binder:ot('L3 已移除用户实例','L3 Removed for user'),suspend:ot('L4 已暂停，进程仍可能运行','L4 Suspended, process may still run')};
+        if(tierLabels[x.tier])note=optWord(x.group)+' · '+tierLabels[x.tier];
+      }
+      h+='<div class="opt-row"><label>'+(!other?'<input type="checkbox" data-opt-pick="'+p+'"'+(optPicked.has(x.pkg)?' checked':'')+(optBusy?' disabled':'')+'>':'')
+       +'<span><b>'+name+'</b>'+(name===p?'':'<small>'+p+'</small>')+'<span class="opt-why">'+note+'</span></span></label>';
+      if(!other||ignored||x.state==='done')h+='<button class="opt-link" data-opt-skip="'+p+'"'+(optBusy?' disabled':'')+'>'+ (ignored?ot('取消排除','Include'):ot('排除','Exclude'))+'</button>';
+      h+='</div>';
+    });
+    if(key==='other')h+='</details>';
+  }
+  section('archive',ot('建议归档','Archive'));section('restrict',ot('建议限制后台','Limit background activity'));
+  section('offline',ot('暂未判断','Not assessed'));
+  section('other',ot('已处理和已保护','Processed and protected'));
+  body.innerHTML=h;optActions();
+}
+function optRequest(data){
+  if(!HAS_BRIDGE||optBusy)return;
+  var id=++optEpoch,op=data.op;optBusy=op;
+  var anchor=document.getElementById('optScroll'),pos=anchor.scrollTop,fold=document.getElementById('optOthers'),expanded=fold&&fold.open;
+  renderOpt();
+  optCall(data).then(function(d){
+    if(id!==optEpoch)return;
+    optState=d;optSeen=d.seen;optBusy='';
+    if(op!=='ignore'&&op!=='weekly')optPicked.clear();
+    updateIdxHint();renderOpt();
+    anchor.scrollTop=op==='scan'||op==='apply'?0:pos;
+    if(expanded&&op==='ignore'&&document.getElementById('optOthers'))document.getElementById('optOthers').open=true;
+    if(op==='apply'){
+      optDirty=true;invalidatePolicy();
+      if(!document.getElementById('rules').classList.contains('show')){optDirty=false;load(true,true);}
+      toast(ot('已完成 ','Applied ')+d.report.done+' / '+d.report.processed);
+    }
+    if(op==='ignore')toast(data.value?ot('已排除，手动和自动均跳过','Excluded from all actions'):ot('已取消排除，可重新体检','Included. Run a new check.'));
+    if(d.busy&&rulesTab==='opt'){clearTimeout(optTimer);optTimer=setTimeout(function(){optRequest({op:'state'});},1600);}
+  }).catch(function(e){
+    if(id!==optEpoch)return;
+    optBusy='';renderOpt();toast(optWord(e.message));
+  });
+}
+function optApply(all){
+  if(optBusy||!optState||!optState.report)return;
+  var rep=optState.report,rows=rep.rows.filter(function(x){return optEligible(x)&&(all||optPicked.has(x.pkg));});
+  if(!rows.length)return;
+  var a=rows.filter(function(x){return x.action==='archive';}).length;
+  var msg=ot('归档 '+a+' 个，限制 '+(rows.length-a)+' 个。归档会停用应用，限制可能影响通知。继续吗？',
+    'Archive '+a+' and restrict '+(rows.length-a)+'? Apps may be disabled and notifications delayed.');
+  var narrow=rows.filter(function(x){return x.narrow;}).length;
+  if(narrow)msg+=ot(' 其中 '+narrow+' 个只限制后台运行，保留其他设置。',' '+narrow+' use only the background control. Other settings stay unchanged.');
+  if(a)msg+=ot(' 若停用失败，将对符合条件的预装应用尝试移除当前用户实例并请求保留数据，最后尝试强停和暂停。还原后部分设置或权限可能改变。',' If disabling fails, eligible preloads may be removed for this user with data retention requested, then stopped and suspended if necessary. Restoring may not recover all permissions or settings.');
+  askConfirm(msg,function(){optRequest({op:'apply',token:rep.token,archiveConsent:a>0,pkgs:rows.map(function(x){return x.pkg;})});});
+}
+function optOpen(){
+  if(!HAS_BRIDGE)return;
+  document.getElementById('rules').classList.add('show');
+  setRulesTab('opt');
+}
+function bindOpt(){
+  if(!HAS_BRIDGE){document.getElementById('optTab').style.display='none';return;}
+  document.getElementById('optScan').onclick=function(){optRequest({op:'scan'});};
+  document.getElementById('optAll').onclick=function(){optApply(true);};
+  document.getElementById('optChosen').onclick=function(){optApply(false);};
+  document.getElementById('optWeekly').onchange=function(){
+    var value=this.checked;this.checked=!value;
+    if(!value){optRequest({op:'weekly',enabled:false});return;}
+    askConfirm(ot('每周按本机规则检查新旧应用，仅执行停用或限制，不移除用户实例、不强停或暂停。限制可能影响通知。排除项始终跳过。开启吗？',
+      'Check weekly, including new apps? Only disable or restrict. Never remove, stop or suspend. Notifications may be delayed. Exclusions are respected.'),
+      function(){optRequest({op:'weekly',enabled:true});});
+  };
+  document.getElementById('optRows').onchange=function(e){
+    var p=e.target.getAttribute('data-opt-pick');if(!p)return;
+    if(e.target.checked)optPicked.add(p);else optPicked.delete(p);optActions();
+  };
+  document.getElementById('optRows').onclick=function(e){
+    if(e.target.id==='optApprove'){
+      if(!e.isTrusted||document.hidden||optBusy||e.target.disabled)return;
+      var button=e.target;button.disabled=true;
+      fetch('/api/requestapproval',{method:'POST'}).then(function(r){return r.json();}).then(function(r){
+        button.disabled=false;
+        if(r&&r.state==='ok'){if(rulesTab==='opt')optRequest({op:'scan'});return;}
+        toast(ot('授权后可重新体检。','Run the check again after approval.'));
+      }).catch(function(){button.disabled=false;toast(T('connFail'));});
+      return;
+    }
+    var p=e.target.getAttribute('data-opt-skip');if(!p)return;
+    optPicked.delete(p);optRequest({op:'ignore',pkg:p,value:(optState.ignored||[]).indexOf(p)<0});
+  };
+  optSummary();
+}
+
+
 var rulesTab = 'rules', permsData = null, permsBusy = false, permsCat = '';
 
 function setRulesTab(tab){
-  rulesTab = (tab === 'perms') ? 'perms' : 'rules';
+  rulesTab = tab==='opt' && HAS_BRIDGE ? 'opt' : (tab === 'perms') ? 'perms' : 'rules';
+  var optimizing=rulesTab==='opt';
+  document.getElementById('optPane').style.display=optimizing?'':'none';
+  document.getElementById('rulesInfo').hidden=optimizing;
+  if(optimizing){
+    document.getElementById('rulesCard').style.display='none';
+    optRequest({op:'state'});
+  }else clearTimeout(optTimer);
   var tabs = document.querySelectorAll('#rulesTabs [data-rtab]');
   for (var i = 0; i < tabs.length; i++){
     tabs[i].classList.toggle('on', tabs[i].getAttribute('data-rtab') === rulesTab);
@@ -3672,7 +3942,9 @@ function openRules(){
   loadRules(true);
 }
 function closeRules(){
+  clearTimeout(optTimer);
   document.getElementById('rules').classList.remove('show');
+  if(optDirty){optDirty=false;load(true,true);}
 }
 function openRuleFeedback(pkg, title, curLevel){
   var picked = (curLevel && SF_KEY[curLevel]) ? curLevel : '';
@@ -4012,7 +4284,7 @@ function openSafetyInfo(pkg, allowEx){
   /* 规则已手动更新过至少 1 次后，每 7 天静默检查 1 次；
      无论成功、已是最新还是网络失败，均立刻推进到下个 7 天周期，不重复重试打扰。 */
   setTimeout(function(){
-    if (!isSafeAutoOn() || safeBusy) return;
+    if (!isSafeAutoOn() || safeBusy || optBusy || (rulesTab==='opt'&&document.getElementById('rules').classList.contains('show'))) return;
     var WEEK = 7 * 24 * 3600 * 1000;
     loadSafetyStatus(function(st){
       if (!st || !st.ok || !st.downloaded) return;
@@ -4340,7 +4612,7 @@ function updateBattery(b){
       ? ' ' + healthName(b.health)
       : ' <span style="color:#a32d2d;font-weight:600">' + healthName(b.health) + '</span>';
   }
-  if (b.health_pct > 0) s += ' · ' + T('health') + '≈' + b.health_pct + '%';
+  if (b.health_pct > 0) s += ' · ' + T('health') + b.health_pct + '%';
   if (b.temp > 0) s += ' · ' + b.temp + T('temp');
   if (b.voltage_mv > 0 && b.watts !== undefined && b.watts !== null) {
     var absW = Math.abs(Number(b.watts));
@@ -4871,7 +5143,7 @@ function pollA11yThenPair(tries){
 /* ---------------- 列表缓存 ----------------
    App 被杀掉再进来时（换图标也会把进程带走），1 分钟内直接用上次的快照，
    不再自动重拉一次列表；手动点刷新永远重新拉。 */
-var CACHE_KEY='listCache713',CACHE_TTL=60000;
+var CACHE_KEY='listCache714',CACHE_TTL=60000;
 var listGeneration=0, statsBusy=false, statTimer=0, firstPaint=0, aotAt=0, uiGuard=0;
 function progressLabel(text){
   var el=document.getElementById('stat');if(el&&!busy)el.textContent=text;
@@ -5703,7 +5975,11 @@ function hintInjectBlocked(){
 function updateIdxHint(){
   var el = document.getElementById('idxHint');
   if (!el) return;
-  // 复用同一条引导横幅，绝不堆两条：优先索引引导，索引已完成/已关闭再按需提示下载完整应用识别规则
+  if(HAS_BRIDGE && optSeen===false && localStorage.getItem('optHintOff')!=='1'){
+    el.innerHTML=ot('还未进行系统体检，<b>去体检</b>','No system check yet. <b>Check now</b>')
+      +'<span class="hint-off">'+T('idxHintOff')+'</span>';
+    el.style.display='';bindIdxHint(el,'optHintOff',optOpen);return;
+  }
   var idxOff = localStorage.getItem('idxHintOff') === '1';
   if (!idxOff && !idxReady){
     el.innerHTML = T('idxHintNone') + '<span class="hint-off">' + T('idxHintOff') + '</span>';
@@ -7426,7 +7702,7 @@ setUpdState('current', curVer());
 
 /* 自动检查：默认关闭。开着也要距上次超过 24 小时才发请求，启动时不打扰 */
 setTimeout(function(){
-  if (localStorage.getItem(UPD_AUTO) !== '1') return;
+  if (localStorage.getItem(UPD_AUTO) !== '1' || optBusy || (rulesTab==='opt' && document.getElementById('rules').classList.contains('show'))) return;
   var last = parseInt(localStorage.getItem(UPD_LAST) || '0', 10);
   if (Date.now() - last < 24 * 3600 * 1000) return;
   checkUpdate(true);
@@ -7564,6 +7840,7 @@ window.__onBack = function(){
   return 'exit';
 };
 
+bindOpt();
 window.load = load;
 if (HAS_BRIDGE) loadSafetyStatus();
 load();

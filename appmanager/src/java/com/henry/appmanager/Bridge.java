@@ -5457,6 +5457,23 @@ public class Bridge {
         });
     }
 
+    private final ExecutorService optimizeExec=Executors.newSingleThreadExecutor();
+
+    @JavascriptInterface
+    public void optimize(final int id,final String arg){
+        final android.content.Context c=web.getContext().getApplicationContext();
+        optimizeExec.execute(new Runnable(){
+            @Override public void run(){
+                String json;
+                try{
+                    if(!FOREGROUND && (arg==null||!"summary".equals(new JSONObject(arg).optString("op"))))
+                        json=SystemOptimizer.error("inactive").toString();
+                    else json=SystemOptimizer.call(c,service,arg).toString();
+                }catch(Throwable t){json="{\"ok\":false,\"error\":\"failed\"}";}
+                replyNow(id,json);
+            }
+        });
+    }
     private final ExecutorService diagExec = Executors.newSingleThreadExecutor();
 
     private void dispatchDiag(final int id, final Task task) {
@@ -5958,6 +5975,7 @@ public class Bridge {
     }
 
     public void shutdown() {
+        optimizeExec.shutdown();
         meterResult.shutdownNow();
         worker.shutdownNow();
         heavy.shutdownNow();

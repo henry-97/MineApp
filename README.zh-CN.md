@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.3"><img alt="v7.1.3 APKs under 300 KiB" src="https://img.shields.io/badge/v7.1.3%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.4"><img alt="v7.1.4 APKs under 325 KiB" src="https://img.shields.io/badge/v7.1.4%20APKs-%3C325%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/"><b>官网与使用说明</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>下载 APK</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">视频教程</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>网盘仓库(所有版本&amp;档位明细库)</b></a>
 </p>
 
-[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.3/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.3/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.3/pkg-safety-v2.json.gz)
+[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.4/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.4/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.4/pkg-safety-v2.json.gz)
 
 > **Mine App（应用管理器）可以限制后台活动、归档闲置应用，支持 Android 7.0 及以上系统。** 经典版无需 Root 或 Shizuku。
 >
-> - **安装包小。** [v7.1.3](https://github.com/henry-97/MineApp/releases/tag/v7.1.3) 经典版为 **285.4 KiB**，多通道版为 **297.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
+> - **安装包小。** [v7.1.4](https://github.com/henry-97/MineApp/releases/tag/v7.1.4) 经典版为 **309.4 KiB**，多通道版为 **321.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
 > - **Android 11+ 无线配对。** 在性能调优页点开「重启自恢复 ADB」，可查看配对、权限和上次恢复结果。两个版本分别配对。
 > - **精准解限。** 只恢复本版可核实的修改。刷新列表不会重新施加后台限制。
+> - **[7.1.4](docs/RELEASE-7.1.4.md)** · 在「规则与权限 → 系统优化」中一键体检。156 条本地规则按包名识别推广、统计、诊断和运营商组件，并结合系统身份、共享 UID 和使用状态筛选建议。体检本身不会更改应用。
 > - **[7.1.3](docs/RELEASE-7.1.3.md)** · 修复部分已受限应用无法点击「解限」的问题。有原值记录时按记录还原。没有记录时，确认一次后只将明确受限的后台运行项恢复为设备报告的默认值。
 > - **[7.1.2](docs/RELEASE-7.1.2.md)** · 新增 iQOO Neo5（V2055A）适配，按 4400 mAh 整机等效容量识别双电芯。保留手动设置的设计容量。
 > - **[7.1.1](docs/RELEASE-7.1.1.md)** · 针对 iQOO Z8（V2314A）和 iQOO Neo9S Pro+（V2403A），分别判断学习容量和电池电压是否需要换算，改善部分固件读数偏低的问题。
@@ -100,7 +101,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | 依赖 Shizuku | **否 ✓** | 否 | 是 | 是 |
 | 自带 ADB 客户端 | **是（含纯 Java 无线配对） ✓** | — | 否（走 Shizuku） | 否（走 Shizuku） |
 | 需要常驻后台服务 | **仅通知栏 ✓** | 否 | 是（Shizuku 常驻） | 是（Shizuku 常驻） |
-| APK 体积 | **285.4 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
+| APK 体积 | **309.4 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
 | 批量冻结 / 解冻 | **支持** | — | 支持 | 支持 |
 | 桌面建标 + 自动回档 | **支持 ✓** | — | 部分支持 | 部分支持 |
 | 冻结后重启仍有效 | **是（支持重启自恢复通道） ✓** | 否 | 是 | 是 |
@@ -140,7 +141,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | **实时电池功率 & 耗电排行**（6.1–7.0.2） | 原生 `BatteryManager` 直读实时功率（0 shell，熄屏跳过零开销，7.0.2 新增跨厂商 `µA/mA` 物理自校准兼容 ColorOS/三星等内核），温度后常显 `充电 x.xW` / `x.xW`，通知栏精简为 `功率` / `充电`；电池详情弹窗支持 0.6 秒按需查看应用耗电排行及持久化手动电池设计容量校准 |
 | **功率估算与列表显示**（7.0.4–7.0.5） | 可按应用的估算功率（W）排序。默认排序下，「已归档」和「已限制」两组可分别展开。长应用名显示不全时，可在「设置 → 规则与权限」中关闭「展示标签」，安全检查仍然生效。 |
 | **AppOps 权限开关 & 调用时间轴**（6.1） | 列表行内点击「权限」可按需微调 5 项后台/唤醒开关并审计 6 项敏感权限近期记录；「规则与权限 → 权限」页签按需读取 `dumpsys appops` 生成全机调用/拦截时间轴（零后台监听） |
-| **跨系统四级自动升级归档（`L1 → L2 → L3 → L4`）**（6.7+） | 不写死任何系统/厂商版本号，按真实结果自动逐级升级：**L1** 全应用 `pm disable-user --user 0`（保留数据与 APK）；fail-closed 仅系统应用 **L2** `pm uninstall --user 0`；fail-closed 仅系统应用 **L3** 通过内嵌 `BinderUninstaller` + `app_process` 直调 Binder `IPackageManager.deletePackageVersioned`（绕过 HyperOS 4 等厂商 CLI 拦截，支持 `cmd package install-existing` 还原）；以及全应用无损兜底 **L4** `am force-stop` + `cmd package suspend --user 0`（「已暂停」徽章，一键 `unsuspend` 还原） |
+| **四级归档（L1 → L2 → L3 → L4）** | 体检确认后与列表手动归档采用同一顺序。L1 先停用。仅符合条件的出厂预装包可尝试 L2、L3，移除当前用户实例并请求保留数据。普通应用与装有更新的系统应用跳过这两级。L4 尝试停止和暂停应用。每周任务只尝试 L1 或限制后台。 |
 | **桌面建标 & 建标亮屏保活**（6.0–7.0.1） | 给归档应用在桌面建带小锁头的快捷方式，点开即解冻并启动；退回桌面或锁屏后默认 30 秒自动重新归档（支持 1 秒–6 小时）。7.0.1 在性能调优新增 **「建标亮屏保活」**（默认关闭）：开启后亮屏期间不倒计时、始终保活（零前台轮询、无障碍零事件），直到息屏后才通过非精确单次闹钟开始倒计时归档，提前亮屏即刻撤销 |
 | **息屏后清理内存**（7.0.1） | 性能调优页新增独立开关（默认关闭，支持 `1–180` 分钟自定义等待，`1/5/10/30` 分钟快捷预设，默认 5 分钟）。仅在息屏后登记一次不精确闹钟，提前亮屏立即撤销；执行安全 `am kill-all` 清理后台缓存，绝不强停音乐、导航、VPN、闹钟、推送及 MineApp 自身，也不拉起无线调试弹窗或打断 AOT 编译 |
 | **限制** | 核对包级权限、待机分组和电池豁免，分别显示部分生效、待核实和设置冲突。 |
@@ -247,8 +248,8 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.1.3.apk` | 支持无线或本地 ADB，**285.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
-| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.1.3-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**297.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
+| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.1.4.apk` | 支持无线或本地 ADB，**309.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
+| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.1.4-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**321.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。
@@ -516,6 +517,7 @@ MineApp/
 - 归档应用后，**桌面图标会直接消失**（实测 MIUI / HyperOS 不显示「变灰」的禁用态）。
   这是系统行为，不是被卸载 —— 在 App 里点「还原」就会回到桌面原来的位置。
 
+- **7.1.4 系统优化**。只有「可管」和「进阶」档位可以进入体检归档名单。「谨慎」与「红线」最多建议手动限制后台，每周任务跳过这两档。档位未确认或涉及关键系统功能时保留。执行前会重新核对。每周自动体检与优化默认关闭。启用后仅按本机已保存的规则执行停用或限制，跳过排除项，不自动移除用户实例、强停或暂停。体检过程不上传应用列表，不下载规则。
 - **7.1.3 的后台限制**。修复部分已受限应用无法点击「解限」的问题。有原值记录时按记录还原。没有记录时，确认一次后只将明确受限的后台运行项恢复为设备报告的默认值。
 
 - **公共网络下别乱点「允许 USB 调试」**：`adb tcpip 5555` 会让 adbd 监听所有网卡，
@@ -579,9 +581,7 @@ adb shell 'P=<包名>; pm enable $P; cmd package install-existing $P; cmd packag
 > 本 App 靠 `appops query-op` 一条命令查出所有被限制的应用。
 > 只解冻不清标记的话，应用会一直留在「一键解除」的名单里。
 >
-> **还原为什么两条都跑**：`pm disable-user` 直接禁用，用 `pm enable` 还原；
-> 系统应用不允许禁用时会退回 `pm uninstall --user 0` 只移除当前用户（APK 仍在系统分区），
-> 这种只能用 `cmd package install-existing`。两条一起跑覆盖两种情况。
+> **如何还原**　Mine App 按实际状态恢复用户实例、重新启用或解除暂停。优先在原操作版本中点「还原」，便于恢复已记录的省电白名单。部分设置或权限仍可能变化。
 
 **一键还原所有归档**：
 

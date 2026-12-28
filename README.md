@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.3"><img alt="v7.1.3 APKs under 300 KiB" src="https://img.shields.io/badge/v7.1.3%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.4"><img alt="v7.1.4 APKs under 325 KiB" src="https://img.shields.io/badge/v7.1.4%20APKs-%3C325%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">Video guide (Chinese)</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>Quark Drive (all versions &amp; risk library)</b></a>
 </p>
 
-[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.3/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.3/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.3/pkg-safety-v2.json.gz)
+[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.4/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.4/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.4/pkg-safety-v2.json.gz)
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Small downloads.** In [v7.1.3](https://github.com/henry-97/MineApp/releases/tag/v7.1.3), Classic is **285.4 KiB** and Multi-Channel is **297.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
+> - **Small downloads.** In [v7.1.4](https://github.com/henry-97/MineApp/releases/tag/v7.1.4), Classic is **309.4 KiB** and Multi-Channel is **321.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
 > - **Wireless pairing on Android 11+.** Expand **Auto-recover ADB on reboot** in Performance Tuning to review pairing, permissions and the last recovery. Pair each edition separately.
 > - **Safer restrictions.** Unrestrict restores only verified changes. A refresh never reapplies a background restriction.
+> - **[7.1.4](docs/RELEASE-7.1.4.md)** · Open Rules & Perms → Optimize to check your device. The check uses 156 local rules and considers system roles, shared UIDs and activity. Scanning alone changes nothing.
 > - **[7.1.3](docs/RELEASE-7.1.3.md)** · Unrestrict is now available for apps with detected background limits even without a saved baseline. After confirmation, Mine App restores saved values where available and otherwise resets only confirmed background blocks to device-reported defaults.
 > - **[7.1.2](docs/RELEASE-7.1.2.md)** · Added iQOO Neo5 (V2055A) support using its 4400 mAh equivalent design capacity. A manual design value still takes priority.
 > - **[7.1.1](docs/RELEASE-7.1.1.md)** · Mine App now checks learned capacity and battery voltage separately on iQOO Z8 (V2314A) and iQOO Neo9S Pro+ (V2403A) to address low readings on some firmware versions.
@@ -102,7 +103,7 @@ The refresh button updates the list and shows separate timings for the list and 
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **285.4 KiB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **309.4 KiB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -144,7 +145,7 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 | **Live battery power & drain ranking** (6.1–7.0.2) | Native `BatteryManager` live power readout (0 shell, skipped when screen is off, with 7.0.2 physics-based `µA/mA` auto-calibration for ColorOS/Oplus/Samsung HALs) shown beside temperature and in the notification (`Power / Chg / Full`); Battery details modal adds a ~0.6 s on-demand per-app power drain ranking and persistent custom design-capacity calibration |
 | **Power estimates and list controls** (7.0.4–7.0.5) | Sort running apps by estimated power in watts. In the default view, expand archived and restricted groups separately. Turn off **Show tags** in Settings → Rules & Perms to make room for long app names. Safety checks stay active. |
 | **AppOps controls & activity timeline** (6.1) | Tap inline **Perms** to toggle 5 background/wake ops and audit recent sensitive access; the **Rules & Perms → Perms** tab reads `dumpsys appops` on demand (~0.6 s, zero background cost) for a newest-first device-wide access/block timeline |
-| **4-tier automatic escalation Archive (`L1 → L2 → L3 → L4`)** (6.7+) | OS-agnostic, outcome-driven escalation without hardcoding ROMs: **L1** `pm disable-user --user 0` (all apps, keeps APK & data); fail-closed system-only **L2** `pm uninstall --user 0`; fail-closed system-only **L3** direct Binder `IPackageManager.deletePackageVersioned` via bundled `BinderUninstaller` + `app_process` (bypasses OEM CLI blocks such as HyperOS 4 on ADB/Shizuku, restorable via `cmd package install-existing`); and **L4** universal non-destructive fallback `am force-stop` + `cmd package suspend --user 0` (`Suspended` badge, one-tap `unsuspend` restore) |
+| **Four archive tiers (L1 → L2 → L3 → L4)** | A confirmed check uses the same order as manual selection. L1 tries disabling. Only eligible factory preloads can proceed to L2 and L3, which remove the current user instance and request data retention. User apps and updated preloads skip those tiers. L4 tries stopping and suspending the app. Weekly jobs only attempt L1 or background limits. |
 | **Archive Shortcut & Pin screen-on keep-alive** (6.0–7.0.1) | Pin a lock-badged shortcut for any archived app on your home screen; tap to thaw & launch; auto re-archives after leaving/locking (30 s default, configurable 1 s–6 h). Enable opt-in **Pin screen-on keep-alive** (7.0.1) under Performance Tuning to keep shortcut-launched apps awake while the screen is on (zero foreground polling / `MODE_IDLE`), starting the countdown only after screen off via inexact `AlarmManager.setAndAllowWhileIdle` and cancelling on early wake |
 | **Clean memory after screen off** (7.0.1) | Opt-in switch under Performance Tuning (OFF by default, customizable `1–180` min delay, presets `1m/5m/10m/30m`, default `5m`). Schedules one inexact alarm on screen off, cancels immediately on early wake, fires at most once per screen-off session via safe `am kill-all` (never kills music, navigation, VPN, alarms, push, or MineApp itself; never opens wireless-ADB prompts or interrupts AOT) |
 | **Restrict** | Checks package policies, standby bucket and battery exemptions. Partial results and conflicts are shown separately. |
@@ -255,8 +256,8 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.1.3.apk` | Wireless or local ADB, **285.4 KiB** | Most users, including those without root or Shizuku |
-| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.1.3-multi.apk` | All Classic features plus optional Shizuku and root support, **297.4 KiB** | Users who already use Shizuku or root |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.1.4.apk` | Wireless or local ADB, **309.4 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.1.4-multi.apk` | All Classic features plus optional Shizuku and root support, **321.4 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).
@@ -531,6 +532,7 @@ Attribution:
   greyed-out disabled state). That's system behaviour, not an uninstall — tap "Restore" in the
   app and it returns to its original spot.
 
+- **System optimization in 7.1.4.** Only Safe and Advanced apps qualify for archiving in a check. Higher-risk apps can receive at most a manual background limit. Weekly checks skip both higher tiers. Unrated and essential components are preserved. Eligibility is verified again before applying changes. Weekly checks and optimization are off by default. When enabled, they only disable or restrict eligible apps and respect exclusions. They never remove, force-stop or suspend apps. Checks use saved rules without uploading the app list or downloading rules.
 - **Background restrictions in 7.1.3.** Unrestrict is now available for apps with detected background limits even without a saved baseline. After confirmation, Mine App restores saved values where available and otherwise resets only confirmed background blocks to device-reported defaults.
 
 - **Never approve an unexpected "Allow USB debugging?" dialog on a public network.**
@@ -597,10 +599,7 @@ adb shell 'P=<package>; pm enable $P; cmd package install-existing $P; cmd packa
 > list every restricted package in one command. Unfreezing without clearing the marker leaves the app
 > listed under "lift every restriction" forever.
 >
-> **Why restoring tries both**: `pm disable-user` disables the app outright, undone with `pm enable`;
-> when the ROM refuses to disable a system app it falls back to `pm uninstall --user 0`, which only
-> removes it for the current user (the APK stays in the system partition) — that one is restored with
-> `cmd package install-existing`. Running both covers either case.
+> **How to restore**　Mine App checks the current state and restores the user instance, enables the app or lifts suspension as needed. Use Restore in the same edition so Mine App can also recover recorded battery exemptions. Some permissions or settings may change.
 
 **Restore every archived app**:
 

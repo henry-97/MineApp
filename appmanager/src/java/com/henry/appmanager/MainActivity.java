@@ -90,7 +90,45 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        final boolean guest=SystemOptimizer.inAndVm();
+        Intent entry=getIntent();
+        // Launcher aliases cannot set FLAG_ACTIVITY_NO_ANIMATION. Do not draw
+        // the first guest window. Re-enter explicitly once, without forwarding
+        // external data, extras or URI grants. Never redirect a restored task.
+        boolean redirect=guest && savedInstanceState==null && entry!=null
+            && Intent.ACTION_MAIN.equals(entry.getAction())
+            && entry.hasCategory(Intent.CATEGORY_LAUNCHER)
+            && (entry.getFlags()&Intent.FLAG_ACTIVITY_NO_ANIMATION)==0;
+        if(redirect)setTheme(android.R.style.Theme_NoDisplay);
         super.onCreate(savedInstanceState);
+        if(redirect){
+            Intent direct=new Intent(this,MainActivity.class);
+            direct.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            startActivity(direct,android.app.ActivityOptions.makeCustomAnimation(this,0,0).toBundle());
+            finish();
+            overridePendingTransition(0,0);
+            return;
+        }
+        SystemOptimizeJob.reconcile(getApplicationContext());
+        if(guest){
+            // Keep the guest window in software mode. Its virtual Vulkan backend
+            // may crash the whole guest before the first interactive frame.
+            getWindow().setWindowAnimations(0);
+            if(android.os.Build.VERSION.SDK_INT>=34){
+                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN,0,0);
+                overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE,0,0);
+            }else overridePendingTransition(0,0);
+            service=AdbService.shared(this,new AdbClient.Log(){public void line(String ignored){}});
+            new AndVmCheck(this,service).show();
+            return;
+        }
+        int hw=android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
+        getWindow().setFlags(hw,hw);
+        openFullInterface();
+    }
+
+    void openFullInterface(){
+        if(web!=null||isFinishing()||isDestroyed())return;
 
         // 每次更新安装新版本后首次启动（在创建 WebView 之前）自动清理缓存，
         // 顺带回收历史上分享拆分包（shared_splits.apks）或残留安装包占用的空间，不影响偏好/密钥/localStorage。
