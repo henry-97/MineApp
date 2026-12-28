@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.4"><img alt="v7.1.4 APKs under 325 KiB" src="https://img.shields.io/badge/v7.1.4%20APKs-%3C325%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.5"><img alt="v7.1.5 APKs under 325 KiB" src="https://img.shields.io/badge/v7.1.5%20APKs-%3C325%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/"><b>官网与使用说明</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>下载 APK</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">视频教程</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>网盘仓库(所有版本&amp;档位明细库)</b></a>
 </p>
 
-[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.4/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.4/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.4/pkg-safety-v2.json.gz)
+[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.5/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.5/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.5/pkg-safety-v2.json.gz)
 
 > **Mine App（应用管理器）可以限制后台活动、归档闲置应用，支持 Android 7.0 及以上系统。** 经典版无需 Root 或 Shizuku。
 >
-> - **安装包小。** [v7.1.4](https://github.com/henry-97/MineApp/releases/tag/v7.1.4) 经典版为 **309.4 KiB**，多通道版为 **321.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
+> - **安装包小。** [v7.1.5](https://github.com/henry-97/MineApp/releases/tag/v7.1.5) 经典版为 **309.4 KiB**，多通道版为 **321.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
 > - **Android 11+ 无线配对。** 在性能调优页点开「重启自恢复 ADB」，可查看配对、权限和上次恢复结果。两个版本分别配对。
 > - **精准解限。** 只恢复本版可核实的修改。刷新列表不会重新施加后台限制。
+> - **[7.1.5](docs/RELEASE-7.1.5.md)** · 系统体检优先复用首页最近核实的已安装应用清单，减少重复查询。清单过期后，体检会通过当前管理通道重新读取。
 > - **[7.1.4](docs/RELEASE-7.1.4.md)** · 在「规则与权限 → 系统优化」中一键体检。156 条本地规则按包名识别推广、统计、诊断和运营商组件，并结合系统身份、共享 UID 和使用状态筛选建议。体检本身不会更改应用。
 > - **[7.1.3](docs/RELEASE-7.1.3.md)** · 修复部分已受限应用无法点击「解限」的问题。有原值记录时按记录还原。没有记录时，确认一次后只将明确受限的后台运行项恢复为设备报告的默认值。
 > - **[7.1.2](docs/RELEASE-7.1.2.md)** · 新增 iQOO Neo5（V2055A）适配，按 4400 mAh 整机等效容量识别双电芯。保留手动设置的设计容量。
@@ -248,8 +249,8 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.1.4.apk` | 支持无线或本地 ADB，**309.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
-| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.1.4-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**321.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
+| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.1.5.apk` | 支持无线或本地 ADB，**309.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
+| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.1.5-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**321.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。
@@ -517,6 +518,7 @@ MineApp/
 - 归档应用后，**桌面图标会直接消失**（实测 MIUI / HyperOS 不显示「变灰」的禁用态）。
   这是系统行为，不是被卸载 —— 在 App 里点「还原」就会回到桌面原来的位置。
 
+- **7.1.5 应用清单**。系统返回的列表有遗漏时，体检会按本机规则自动补查。补齐后不再提示。确实无法核实的项目会跳过，并在报告底部显示数量。
 - **7.1.4 系统优化**。只有「可管」和「进阶」档位可以进入体检归档名单。「谨慎」与「红线」最多建议手动限制后台，每周任务跳过这两档。档位未确认或涉及关键系统功能时保留。执行前会重新核对。每周自动体检与优化默认关闭。启用后仅按本机已保存的规则执行停用或限制，跳过排除项，不自动移除用户实例、强停或暂停。体检过程不上传应用列表，不下载规则。
 - **7.1.3 的后台限制**。修复部分已受限应用无法点击「解限」的问题。有原值记录时按记录还原。没有记录时，确认一次后只将明确受限的后台运行项恢复为设备报告的默认值。
 

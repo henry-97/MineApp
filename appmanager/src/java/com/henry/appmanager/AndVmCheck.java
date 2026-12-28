@@ -16,7 +16,7 @@ final class AndVmCheck {
     private final boolean night;
     private final int ink,muted,accent,card;
     private LinearLayout content,report;
-    private Button scan,approve,full;
+    private Button scan,approve,full,info;
     private TextView status;
     private boolean busy,closed;
     AndVmCheck(MainActivity activity,AdbService adb){
@@ -58,6 +58,13 @@ final class AndVmCheck {
         scan=button(t("一键体检","Run check"),true,new View.OnClickListener(){public void onClick(View v){check(false);}});
         approve=button(t("请求 ADB 授权","Request ADB approval"),false,new View.OnClickListener(){public void onClick(View v){check(true);}});
         approve.setVisibility(View.GONE);
+        info=button(t("应用信息","App info"),false,new View.OnClickListener(){public void onClick(View v){
+            if(busy||closed)return;
+            try{a.startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package",a.getPackageName(),null)));}
+            catch(android.content.ActivityNotFoundException ignored){status.setText(t("请在系统设置中检查权限。","Check permissions in Settings."));}
+        }});
+        info.setVisibility(View.GONE);
         status=line(content,t("使用本机规则，体检数据仅保存在本机。","Uses local rules. Results stay on this device."),14,muted,false);
         report=new LinearLayout(a);report.setOrientation(LinearLayout.VERTICAL);add(content,report,0);
         full=button(t("进入完整界面","Open full interface"),false,new View.OnClickListener(){public void onClick(View v){
@@ -73,6 +80,7 @@ final class AndVmCheck {
         if(closed||busy||!a.hasWindowFocus())return;
         final long tap=android.os.SystemClock.elapsedRealtime();
         busy=true;scan.setEnabled(false);approve.setEnabled(false);full.setEnabled(false);
+        info.setVisibility(View.GONE);
         report.removeAllViews();
         status.setText(ask?t("请在系统提示中确认本次请求。","Review the Android prompt."):t("正在体检…","Checking…"));
         new Thread(new Runnable(){public void run(){
@@ -139,7 +147,12 @@ final class AndVmCheck {
         String issue=r.optString("issue");
         approve.setVisibility("auth".equals(issue)?View.VISIBLE:View.GONE);
         String msg=t("命中 ","Matched ")+items.length()+t("  ·  建议归档 ","  ·  Archive ")+archives+t("  ·  限制 ","  ·  Limit ")+limits;
-        if(r.optBoolean("limited"))msg+=t("\n应用列表受限，已按规则逐包查询。","\nLimited app list. Checked known IDs individually.");
+        if(r.optBoolean("noList")){
+            info.setVisibility(View.VISIBLE);
+            msg+=t("\n无法读取应用列表，请检查权限后重新体检。","\nCheck app list permissions and try again.");
+        }else if(r.optInt("unresolved")>0){
+            msg+=t("\n有 "+r.optInt("unresolved")+" 项无法核实，已跳过。","\nSkipped "+r.optInt("unresolved")+" unverified checks.");
+        }
         if("auth".equals(issue))msg+=t("\n本机 ADB 等待授权。","\nLocal ADB needs approval.");
         else if("target".equals(issue))msg+=t("\n通道目标与容器不符，已停止。","\nWrong target. Check stopped.");
         else if("port".equals(issue))msg+=t("\n容器内端口未连接，请先建立本机转发。","\nSet up a local bridge to this guest.");

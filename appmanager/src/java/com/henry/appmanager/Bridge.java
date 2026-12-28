@@ -3858,6 +3858,7 @@ public class Bridge {
             if (!isMulti() && ("root".equals(c) || "shizuku".equals(c))) c = "adb";
             web.getContext().getSharedPreferences("app", 0)
                     .edit().putString("execChannel", c).commit();
+            service.invalidatePackage(null);
             syncChannel();          // 立即生效，不用重启 App
             o.put("ok", true);
             o.put("chan", c);

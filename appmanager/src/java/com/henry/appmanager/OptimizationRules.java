@@ -6,7 +6,7 @@ import java.util.Collections;
 
 /** Local, exact package IDs only. A generic "manageable" label never creates an action. */
 final class OptimizationRules {
-    static final int VERSION=7;
+    static final int VERSION=8;
     static final class Rule {
         final String group,action;
         Rule(String g,String a){group=g;action=a;}

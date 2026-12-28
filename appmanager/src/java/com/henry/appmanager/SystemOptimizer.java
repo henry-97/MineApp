@@ -138,12 +138,12 @@ final class SystemOptimizer {
         return set;
     }
 
-    private String evaluate(JSONObject row,Set<String> protectedSet)throws Exception{
+    private String evaluate(JSONObject row,Set<String> protectedSet,PackageInfo pi)throws Exception{
         String p=row.getString("pkg");
         OptimizationRules.Rule rule=OptimizationRules.RULES.get(p);
         if(rule==null)return "protected";
         if(db.getStringSet("ignore",Collections.<String>emptySet()).contains(p))return "ignored";
-        PackageInfo pi=pm.getPackageInfo(p,PackageManager.GET_SERVICES|PackageManager.GET_RECEIVERS|PackageManager.GET_PERMISSIONS);
+        if(pi==null)pi=details(p);
         ApplicationInfo ai=pi.applicationInfo;
         if(ai==null||!p.equals(ai.packageName)||(ai.flags&ApplicationInfo.FLAG_INSTALLED)==0)return "unknown";
         if(!ai.enabled)return "archived";
@@ -190,13 +190,7 @@ final class SystemOptimizer {
         if(offline)return "offline";
         RestrictionPolicy.Sample t;
         try{
-            if(!checkedTarget && inAndVm()){
-                String idCheck=service.policyRead("getprop ro.product.device; test -d /system/framework/andvm-boot && echo ANDVM");
-                if(idCheck==null||!idCheck.replace("\r","").trim().equals(Build.DEVICE+"\nANDVM")){
-                    offline=true;channelIssue="target";return "offline";
-                }
-                checkedTarget=true;
-            }
+            if(!targetOK())return "offline";
             t=policy.readOne(p);
         }catch(Exception ex){
             offline=true;
@@ -222,53 +216,96 @@ final class SystemOptimizer {
         try{return new java.io.File("/system/framework/andvm-boot").isDirectory();}
         catch(SecurityException ignored){return false;}
     }
-    private String assess(JSONObject row,Set<String> protectedSet){
-        try{return evaluate(row,protectedSet);}catch(Exception ex){return "unknown";}
+    private PackageInfo details(String p)throws PackageManager.NameNotFoundException{
+        return pm.getPackageInfo(p,PackageManager.GET_SERVICES|PackageManager.GET_RECEIVERS|PackageManager.GET_PERMISSIONS);
+    }
+    private String assess(JSONObject row,Set<String> protectedSet,PackageInfo pi){
+        try{return evaluate(row,protectedSet,pi);}catch(Exception ex){return "unknown";}
+    }
+    private boolean targetOK()throws Exception{
+        if(!checkedTarget && inAndVm()){
+            String idCheck=service.policyRead("getprop ro.product.device; test -d /system/framework/andvm-boot && echo ANDVM");
+            if(idCheck==null||!idCheck.replace("\r","").trim().equals(Build.DEVICE+"\nANDVM")){
+                offline=true;channelIssue="target";return false;
+            }
+            checkedTarget=true;
+        }
+        return true;
     }
     private JSONObject scan()throws Exception{
         PkgSafety.ensureLoaded(ctx);
         Set<String> keep=protectedNow();
         JSONArray rows=new JSONArray();
-        HashMap<String,ApplicationInfo> byName=new HashMap<>();
+        long t0=SystemClock.elapsedRealtime();
+        Set<String> active=null;
+        String source="local";
+        Exception failure=null;
         try{
-            List<ApplicationInfo> apps=pm.getInstalledApplications(0);
-            if(apps!=null)for(ApplicationInfo ai:apps)if(ai!=null)byName.put(ai.packageName,ai);
-        }catch(SecurityException denied){/* Exact public package queries below can still work. */}
-        int listed=byName.size();
-        boolean limited=listed<=1;
+            if(targetOK()){
+                active=service.installedForCheck(scheduled);
+                source=service.fromHome(active)?"home":"channel";
+            }
+        }catch(Exception e){failure=e;}
+        Set<String> names=active==null?new HashSet<>():active;
+        if(active==null){
+            try{
+                List<ApplicationInfo> apps=pm.getInstalledApplications(0);
+                if(apps!=null)for(ApplicationInfo ai:apps)
+                    if(ai!=null&&ai.packageName!=null&&(ai.flags&ApplicationInfo.FLAG_INSTALLED)!=0)
+                        names.add(ai.packageName);
+            }catch(RuntimeException ignored){/* Fall back to exact package queries. */}
+        }
+        PackageInventory.Coverage coverage=new PackageInventory.Coverage(active!=null,names);
+        long listMs=SystemClock.elapsedRealtime()-t0;
         for(Map.Entry<String,OptimizationRules.Rule> entry:OptimizationRules.RULES.entrySet()){
             if(cancelled())break;
             String p=entry.getKey();
-            ApplicationInfo ai=byName.get(p);
-            // OEM list access may return only ourselves even with QUERY_ALL_PACKAGES.
-            // Query only bundled exact IDs and verify the actual installed identity.
-            if(ai==null){
-                try{
-                    ai=pm.getPackageInfo(p,0).applicationInfo;
-                    if(ai==null || !p.equals(ai.packageName) || (ai.flags&ApplicationInfo.FLAG_INSTALLED)==0)continue;
-                    byName.put(p,ai);
-                    limited=true;
-                }catch(PackageManager.NameNotFoundException absent){continue;}
-                catch(SecurityException denied){limited=true;continue;}
+            if(!coverage.query(p))continue;
+            // Package names alone never authorize an action. Read live identity even on cache hits.
+            PackageInfo info=null;
+            boolean denied=false;
+            try{info=details(p);}
+            catch(PackageManager.NameNotFoundException absent){/* Not installed or hidden. */}
+            catch(RuntimeException error){denied=true;}
+            ApplicationInfo ai=info==null?null:info.applicationInfo;
+            if(ai==null||!p.equals(ai.packageName)||(ai.flags&ApplicationInfo.FLAG_INSTALLED)==0){
+                coverage.unavailable(p,denied);
+                if(!names.contains(p))continue;
+                ai=null;
             }
             String label=p;
-            try{label=ai.loadLabel(pm).toString();}catch(Exception ignored){}
+            if(ai!=null){
+                coverage.found(p);
+                try{label=ai.loadLabel(pm).toString();}catch(Exception ignored){}
+            }
             if(label.length()>72)label=label.substring(0,72);
             JSONObject row=new JSONObject().put("pkg",p).put("name",label).put("group",entry.getValue().group)
                 .put("action",entry.getValue().action);
-            row.put("state",assess(row,keep));
+            row.put("state",ai==null?"unknown":assess(row,keep,info));
             rows.put(row);
         }
+        boolean empty=coverage.empty();
+        if((empty||coverage.missing>0)&&failure!=null&&!offline){
+            offline=true;
+            channelIssue=failure instanceof AdbClient.AuthPendingException?"auth":
+                failure instanceof java.net.ConnectException?"port":"read";
+        }
+        boolean limited=empty||coverage.missing>0;
+        android.util.Log.i("MineInventory","source="+source+" installed="+coverage.names.size()+
+            " matched="+rows.length()+" repaired="+coverage.recovered+" unresolved="+coverage.missing+
+            " limited="+limited+" listMs="+listMs+" scanMs="+(SystemClock.elapsedRealtime()-t0));
         return new JSONObject().put("token",UUID.randomUUID().toString()).put("at",System.currentTimeMillis())
-            .put("auto",scheduled).put("version",OptimizationRules.VERSION).put("total",byName.size())
-            .put("limited",limited).put("listed",listed).put("matched",rows.length())
+            .put("auto",scheduled).put("version",OptimizationRules.VERSION).put("total",coverage.names.size())
+            .put("limited",limited).put("listed",coverage.listed).put("matched",rows.length())
+            .put("matchedOnly",coverage.partialCount()).put("noList",empty).put("unresolved",coverage.missing)
+            .put("source",source).put("listMs",listMs)
             .put("rows",rows).put("offline",offline).put("andvm",inAndVm()).put("issue",channelIssue);
     }
     private String execute(JSONObject row,Set<String> keep)throws Exception{
         String p=row.getString("pkg"),action=row.getString("action");
         if(!row.has("id")||action.isEmpty()||!action.equals(OptimizationRules.actionFor(
                 OptimizationRules.RULES.get(p),row.optString("grade"),scheduled)))return "changed";
-        String reason=assess(row,keep);
+        String reason=assess(row,keep,null);
         if(!"ready".equals(reason))return reason;
         if(cancelled())return "cancelled";
         if(!row.optString("grade").equals(PkgSafety.optimizerLevel(ctx,p)))return "changed";
@@ -343,7 +380,7 @@ final class SystemOptimizer {
             }
             if(offline)report.put("offline",true).put("issue",channelIssue);
             SharedPreferences.Editor editor=db.edit().putString(LAST,report.toString());
-            if(!report.optBoolean("offline"))editor.putBoolean("seen",true);
+            if(!report.optBoolean("offline")&&!report.optBoolean("noList"))editor.putBoolean("seen",true);
             if(scheduled)editor.putLong(AUTO,report.optLong("at")).putInt("autoDone",done);
             return editor.commit()?null:"storage";
         }finally{service.endOptimization();}

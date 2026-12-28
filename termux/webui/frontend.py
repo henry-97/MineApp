@@ -3678,8 +3678,7 @@ function renderOpt(){
   });
   var a=groups.archive.length,r=groups.restrict.length;
   var h='<div class="opt-report"><b>'+ot('体检报告','Report')+'</b><span>'+ot(rep.auto?'每周自动':'手动',rep.auto?'Weekly':'Manual')+'　'+optTime(rep.at)+'</span></div>'
-   +'<div class="opt-stats">'+[[rep.limited?ot('命中规则','Matched'):ot('扫描','Checked'),rep.limited?rep.matched:rep.total],[ot('建议归档','Archive'),a],[ot('建议限制','Restrict'),r],[ot('已完成','Applied'),done]].map(function(v){return '<div><strong>'+Number(v[1])+'</strong><small>'+v[0]+'</small></div>';}).join('')+'</div>';
-  if(rep.limited)h+='<p class="opt-note">'+ot('应用列表不完整，已按本机规则逐项查询。仅显示可核实的组件。','The app list is incomplete. Only components found using local rules are shown.')+'</p>';
+   +'<div class="opt-stats">'+[[rep.matchedOnly?ot('命中规则','Matched'):ot('扫描','Checked'),rep.matchedOnly?rep.matched:rep.total],[ot('建议归档','Archive'),a],[ot('建议限制','Restrict'),r],[ot('已完成','Applied'),done]].map(function(v){return '<div><strong>'+Number(v[1])+'</strong><small>'+v[0]+'</small></div>';}).join('')+'</div>';
   if(rep.offline){
     var issue=rep.issue==='auth'?ot('本机 ADB 尚未授权。仅确认自己发起的系统提示。','Local ADB needs approval. Only approve your own request.'):
       rep.issue==='target'?ot('通道连接的系统与当前容器不符，已停止。','Wrong system connected. Check stopped.'):
@@ -3718,6 +3717,12 @@ function renderOpt(){
   section('archive',ot('建议归档','Archive'));section('restrict',ot('建议限制后台','Limit background activity'));
   section('offline',ot('暂未判断','Not assessed'));
   section('other',ot('已处理和已保护','Processed and protected'));
+  if(rep.noList){
+    h+='<p class="opt-note">'+ot('无法读取应用列表。请在应用信息中检查权限，然后重新体检。','Cannot read the app list. Check permissions in App info and try again.')+'</p>';
+    h+='<button type="button" class="opt-link" id="optAppInfo">'+ot('应用信息','App info')+'</button>';
+  }else if(rep.unresolved>0){
+    h+='<p class="opt-note">'+ot('有 '+Number(rep.unresolved)+' 项无法核实，已跳过。',Number(rep.unresolved)+' checks could not be verified and were skipped.')+'</p>';
+  }
   body.innerHTML=h;optActions();
 }
 function optRequest(data){
@@ -3778,6 +3783,10 @@ function bindOpt(){
     if(e.target.checked)optPicked.add(p);else optPicked.delete(p);optActions();
   };
   document.getElementById('optRows').onclick=function(e){
+    if(e.target.id==='optAppInfo'){
+      if(e.isTrusted&&!document.hidden&&!optBusy)fetch('/api/appinfo',{method:'POST'}).catch(function(){toast(T('connFail'));});
+      return;
+    }
     if(e.target.id==='optApprove'){
       if(!e.isTrusted||document.hidden||optBusy||e.target.disabled)return;
       var button=e.target;button.disabled=true;

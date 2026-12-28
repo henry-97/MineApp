@@ -257,7 +257,7 @@ public class AdbService {
         optimizerChannel.set(c.getSharedPreferences("app",0).getString("execChannel","adb"));
     }
     void endOptimization(){optimizerChannel.remove();}
-    void optimizerChanged(){countsAt=0;}
+    void optimizerChanged(){inventory.clear();countsAt=0;}
     private String localCommand(String cmd,int timeout)throws Exception{
         String channel=optimizerChannel.get();
         if(channel==null||!channel.equals(appCtx.getSharedPreferences("app",0).getString("execChannel","adb")))
@@ -1182,6 +1182,7 @@ public class AdbService {
     }
 
     private void drop() {
+        inventory.clear();
         if (conn != null) {
             conn.close();
             conn = null;
@@ -3825,32 +3826,59 @@ public class AdbService {
         return m;
     }
 
-    /** One transport, four independent count/size/exit validations. Old path remains the fallback. */
-    private List<Set<String>> packageGroups() throws Exception {
-        StringBuilder batch=new StringBuilder();
-        for(String opt:new String[]{"","-u","-s -u","-d"}){
-            batch.append("echo @GROUP; x=$(pm list packages ").append(opt)
+    private final PackageInventory inventory=new PackageInventory();
+    private String inventoryRoute(){
+        return appCtx.getSharedPreferences("app",0).getString("execChannel","adb")+"/"+tlsMode+"/"+port;
+    }
+    private static String groupCommand(String opt){
+            return new StringBuilder().append("echo @GROUP; x=$(pm list packages ").append(opt)
               .append(" --user 0 2>/dev/null); rc=$?; n=0; b=0; ")
               .append("if [ -n \"$x\" ]; then printf '%s\\n' \"$x\"; n=$(printf '%s\\n' \"$x\" | grep -c '^package:'); b=$((${#x}+1)); fi; ")
-              .append("echo ").append(PKG_SNAPSHOT_SENTINEL).append("$rc,$n,$b; ");
-        }
+              .append("echo ").append(PKG_SNAPSHOT_SENTINEL).append("$rc,$n,$b; ").toString();
+    }
+    private static Set<String> checkedGroup(String text,boolean allowEmpty)throws IOException{
+        PkgSnapshotParse p=parsePkgSnapshot(text);
+        if(!p.ended||p.exitCode!=0||p.packages.size()!=p.expectedRows||
+                p.bodyBytes!=p.expectedBytes||(!allowEmpty&&p.expectedRows<PKG_SNAPSHOT_MIN_ROWS))
+            throw new IOException("Incomplete package list");
+        return p.packages;
+    }
+    // Optimizer reads only installed packages, never the -u restore catalog.
+    Set<String> installedForCheck(boolean force)throws Exception{
+        if(optimizerChannel.get()==null)throw new IOException("No local channel");
+        String key=inventoryRoute();
+        Set<String> cached=force?null:inventory.recent(key,clock());
+        if(cached!=null)return cached;
+        String raw=policyRead(groupCommand("")+"echo @COMPLETE").replace("\r","").trim();
+        if(!raw.startsWith("@GROUP\n")||!raw.endsWith("@COMPLETE")||!key.equals(inventoryRoute()))
+            throw new IOException("Package query interrupted");
+        Set<String> active=checkedGroup(raw,false);
+        if(!PackageInventory.usable(active,appCtx.getPackageName()))throw new IOException("Incomplete user list");
+        // Distinguish a fresh read from the immutable home copy for aggregate diagnostics.
+        return active;
+    }
+    boolean fromHome(Set<String> names){return names!=null&&inventory.recent(inventoryRoute(),clock())==names;}
+
+    /** One transport, four independent count/size/exit validations. Old path remains the fallback. */
+    private List<Set<String>> packageGroups() throws Exception {
+        long start=inventory.generation();
+        String route=inventoryRoute();
+        StringBuilder batch=new StringBuilder();
+        for(String opt:new String[]{"","-u","-s -u","-d"})batch.append(groupCommand(opt));
         List<Set<String>> list=new ArrayList<>();
         try {
             String raw=policyRead(batch.append("echo @COMPLETE").toString()).replace("\r","").trim();
             String[] parts=raw.split("@GROUP\\n",-1);
             if(parts.length!=5||!raw.endsWith("@COMPLETE"))throw new IOException("incomplete group");
-            for(int i=1;i<=4;i++){
-                PkgSnapshotParse p=parsePkgSnapshot(parts[i]);
-                if(!p.ended||p.exitCode!=0||p.packages.size()!=p.expectedRows||
-                        p.bodyBytes!=p.expectedBytes||(i<4&&p.expectedRows<PKG_SNAPSHOT_MIN_ROWS))
-                    throw new IOException("incomplete snapshot "+i);
-                list.add(p.packages);
-            }
+            for(int i=1;i<=4;i++)list.add(checkedGroup(parts[i],i==4));
             if(!list.get(1).containsAll(list.get(0))||!list.get(1).containsAll(list.get(2))
                     ||!list.get(0).containsAll(list.get(3)))throw new IOException("sets changed");
+            if(route.equals(inventoryRoute())&&PackageInventory.usable(list.get(0),appCtx.getPackageName()))
+                inventory.publish(start,route,list.get(0),clock());
             return list;
         }catch(AdbClient.AuthPendingException e){throw e;}
         catch(Exception e){opDiag("group fallback "+e.getClass().getSimpleName());}
+        inventory.clear();
         list.clear();
         list.add(pkgsMin(PKG_SNAPSHOT_MIN_ROWS,"--user","0"));
         list.add(pkgsMin(PKG_SNAPSHOT_MIN_ROWS,"-u","--user","0"));
@@ -3873,6 +3901,7 @@ public class AdbService {
     private final Object batteryGate=new Object();
 
     void invalidatePackage(String p) {
+        inventory.clear();
         labelEpoch++;
         countsAt=0;
         if(p==null)return;
@@ -4275,6 +4304,7 @@ public class AdbService {
 
     /** action: freeze / unfreeze / restrict / unrestrict */
     public String batch(String pkgsJson, String action) {
+        inventory.clear();
         countsAt=0;
         String st = state();
         JSONObject out = new JSONObject();
@@ -4347,6 +4377,7 @@ public class AdbService {
                 OpHistory.record(appCtx, p, action);
             } else fail.put(p);
         }
+        inventory.clear();
         countsAt=0;
         if ("freeze".equals(action) || "unfreeze".equals(action)) {
             logArchivePostState(action, items, verdicts);
