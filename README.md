@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.2"><img alt="v7.1.2 APKs under 300 KiB" src="https://img.shields.io/badge/v7.1.2%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.3"><img alt="v7.1.3 APKs under 300 KiB" src="https://img.shields.io/badge/v7.1.3%20APKs-%3C300%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">Video guide (Chinese)</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>Quark Drive (all versions &amp; risk library)</b></a>
 </p>
 
-[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.2/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.2/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.2/pkg-safety-v2.json.gz)
+[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.3/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.3/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.3/pkg-safety-v2.json.gz)
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Small downloads.** In [v7.1.2](https://github.com/henry-97/MineApp/releases/tag/v7.1.2), Classic is **285.4 KiB** and Multi-Channel is **297.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
+> - **Small downloads.** In [v7.1.3](https://github.com/henry-97/MineApp/releases/tag/v7.1.3), Classic is **285.4 KiB** and Multi-Channel is **297.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
 > - **Wireless pairing on Android 11+.** Expand **Auto-recover ADB on reboot** in Performance Tuning to review pairing, permissions and the last recovery. Pair each edition separately.
 > - **Safer restrictions.** Unrestrict restores only verified changes. A refresh never reapplies a background restriction.
+> - **[7.1.3](docs/RELEASE-7.1.3.md)** · Unrestrict is now available for apps with detected background limits even without a saved baseline. After confirmation, Mine App restores saved values where available and otherwise resets only confirmed background blocks to device-reported defaults.
 > - **[7.1.2](docs/RELEASE-7.1.2.md)** · Added iQOO Neo5 (V2055A) support using its 4400 mAh equivalent design capacity. A manual design value still takes priority.
 > - **[7.1.1](docs/RELEASE-7.1.1.md)** · Mine App now checks learned capacity and battery voltage separately on iQOO Z8 (V2314A) and iQOO Neo9S Pro+ (V2403A) to address low readings on some firmware versions.
 > - **[7.1](docs/RELEASE-7.1.md)** · In Performance Tuning, expand Auto-recover ADB on reboot. A Set up button appears beside each item that needs attention, covering Developer options, wireless debugging, pairing, secure settings access, Wi-Fi and local ADB. Status refreshes when you return.
@@ -254,8 +255,8 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.1.2.apk` | Wireless or local ADB, **285.4 KiB** | Most users, including those without root or Shizuku |
-| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.1.2-multi.apk` | All Classic features plus optional Shizuku and root support, **297.4 KiB** | Users who already use Shizuku or root |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.1.3.apk` | Wireless or local ADB, **285.4 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.1.3-multi.apk` | All Classic features plus optional Shizuku and root support, **297.4 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).
@@ -530,7 +531,7 @@ Attribution:
   greyed-out disabled state). That's system behaviour, not an uninstall — tap "Restore" in the
   app and it returns to its original spot.
 
-- **Background restrictions in 7.1.2.** Mine App records original settings before making a change. If notifications stop, select the affected app and choose Unrestrict. Existing rules remain in place. If the original value is missing or another app has changed it, review the details before making further changes.
+- **Background restrictions in 7.1.3.** Unrestrict is now available for apps with detected background limits even without a saved baseline. After confirmation, Mine App restores saved values where available and otherwise resets only confirmed background blocks to device-reported defaults.
 
 - **Never approve an unexpected "Allow USB debugging?" dialog on a public network.**
   `adb tcpip 5555` makes adbd listen on all interfaces, so anyone on the same network can trigger

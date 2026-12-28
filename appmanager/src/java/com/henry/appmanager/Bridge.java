@@ -4714,6 +4714,28 @@ public class Bridge {
         }, "a11y-grant").start();
     }
 
+    @JavascriptInterface
+    public void policysettings(final int id,final String pkg){
+        main.post(new Runnable(){
+            @Override public void run(){
+                boolean opened=false;
+                try{
+                    android.content.Context c=web.getContext();
+                    if(RestrictionPolicy.valid(pkg)&&!pkg.equals(c.getPackageName())){
+                        c.getPackageManager().getApplicationInfo(pkg,0);
+                        android.content.Intent it=new android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package",pkg,null));
+                        if(!(c instanceof android.app.Activity))it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                        c.startActivity(it);
+                        opened=true;
+                    }
+                }catch(Exception ignored){}
+                replyNow(id,opened?"{\"ok\":true}":"{\"ok\":false}");
+            }
+        });
+    }
+
     /** 直达本应用系统「应用信息」页，供 Android 13–15+ 用户解锁「允许受限设置」（无需 ADB）。 */
     @JavascriptInterface
     public void appinfo(int id, String arg) {

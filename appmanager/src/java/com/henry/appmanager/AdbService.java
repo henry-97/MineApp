@@ -4167,10 +4167,18 @@ public class AdbService {
         JSONArray fail = new JSONArray();
         int ok = 0;
         List<String> items = new ArrayList<String>();
+        Set<String> resetAllowed = new HashSet<String>();
         try {
-            JSONArray in = new JSONArray(pkgsJson);
-            for (int i = 0; i < in.length(); i++) items.add(in.getString(i));
-        } catch (Exception ignored) { }
+            JSONArray in;
+            if ("unrestrict".equals(action) && pkgsJson.trim().startsWith("{")) {
+                JSONObject actionData=new JSONObject(pkgsJson);
+                in=actionData.getJSONArray("pkgs");
+                JSONArray defaults=actionData.getJSONArray("defaults");
+                for(int i=0;i<defaults.length();i++)resetAllowed.add(defaults.getString(i));
+            } else in=new JSONArray(pkgsJson);
+            for (int i=0;i<in.length();i++)items.add(in.getString(i));
+            if(!items.containsAll(resetAllowed))items.clear();
+        } catch (Exception invalidBatch) {items.clear();}
 
         if (!"ok".equals(st)) {
             try {
@@ -4221,7 +4229,7 @@ public class AdbService {
         for (String p : new java.util.LinkedHashSet<String>(items)) {
             boolean done;
             if ("restrict".equals(action)||"unrestrict".equals(action)) {
-                JSONObject r=policy().change(p,"unrestrict".equals(action));
+                JSONObject r=policy().change(p,"unrestrict".equals(action),resetAllowed.contains(p));
                 done=r.optBoolean("ok");
                 try{results.put(p,r);}catch(Exception ignored){}
             } else done = doOne(p, action, active, disabled, suspended, systemSet);
@@ -4232,6 +4240,7 @@ public class AdbService {
                 OpHistory.record(appCtx, p, action);
             } else fail.put(p);
         }
+        countsAt=0;
         if ("freeze".equals(action) || "unfreeze".equals(action)) {
             logArchivePostState(action, items, verdicts);
         }

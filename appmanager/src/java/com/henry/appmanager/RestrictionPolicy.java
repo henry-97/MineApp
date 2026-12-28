@@ -107,6 +107,9 @@ final class RestrictionPolicy {
         String get(String k){String s=v.get(k);return s==null?UNKNOWN:s;}
         boolean systemBlocked(){return "background_restricted".equals(level)||"hibernation".equals(level);}
         boolean imposed(){return systemBlocked()||blocked(get(OPS[0]));}
+        boolean backgroundEvidence(){
+            return systemBlocked() || parsed.get(OPS[0]).limited() || parsed.get(OPS[1]).limited();
+        }
         boolean hasEvidence(){
             if(imposed()||"45".equals(get(BUCKET)))return true;
             for(int i=0;i<4;i++)if(parsed.get(OPS[i]).limited())return true;
@@ -215,17 +218,82 @@ final class RestrictionPolicy {
         String raw=svc.shWrite(s.append("echo @END").toString(),30000);
         return raw==null?"":raw.replace("\r","")+"\n";
     }
-    private JSONObject apply(String p,boolean undo)throws Exception{
+    // A slow AppOps/bucket read can lag a completed command. Never repeat a write.
+    private Sample readBack(String p,Map<String,String> requested)throws Exception{
+        Sample t=null;
+        try{t=readOne(p);}catch(Exception ex){if(requested.isEmpty())throw ex;}
+        boolean retry=t==null;
+        if(t!=null)for(String k:requested.keySet()){
+            if(!requested.get(k).equals(t.get(k))){retry=true;break;}
+        }
+        if(retry){
+            SystemClock.sleep(240);
+            return readOne(p);
+        }
+        return t;
+    }
+    static boolean explicitBlock(Reading r){
+        return r!=null && r.uid.isEmpty() && ("ignore".equals(r.pkg)||"deny".equals(r.pkg));
+    }
+    // Resolve the OS default per operation. The literal mode "default" can still restrict
+    // background use. Only trust an explicit "Default mode: allow" from an untouched op.
+    private boolean platformAllows(Set<String> ops)throws Exception{
+        String self=ctx.getPackageName();
+        if(!valid(self))return false;
+        StringBuilder s=new StringBuilder();
+        for(String op:ops)append(s,op,"cmd appops get --user 0 "+self+" "+op);
+        String raw=read(s);
+        for(String op:ops){
+            Reading r=parse(field(raw,op),op);
+            if(!r.uid.isEmpty()||!r.pkg.isEmpty()||!"allow".equals(r.def))return false;
+        }
+        return true;
+    }
+    private boolean backgroundClear(Sample t){
+        if(t.systemBlocked()||"restricted_bucket".equals(t.level)||"45".equals(t.get(BUCKET)))return false;
+        for(int i=0;i<2;i++){
+            if(Build.VERSION.SDK_INT<(i==0?28:26))continue;
+            if(!"allow".equals(t.get(OPS[i])))return false;
+        }
+        return true;
+    }
+    private JSONObject resetBackground(String p,String id)throws Exception{
+        Sample before=readOne(p);
+        Map<String,String> requested=new LinkedHashMap<>();
+        for(int i=0;i<2;i++){
+            if(Build.VERSION.SDK_INT<(i==0?28:26))continue;
+            String op=OPS[i];
+            Reading r=before.parsed.get(op);
+            if(explicitBlock(r))requested.put(op,"allow");
+            else if(!"allow".equals(before.get(op)))return result("settings",false);
+        }
+        if(requested.isEmpty()||!platformAllows(requested.keySet()))return result("settings",false);
+        // Revalidate exact targets and identity immediately before the scoped write.
+        Sample check=readOne(p);
+        for(int i=0;i<2;i++)if(!before.get(OPS[i]).equals(check.get(OPS[i])))return result("settings",false);
+        if(db.contains(PREFIX+p))return result("conflict",false);
+        String raw=write(p,id,requested);
+        Sample after=readBack(p,requested);
+        boolean ok=id.equals(identity(p)) && backgroundClear(after);
+        for(String k:requested.keySet())if(field(raw,k)==null||!"allow".equals(after.get(k)))ok=false;
+        return result(ok?"restored":"settings",ok).put("managed",false)
+            .put("backgroundResidual",after.backgroundEvidence()).put("residual",after.hasEvidence()).put("actual",after.json());
+    }
+    private JSONObject apply(String p,boolean undo,boolean resetAllowed)throws Exception{
         String id=identity(p);
         JSONObject j=entry(p);
         JSONObject original=j.optJSONObject("before");
         if(original!=null&&!id.equals(j.optString("id")))return result("conflict",false);
-        if(undo && original==null)return result("legacy",false);
+        if(undo && original==null){
+            if(!resetAllowed || db.contains(PREFIX+p))return result("legacy",false);
+            return resetBackground(p,id);
+        }
+        if(undo && resetAllowed)return result("conflict",false);
         if(!undo && original!=null)return result("pending",false);
         Sample t=readOne(p);
         Map<String,String> changes=new LinkedHashMap<>();
         if(!undo){
-            if(legacy().contains(p))return result("legacy",false);
+            if(legacy().contains(p)&&t.hasEvidence())return result("legacy",false);
             for(int i=0;i<4;i++)if(!t.parsed.get(OPS[i]).uid.isEmpty())return result("legacy",false);
             if(!known(t.get(OPS[0]))&&Build.VERSION.SDK_INT>=28)return result("unknown",false);
             original=new JSONObject();
@@ -254,7 +322,7 @@ final class RestrictionPolicy {
         }
         save(p,j.put("phase",undo?"undo":"apply"));
         String raw=write(p,id,changes);
-        Sample after=readOne(p);
+        Sample after=readBack(p,changes);
         if(!identity(p).equals(id))return result("conflict",false);
         boolean uncertain=false,conflict=false;
         int hits=0;
@@ -292,26 +360,31 @@ final class RestrictionPolicy {
                 if((i==0&&Build.VERSION.SDK_INT<28)||(i==1&&Build.VERSION.SDK_INT<26)||(i==2&&Build.VERSION.SDK_INT<28))continue;
                 if(!blocked(after.get(OPS[i])))full=false;
             }
-            if(Build.VERSION.SDK_INT>=31&&!"45".equals(after.get(BUCKET)))full=false;
+            // A never-used app can remain in bucket 50. Only verify a bucket we actually set.
+            if(changes.containsKey(BUCKET)&&!"45".equals(after.get(BUCKET)))full=false;
             ok=full;
-            state=conflict?"conflict":uncertain?"pending":full?"limited":hits>0?"partial":"unknown";
+            state=conflict?"conflict":full?"limited":hits>0?"partial":uncertain?"pending":"unknown";
             save(p,original.length()==0?null:j.put("phase",conflict||uncertain?state:"verified").put("partial",!full));
         }
         return result(state,ok).put("managed",db.contains(PREFIX+p))
-            .put("residual",after.hasEvidence()).put("actual",after.json());
+            .put("backgroundResidual",after.backgroundEvidence()).put("residual",after.hasEvidence()).put("actual",after.json());
     }
     static JSONObject result(String status,boolean ok)throws Exception{
         return new JSONObject().put("state",status).put("ok",ok);
     }
-    JSONObject change(String p,boolean undo){
+    JSONObject change(String p,boolean undo){return change(p,undo,false);}
+    JSONObject change(String p,boolean undo,boolean resetAllowed){
         synchronized(WRITER){
             long start=SystemClock.elapsedRealtime();
             JSONObject res;
-            try{res=apply(p,undo);}
+            try{res=apply(p,undo,resetAllowed);}
             catch(Exception e){
                 res=new JSONObject();
                 try{res.put("state",e.getMessage()!=null&&e.getMessage().matches("scope|identity")?"conflict":"pending").put("ok",false);}
                 catch(Exception ignored){}
+            }
+            if(undo&&!res.optBoolean("ok")){
+                try{res.put("openSettings",true);}catch(Exception ignored){}
             }
             AdbService.opDiag("policy undo="+undo+" pkg="+p+" result="+res.optString("state")+" ms="+(SystemClock.elapsedRealtime()-start));
             return res;
@@ -354,6 +427,7 @@ final class RestrictionPolicy {
             if(v==null){if(i<2)x.complete=false;continue;}
             for(String line:v.split("\n")){
                 String p=line.trim();
+                if("No operations.".equals(p))continue;
                 if(valid(p)){
                     if(i==0)x.primary.add(p);
                     if(i<2)x.found.add(p);
@@ -375,7 +449,8 @@ final class RestrictionPolicy {
             }catch(Exception ignored){}
         }
         for(String p:x.found)x.tags.put(p,x.primary.contains(p)?"external":"partial");
-        for(String p:x.old)x.tags.put(p,"legacy");
+        // A legacy record by itself does not establish an active restriction.
+        for(String p:x.old)if(x.found.contains(p))x.tags.put(p,"legacy");
         for(String p:x.managed){
             String tag="pending";
             try{
@@ -389,8 +464,7 @@ final class RestrictionPolicy {
             }catch(Exception ignored){}
             x.tags.put(p,tag);
         }
-        x.found.addAll(x.managed);
-        x.found.addAll(x.old);
+        // Keep restore authority separate from current evidence used by counts and grouping.
         return x;
     }
 }

@@ -4047,8 +4047,8 @@ function policyText(zh,en){return lang()==='en'?en:zh;}
 function policyLabel(k){
   var labels={
     limited:['后台已受限','Restricted'],partial:['部分限制','Partial'],
-    external:['系统已有','External'],legacy:['历史待核实','Review history'],
-    pending:['待核实','Pending'],unknown:['待核实','Unknown'],
+    external:['后台受限','Restricted'],legacy:['旧版记录','Earlier record'],
+    pending:['状态未读回','Status unavailable'],unknown:['状态未知','Unknown'],settings:['由系统管理','Managed by Android'],
     conflict:['设置冲突','Conflict'],changed:['策略变化','Changed'],
     restored:['已按原值恢复','Restored'],clear:['未见限制','Clear']
   };
@@ -4061,20 +4061,23 @@ function invalidatePolicy(){
 function beginPolicy(){policyWrites++;invalidatePolicy();}
 function endPolicy(){policyWrites=Math.max(0,policyWrites-1);invalidatePolicy();updateActions();}
 function policyRow(a){
-  return '<span role="button" class="tag w" data-policy="'+escHtml(a.pkg)+'">'+escHtml(policyLabel(a.policy))+'</span>';
+  var label=a.restricted ? (a.policy==='partial'?policyLabel('partial'):T('tagRestricted'))
+      : a.managed ? policyText('有记录','Recorded')
+      : a.policy==='partial' ? policyLabel('partial') : '—';
+  return '<span role="button" class="tag'+(a.restricted?' w':'')+'" data-policy="'+escHtml(a.pkg)+'">'+escHtml(label)+'</span>';
 }
 function policyCard(p){
   var h='<div class="op-sec">'+policyText('后台限制体检','Background check')+'</div>';
   h+='<div class="op-row"><div class="op-l"><div class="op-nm">'+policyLabel(p.state)+'</div><div class="op-tm">'+
-       policyText('系统等级 ','System ')+escHtml(lang()==='zh'?({background_restricted:'后台受限',adaptive_bucket:'自适应',restricted_bucket:'受限分组',exempted:'豁免',unrestricted:'无限制',hibernation:'休眠'}[p.level]||'待核实'):p.level)+' · '+policyText('待机组 ','Bucket ')+escHtml(p.bucket)+
-       ' · '+policyText('白名单 ','Allowlist ')+escHtml(lang()==='zh'?({user:'用户',system:'系统',no:'否'}[p.white]||'待核实'):p.white)+'</div></div></div>';
+       policyText('系统等级 ','System ')+escHtml(lang()==='zh'?({background_restricted:'后台受限',adaptive_bucket:'自适应',restricted_bucket:'受限分组',exempted:'豁免',unrestricted:'无限制',hibernation:'休眠'}[p.level]||'未知'):p.level)+' · '+policyText('待机组 ','Bucket ')+escHtml(p.bucket)+
+       ' · '+policyText('白名单 ','Allowlist ')+escHtml(lang()==='zh'?({user:'用户',system:'系统',no:'否'}[p.white]||'未知'):p.white)+'</div></div></div>';
   var keys=['RUN_ANY_IN_BACKGROUND','RUN_IN_BACKGROUND','START_FOREGROUND','WAKE_LOCK'];
   keys.forEach(function(k){
     h+='<div class="op-row"><div class="op-l"><div class="op-nm">'+escHtml(T('op_'+k))+'</div><div class="op-tm">'+
         policyText('包级 ','Package ')+escHtml(lang()==='zh'&&p[k]!=='?'?opModeText(p[k]):p[k+'Pkg']||p[k])+(p[k+'Uid']?' · UID '+escHtml(p[k+'Uid']):'')+'</div></div></div>';
   });
   if(p.legacy||p.state==='legacy'||p.state==='external'||p.state==='conflict'){
-    h+='<div class="op-sec">'+policyText('来源或原值不明，不自动覆盖。请在系统应用详情中核对后台用电。','Original settings are not owned. Review battery use in system app settings.')+'</div>';
+    h+='<div class="op-sec">'+policyText('未找到可直接还原的原值。解限时只尝试恢复明确受限的后台运行项。','No restorable baseline. Only confirmed background blocks are eligible for a reset.')+'</div>';
   }
   return h+'<div class="op-tm">'+new Date(p.at).toLocaleTimeString()+' · '+policyText('只读核验','Read only')+'</div>';
 }
@@ -4089,10 +4092,35 @@ function policyDetails(pkg){
     if(id!==policyScan)return;
     var body=document.getElementById('alertBody');
     if(document.getElementById('alertTitle').textContent!==appLabelOf(pkg))return;
-    body.innerHTML=policyCard(p)+'<div class="choice-btns"><button class="choice-btn" id="polAgain">'+policyText('重新核验','Recheck')+'</button><button class="choice-btn" id="polOps">'+T('opsTitle')+'</button></div>';
-    document.getElementById('polAgain').onclick=function(){policyDetails(pkg);};
+    body.innerHTML=policyCard(p)+'<div class="choice-btns"><button class="choice-btn" id="polAgain">'+policyText('系统设置','App settings')+'</button><button class="choice-btn" id="polOps">'+T('opsTitle')+'</button></div>';
+    var again=document.getElementById('polAgain');
+    again.onclick=function(){openPolicySettings(pkg);};
     document.getElementById('polOps').onclick=function(){openAppOps(pkg);};
   }).catch(function(){if(id===policyScan)showAlert(appLabelOf(pkg),policyLabel('unknown'));});
+}
+function canUndoPolicy(a){
+  return !a.frozen && (a.restricted || (HAS_BRIDGE && (a.managed || a.policy==='partial')));
+}
+function openPolicySettings(pkg){
+  if(!HAS_BRIDGE)return;
+  return fetch('/api/policysettings',{method:'POST',body:JSON.stringify({pkg:pkg})})
+    .then(function(r){return r.json();}).then(function(d){if(!d||!d.ok)throw Error('settings');})
+    .catch(function(){toast(policyText('请在系统设置中打开该应用详情','Open app info in Android settings'),3000);});
+}
+function policySummary(d,failed,undo){
+  var partial=0,unknown=0,notChanged=0;
+  failed.forEach(function(p){
+    var r=d.results[p];
+    if(r.state==='partial')partial++;
+    else if(r.state==='pending'||r.state==='unknown')unknown++;
+    else notChanged++;
+  });
+  var parts=[];
+  if(d.ok)parts.push(policyText((undo?'已解限 ':'已限制 ')+d.ok+' 个',d.ok+(undo?' restored':' restricted')));
+  if(partial)parts.push(policyText('部分生效 '+partial+' 个',partial+' partial'));
+  if(unknown)parts.push(policyText('未能确认结果 '+unknown+' 个',unknown+' unconfirmed'));
+  if(notChanged)parts.push(policyText('未完成 '+notChanged+' 个',notChanged+' incomplete'));
+  return parts.join(' · ');
 }
 function checkedBatch(d,pkgs,policy){
   if(!d||(HAS_BRIDGE&&d.adb_ok!==true)||d.adb_ok===false||d.bridgeError||!Number.isInteger(d.ok)||d.ok<0||!Array.isArray(d.fail))return false;
@@ -4101,7 +4129,7 @@ function checkedBatch(d,pkgs,policy){
   if(!d.fail.every(function(p){return req.has(p);}))return false;
   return !policy||!HAS_BRIDGE||!!(d.results&&pkgs.every(function(p){
     var r=d.results[p];
-    return r&&typeof r.ok==='boolean'&&r.ok===!bad.has(p)&&typeof r.state==='string';
+    return r&&(!r.ok||r.state==='limited'||r.state==='restored')&&typeof r.ok==='boolean'&&r.ok===!bad.has(p)&&typeof r.state==='string';
   }));
 }
 function stateTag(a){
@@ -4659,8 +4687,8 @@ function updateActions(){
     if (a.frozen) canArchive = false;
     if (!a.frozen) canRelease = false;
     if (a.frozen && a.has_icon) anyHasIcon = true;
-    if (a.frozen || a.restricted) canRestrict = false;
-    if (a.frozen || !a.restricted || (HAS_BRIDGE&&!a.managed)) canUnrestrict = false;
+    if (a.frozen || a.restricted || (HAS_BRIDGE && a.managed)) canRestrict = false;
+    if (!canUndoPolicy(a)) canUnrestrict = false;
   }
   if (canRelease){
     F.textContent = T('pinShortcut');
@@ -4843,7 +4871,7 @@ function pollA11yThenPair(tries){
 /* ---------------- 列表缓存 ----------------
    App 被杀掉再进来时（换图标也会把进程带走），1 分钟内直接用上次的快照，
    不再自动重拉一次列表；手动点刷新永远重新拉。 */
-var CACHE_KEY='listCache712',CACHE_TTL=60000;
+var CACHE_KEY='listCache713',CACHE_TTL=60000;
 var listGeneration=0, statsBusy=false, statTimer=0, firstPaint=0, aotAt=0, uiGuard=0;
 function progressLabel(text){
   var el=document.getElementById('stat');if(el&&!busy)el.textContent=text;
@@ -5960,10 +5988,15 @@ document.getElementById('btnRestrict').addEventListener('click', function(){
 
 document.getElementById('btnUnrestrict').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
-  var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen && (!HAS_BRIDGE||a.managed); });
+  var sel = apps.filter(function(a){ return keep.has(a.pkg) && canUndoPolicy(a); });
   if (!sel.length){ toast(T('tPickUnrestrict')); return; }
-  askConfirm(T2('cfmUnrestrict', {n: sel.length}), function(){
-    run('/api/unrestrict', sel.map(function(a){ return a.pkg; }), T('unrestrict'));
+  var defaults=HAS_BRIDGE ? sel.filter(function(a){return !a.managed;}).map(function(a){return a.pkg;}) : [];
+  var msg=T2('cfmUnrestrict', {n:sel.length});
+  if(defaults.length)msg=policyText(
+    '解除 '+sel.length+' 个应用的限制？其中 '+defaults.length+' 个没有原值记录，只将明确受限的后台运行项恢复为系统默认。其余按记录恢复。无法安全处理时打开应用的系统设置。',
+    'Unrestrict '+sel.length+' apps? For '+defaults.length+' without original settings, reset only confirmed background blocks to Android defaults. Restore the others from their saved values. Open app settings if needed.');
+  askConfirm(msg,function(){
+    run('/api/unrestrict',sel.map(function(a){return a.pkg;}),T('unrestrict'),defaults);
   });
 });
 
@@ -5979,12 +6012,13 @@ document.getElementById('btnUnfreeze').addEventListener('click', function(){
 function run(url, pkgs, word){
   if(busy)return;
   var policy=url==='/api/restrict'||url==='/api/unrestrict',settled=false;
+  var defaults=arguments[3]||[];
   beginPolicy();
   busy = true;
   setBusy(true);
   document.getElementById('stat').textContent = T2('running', {n: pkgs.length});
   fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
-              body: JSON.stringify({pkgs: pkgs})})
+              body: JSON.stringify({pkgs:pkgs,defaults:defaults})})
     .then(function(r){ return r.json(); })
     .then(function(d){
     settled=true;endPolicy();
@@ -6006,7 +6040,8 @@ function run(url, pkgs, word){
       apps.forEach(function(it){
         var r=d.results[it.pkg];if(!r)return;
         if(typeof r.managed==='boolean')it.managed=r.managed;
-        if(r.managed)it.restricted=true;
+        if(!r.ok && r.actual)it.restricted=!!r.backgroundResidual;
+        else if(!r.ok && r.managed && r.state==='partial')it.restricted=true;
         if(!r.ok)it.policy=r.state;
         else it.policy=url==='/api/restrict'?'limited':r.residual?'partial':'';
       });
@@ -6018,7 +6053,9 @@ function run(url, pkgs, word){
           var it = apps[j];
           if (!it || !okSet.has(it.pkg)) continue;
           if (url === '/api/restrict'){ it.restricted = true; changed = true; }
-          else if (url === '/api/unrestrict'){ it.restricted = false; changed = true; }
+          else if (url === '/api/unrestrict'){
+            it.restricted=!!(HAS_BRIDGE && d.results[it.pkg].backgroundResidual);changed=true;
+          }
           else if (url === '/api/freeze'){ it.frozen = true; changed = true; }
           else if (url === '/api/unfreeze'){ it.frozen = false; it.suspended = false; changed = true; }
         }
@@ -6035,13 +6072,16 @@ function run(url, pkgs, word){
         }
       }
       var msg = T2('tDone', {w: word, ok: d.ok});
-    if(failed.length)msg+=policy?policyText('，需复核 ',' · Review ')+failed.length:T2('tDoneFail',{n:failed.length});
-    if(policy&&failed.length&&d.results){
-      var details=failed.map(function(p){return escHtml(appLabelOf(p))+' · '+policyLabel(d.results[p].state);});
-      showAlert(msg,details.join('\n')+'<br><br>'+policyText('已保留勾选，可在应用列表查看权限详情。','Selection retained. Review permissions in the app list.'));
-    }
+      if(policy&&HAS_BRIDGE){
+        msg=policySummary(d,failed,url==='/api/unrestrict');
+        var blocked=failed.filter(function(pkg){return d.results[pkg].openSettings;});
+        if(url==='/api/unrestrict' && blocked.length){
+          // One system page only, even for mixed batches. Retain the other affected selections.
+          openPolicySettings(blocked[0]);
+        }
+      }else if(failed.length)msg+=T2('tDoneFail',{n:failed.length});
       toast(msg);
-      if(policy && HAS_BRIDGE && !failed.length && !loadBusy && !statsBusy && typeof saveCache==='function'){
+      if(policy && HAS_BRIDGE && !failed.length && typeof saveCache==='function' && !loadBusy && !statsBusy){
         saveCache({apps:apps,frozen:lastFrozen,restricted_count:lastRestricted,idx_at:idxAt,idx_partial:idxPartial});
       }else load(true,true);
     })
