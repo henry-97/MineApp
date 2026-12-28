@@ -25,6 +25,8 @@
   <a href="https://www.mineapp.download/"><b>官网与使用说明</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>下载 APK</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">视频教程</a>
 </p>
 
+[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.2/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.2/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.2/pkg-safety-v2.json.gz)
+
 > **Mine App（应用管理器）可以限制后台活动、归档闲置应用，支持 Android 7.0 及以上系统。** 经典版无需 Root 或 Shizuku。
 >
 > - **安装包小。** [v7.1.2](https://github.com/henry-97/MineApp/releases/tag/v7.1.2) 经典版为 **285.4 KiB**，多通道版为 **297.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
