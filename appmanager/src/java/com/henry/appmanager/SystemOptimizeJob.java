@@ -26,7 +26,7 @@ public final class SystemOptimizeJob extends JobService {
     static synchronized boolean configure(Context c,boolean enabled){
         SharedPreferences sp=c.getSharedPreferences(SystemOptimizer.PREF,0);
         if(!enabled){
-            boolean ok=sp.edit().putBoolean(SystemOptimizer.ENABLED,false).commit();
+            boolean ok=sp.edit().putBoolean(SystemOptimizer.ENABLED,false).remove(SystemOptimizer.AUTO).commit();
             JobScheduler jobs=scheduler(c);
             if(jobs!=null)jobs.cancel(ID);
             return ok;

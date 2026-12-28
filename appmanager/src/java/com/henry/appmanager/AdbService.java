@@ -292,11 +292,10 @@ public class AdbService {
     }
     // During a device check all tier commands and reads stay on the selected
     // local transport. A lost response must not be treated as a refusal.
-    String optimizerArchive(String pkg, boolean interactive, String identity) throws Exception {
+    String optimizerArchive(String pkg, String identity) throws Exception {
         if(optimizerChannel.get()==null || !OptimizationRules.eligible(pkg,"archive"))return "failed";
         if(!identity.equals(policy().identity(pkg))||!allowCheckArchive(pkg))return "changed";
-        boolean ok=freezeOne(pkg,null,false,interactive);
-        if(!ok)return interactive?"failed":"archiveDenied";
+        if(!freezeOne(pkg,null,true))return "failed";
         String tier=getArchiveTier(pkg);
         return tier==null?ArchiveShortcut.MODE_DISABLE:tier;
     }
@@ -1136,7 +1135,7 @@ public class AdbService {
         if (appCtx != null && pkg.equals(appCtx.getPackageName())) return false;
         if (!"ok".equals(state())) return false;
         try {
-            return freezeOne(pkg,mode,true,true);
+            return freezeOne(pkg,mode,true);
         } catch (Throwable t) {
             Log.w(TAG, "自动重归档失败 " + pkg + ": " + t);
             return false;
@@ -4401,7 +4400,7 @@ public class AdbService {
      *   L2/L3: eligible factory apps only, retain data for user 0 and verify the system image.
      *   L4: stop and suspend. A lost reply must not trigger another write.
      */
-    private synchronized boolean freezeOne(String p, String preferredMode, boolean logSteps, boolean interactive)
+    private synchronized boolean freezeOne(String p, String preferredMode, boolean logSteps)
             throws Exception {
         final boolean check=optimizerChannel.get()!=null;
         if(check&&preferredMode!=null)return false;
@@ -4429,8 +4428,6 @@ public class AdbService {
             return true;
         }
 
-        // Unattended jobs stop at L1. Both interactive entry points share the same tiers.
-        if(!interactive)return false;
         if(factorySystemPackage(p)){
             if(!rememberArchiveState(p))return false;
             if (tryUninstallUser0L2(p, logSteps)) return true;
@@ -4501,7 +4498,7 @@ public class AdbService {
                           Set<String> suspended) {
         try {
             if ("freeze".equals(action)) {
-                return freezeOne(p,null,true,true);
+                return freezeOne(p,null,true);
             }
             if ("unfreeze".equals(action)) {
                 // 用户显式点「还原」：无论是否处于临时唤醒窗口，都清掉临时唤醒记录与倒计时

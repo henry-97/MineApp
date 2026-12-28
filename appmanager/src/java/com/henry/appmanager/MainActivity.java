@@ -32,6 +32,13 @@ public class MainActivity extends Activity {
     static final int REQ_PICK_BACKUP_FILE = 7003;
 
     private WebView web;
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener weeklyChange=
+            new android.content.SharedPreferences.OnSharedPreferenceChangeListener(){
+        @Override public void onSharedPreferenceChanged(android.content.SharedPreferences prefs,String key){
+            if(SystemOptimizer.AUTO.equals(key)&&web!=null&&!isDestroyed())
+                web.evaluateJavascript("window.__weeklyReport && window.__weeklyReport()",null);
+        }
+    };
     boolean bootSettingsOpened;
     /** 监听应用装卸更新：列表里的 versionCode 和 AOT 状态都会变，需要重拉 */
     private android.content.BroadcastReceiver pkgReceiver;
@@ -249,6 +256,7 @@ public class MainActivity extends Activity {
         // decorView 已挂载，此时才能安全设置系统栏外观。
         // 按当前系统深浅模式铺底；前端 applyTheme() 会按用户显式主题设置再精确同步。
         applyBarAppearance(getWindow(), initNight);
+        getSharedPreferences(SystemOptimizer.PREF,0).registerOnSharedPreferenceChangeListener(weeklyChange);
         web.loadUrl("file:///android_asset/index.html");
 
         // 应用装/卸/更新后，AOT 记录会因 versionCode 变化而失效 —— 主动重拉一次，
@@ -673,6 +681,7 @@ public class MainActivity extends Activity {
             try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) { }
             pkgReceiver = null;
         }
+        getSharedPreferences(SystemOptimizer.PREF,0).unregisterOnSharedPreferenceChangeListener(weeklyChange);
         if (bridge != null) bridge.shutdown();
         if (service != null) service.close();
         if (web != null) web.destroy();

@@ -3593,7 +3593,6 @@ function optWord(key){
     telephony:['SIM、通话或运营商配置','SIM, calling or carrier configuration'],mixed:['统计或诊断兼有其他用途','Mixed-use metrics or diagnostics'],
     qccPersistent:['系统常驻，解限后重启可能仍受限，保留','Persistent, limits may return after restart. Keep.'],suspended:['已暂停，后台进程仍可能运行','Suspended, process may still run'],
     unsupported:['系统不支持单项后台限制','Background control unavailable'],setup:['首次设置尚未完成，保留','Setup incomplete, preserved'],
-    archiveDenied:['系统拒绝停用，未归档','System blocked disabling. Not archived.'],
     reporter:['系统界面报告组件','System UI reporting'],feedback:['用户反馈与日志','Feedback and logs'],
     systemUid:['使用系统 UID，保留','System UID, preserved'],phoneUid:['使用电话服务 UID，保留','Phone service UID, preserved'],
     sharedUid:['共享应用身份，保留','Shared identity, preserved'],systemScope:['系统或其他用户身份，保留','System or other profile, preserved'],
@@ -3622,7 +3621,7 @@ function optReason(row){
     promo:ot('预装推广入口，停用可减少推荐','Preload offers. Disabling can reduce recommendations.'),
     optional:ot('可选预装组件，停用后对应功能不可用','Optional preload. Its feature will be unavailable.'),
     ads:ot('系统广告服务，停用可减少广告请求','System advertising. Disabling may reduce ad requests.'),
-    stats:row.action==='archive'?ot('统计或体验调查，建议停用','Analytics or surveys. Disable if unused.'):ot('统计与采样，限制后台以保留组件','Analytics. Limit background activity without disabling.'),
+    stats:row.action==='archive'?ot('统计或体验调查，建议归档','Analytics or surveys. Consider archiving.'):ot('统计与采样，限制后台以保留组件','Analytics. Limit background activity without disabling.'),
     collection:ot('运营商采集相关。保留入网注册能力，仅建议限制后台。','Carrier collection. Limit background use only.'),
     content:ot('后台推荐内容，限制后可能延迟刷新','Background suggestions. Updates may be delayed.')
   };
@@ -3632,12 +3631,19 @@ function optCall(body){
   return fetch('/api/optimize',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json();}).then(function(d){if(!d||d.ok!==true)throw Error(d&&d.error||'failed');return d;});
 }
+var weeklyHint=null;
+function optHintState(d){
+  optSeen=d.seen;
+  var a=Number(d.pendingArchive)||0,r=Number(d.pendingRestrict)||0;
+  weeklyHint=d.enabled&&d.lastAuto&&a+r>0?{at:d.lastAuto,a:a,r:r}:null;
+  updateIdxHint();
+}
 function optSummary(){
   if(!HAS_BRIDGE)return;
   var seq=optEpoch;
   optCall({op:'summary'}).then(function(d){
     if(seq!==optEpoch)return;
-    optSeen=d.seen;updateIdxHint();
+    optHintState(d);
   }).catch(function(){});
 }
 function optEligible(row){
@@ -3662,10 +3668,10 @@ function renderOpt(){
   scan.disabled=!!optBusy||!optState||!!d.busy;
   scan.textContent=optBusy==='apply'?ot('正在优化…','Applying…'):optBusy==='scan'||d.busy?ot('体检中…','Checking…'):rep?ot('重新体检','Check again'):ot('一键体检','Run check');
   toggle.checked=!!d.enabled;toggle.disabled=!!optBusy||!optState;
-  document.getElementById('optAutoLabel').textContent=ot('每周自动体检并优化','Weekly check and optimization');
+  document.getElementById('optAutoLabel').textContent=ot('每周体检提醒','Weekly check reminders');
   document.getElementById('optOffline').textContent=ot('仅用本机已保存的规则离线执行，0 上传、0 下载。','Uses only saved local rules. No uploads or downloads.');
-  document.getElementById('optWeeklyNote').textContent=ot('开启后由系统每周安排，自动处理所有符合条件的建议，包括新发现的应用。','Android schedules this weekly. Includes new eligible apps.');
-  document.getElementById('optLast').textContent=d.lastAuto?ot('上次自动体检 ','Last weekly check ')+optTime(d.lastAuto)+ot('，完成 ',' · Applied ')+d.lastAutoDone:'';
+  document.getElementById('optWeeklyNote').textContent=ot('每周自动体检。有待优化项时在首页提醒，确认后才会归档或限制。','Check weekly and show suggestions on the home screen. Changes require your confirmation.');
+  document.getElementById('optLast').textContent=d.lastAuto?ot('上次自动体检 ','Last weekly check ')+optTime(d.lastAuto):'';
   if(!rep){
     body.innerHTML='<div class="opt-empty">'+(optBusy?ot('正在检查本机应用…','Checking installed apps…'):ot('查找可归档的推广和统计组件，检查可限制的后台服务。体检本身不会更改应用。','Find promotion and analytics components and background services. A check alone changes nothing.'))+'</div>';
     optActions();return;
@@ -3690,7 +3696,7 @@ function renderOpt(){
     if(rep.issue==='auth')h+='<button type="button" class="opt-link" id="optApprove">'+ot('请求 ADB 授权','Request ADB approval')+'</button>';
   }
   if(!a&&!r&&!rep.offline&&!rep.limited)h+='<p class="opt-note">'+ot('当前没有可执行的建议。','No actionable items right now.')+'</p>';
-  h+='<p class="opt-note">'+ot('手动归档可逐级尝试停用、移除当前用户的系统应用和暂停。每周任务只尝试停用或限制。可在应用列表还原。','Manual archive can disable, remove a system app for this user or suspend it. Weekly checks only disable or restrict. Restore from the app list.')+'</p>';
+  h+='<p class="opt-note">'+ot('归档方式与应用列表一致。可在应用列表还原或解限。','Archiving works as in the app list. Restore apps or lift limits there.')+'</p>';
   function section(key,label){
     var rows=groups[key];if(!rows.length)return;
     var other=key==='other'||key==='offline';
@@ -3732,9 +3738,13 @@ function optRequest(data){
   renderOpt();
   optCall(data).then(function(d){
     if(id!==optEpoch)return;
-    optState=d;optSeen=d.seen;optBusy='';
+    optState=d;optBusy='';optHintState(d);
     if(op!=='ignore'&&op!=='weekly')optPicked.clear();
-    updateIdxHint();renderOpt();
+    if(op==='state'&&!d.busy&&d.report&&d.report.auto&&d.report.reviewOnly&&weeklyHint&&
+       (Date.now()-d.report.at>=86400000||Date.now()<d.report.at)){
+      optRequest({op:'scan'});return;
+    }
+    renderOpt();
     anchor.scrollTop=op==='scan'||op==='apply'?0:pos;
     if(expanded&&op==='ignore'&&document.getElementById('optOthers'))document.getElementById('optOthers').open=true;
     if(op==='apply'){
@@ -3773,10 +3783,7 @@ function bindOpt(){
   document.getElementById('optChosen').onclick=function(){optApply(false);};
   document.getElementById('optWeekly').onchange=function(){
     var value=this.checked;this.checked=!value;
-    if(!value){optRequest({op:'weekly',enabled:false});return;}
-    askConfirm(ot('每周按本机规则检查新旧应用，仅执行停用或限制，不移除用户实例、不强停或暂停。限制可能影响通知。排除项始终跳过。开启吗？',
-      'Check weekly, including new apps? Only disable or restrict. Never remove, stop or suspend. Notifications may be delayed. Exclusions are respected.'),
-      function(){optRequest({op:'weekly',enabled:true});});
+    optRequest({op:'weekly',enabled:value});
   };
   document.getElementById('optRows').onchange=function(e){
     var p=e.target.getAttribute('data-opt-pick');if(!p)return;
@@ -3800,6 +3807,8 @@ function bindOpt(){
     var p=e.target.getAttribute('data-opt-skip');if(!p)return;
     optPicked.delete(p);optRequest({op:'ignore',pkg:p,value:(optState.ignored||[]).indexOf(p)<0});
   };
+  window.__weeklyReport=optSummary;
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)optSummary();});
   optSummary();
 }
 
@@ -5984,6 +5993,15 @@ function hintInjectBlocked(){
 function updateIdxHint(){
   var el = document.getElementById('idxHint');
   if (!el) return;
+  if(HAS_BRIDGE&&weeklyHint&&localStorage.getItem('weeklyHintOff')!==String(weeklyHint.at)){
+    var hint=weeklyHint,parts=[];
+    if(hint.a)parts.push(ot('建议归档 '+hint.a+' 项','Archive '+hint.a));
+    if(hint.r)parts.push(ot('建议限制 '+hint.r+' 项','Restrict '+hint.r));
+    el.innerHTML=ot('每周体检 · ','Weekly check · ')+parts.join(' · ')+
+      ' <b>'+ot('查看建议','Review')+'</b><span class="hint-off">'+ot('本次忽略','Skip this time')+'</span>';
+    el.style.display='';
+    bindIdxHint(el,'weeklyHintOff',optOpen,String(hint.at));return;
+  }
   if(HAS_BRIDGE && optSeen===false && localStorage.getItem('optHintOff')!=='1'){
     el.innerHTML=ot('还未进行系统体检，<b>去体检</b>','No system check yet. <b>Check now</b>')
       +'<span class="hint-off">'+T('idxHintOff')+'</span>';
@@ -6013,12 +6031,12 @@ function updateIdxHint(){
 }
 
 /* 整条点击 = 跳转目标页；点「不再提示」= 永久关掉本项，并立即让位于下一条待展示引导 */
-function bindIdxHint(el, offKey, onTap){
+function bindIdxHint(el, offKey, onTap, offValue){
   el.onclick = onTap;
   var off = el.querySelector('.hint-off');
   if (off) off.onclick = function(e){
     if (e) { e.preventDefault(); e.stopPropagation(); }
-    localStorage.setItem(offKey, '1');
+    localStorage.setItem(offKey, offValue||'1');
     updateIdxHint();
     return false;
   };

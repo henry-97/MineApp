@@ -51,15 +51,29 @@ final class SystemOptimizer {
         JSONObject o=new JSONObject().put("ok",true).put("busy",BUSY.get())
             .put("enabled",d.getBoolean(ENABLED,false)).put("seen",d.getBoolean("seen",false))
             .put("version",OptimizationRules.VERSION).put("lastAuto",d.getLong(AUTO,0))
-            .put("lastAutoDone",d.getInt("autoDone",0));
-        if(!summary){
-            if(d.contains(LAST)){
-                JSONObject saved=new JSONObject(d.getString(LAST,"{}"));
+            .put("pendingArchive",0).put("pendingRestrict",0);
+        Set<String> ignored=d.getStringSet("ignore",Collections.<String>emptySet());
+        if(!summary)o.put("ignored",new JSONArray(ignored));
+        if(d.contains(LAST)&&(!summary||o.optBoolean("enabled"))){
+            JSONObject saved=new JSONObject(d.getString(LAST,"{}"));
+            if(saved.optInt("version")==OptimizationRules.VERSION){
                 JSONArray items=saved.optJSONArray("rows");
-                if(items!=null)for(int i=0;i<items.length();i++)items.getJSONObject(i).remove("id");
-                if(saved.optInt("version")==OptimizationRules.VERSION)o.put("report",saved);
+                int archives=0,limits=0;
+                boolean notify=o.optBoolean("enabled")&&saved.optBoolean("auto")&&saved.optBoolean("reviewOnly")
+                    &&saved.optLong("at")==d.getLong(AUTO,0)&&!saved.optBoolean("noList");
+                if(items!=null)for(int i=0;i<items.length();i++){
+                    JSONObject row=items.getJSONObject(i);
+                    row.remove("id");
+                    String pkg=row.optString("pkg");
+                    if(!notify||!"ready".equals(row.optString("state"))||ignored.contains(pkg))continue;
+                    String action=OptimizationRules.actionFor(OptimizationRules.RULES.get(pkg),row.optString("grade"),true);
+                    if(!action.equals(row.optString("action")))continue;
+                    if("archive".equals(action))archives++;
+                    else if("restrict".equals(action))limits++;
+                }
+                o.put("pendingArchive",archives).put("pendingRestrict",limits);
+                if(!summary)o.put("report",saved);
             }
-            o.put("ignored",new JSONArray(d.getStringSet("ignore",Collections.<String>emptySet())));
         }
         return o;
     }
@@ -97,7 +111,7 @@ final class SystemOptimizer {
         if(!BUSY.compareAndSet(false,true))return;
         try{
             AdbService adb=AdbService.shared(c,new AdbClient.Log(){public void line(String s){}});
-            new SystemOptimizer(c,adb,true,cancelled).run(new JSONObject().put("op","scan"));
+            new SystemOptimizer(c,adb,true,cancelled).reviewWeekly();
         }finally{BUSY.set(false);}
     }
 
@@ -301,7 +315,24 @@ final class SystemOptimizer {
             .put("source",source).put("listMs",listMs)
             .put("rows",rows).put("offline",offline).put("andvm",inAndVm()).put("issue",channelIssue);
     }
+    // No selection, command dispatch or history writes in the scheduled path.
+    private void reviewWeekly()throws Exception{
+        if(!scheduled||cancelled()||android.os.Process.myUid()/100000!=0)return;
+        service.beginOptimization(ctx);
+        try{
+            JSONObject report=scan().put("reviewOnly",true);
+            if(!cancelled())saveReport(report);
+        }finally{service.endOptimization();}
+    }
+    private String saveReport(JSONObject report)throws Exception{
+        if(offline)report.put("offline",true).put("issue",channelIssue);
+        SharedPreferences.Editor editor=db.edit().putString(LAST,report.toString());
+        if(!report.optBoolean("offline")&&!report.optBoolean("noList"))editor.putBoolean("seen",true);
+        if(scheduled)editor.putLong(AUTO,report.optLong("at")).remove("autoDone");
+        return editor.commit()?null:"storage";
+    }
     private String execute(JSONObject row,Set<String> keep)throws Exception{
+        if(scheduled)return "invalid";
         String p=row.getString("pkg"),action=row.getString("action");
         if(!row.has("id")||action.isEmpty()||!action.equals(OptimizationRules.actionFor(
                 OptimizationRules.RULES.get(p),row.optString("grade"),scheduled)))return "changed";
@@ -313,8 +344,8 @@ final class SystemOptimizer {
         if("archive".equals(action)){
             String id=policy.identity(p);
             if(!row.getString("id").startsWith(id+"/"))return "changed";
-            String tier=service.optimizerArchive(p,!scheduled,id);
-            if("failed".equals(tier)||"archiveDenied".equals(tier)||"changed".equals(tier))return tier;
+            String tier=service.optimizerArchive(p,id);
+            if("failed".equals(tier)||"changed".equals(tier))return tier;
             row.put("tier",tier);
             ok=true;
         }else{
@@ -328,6 +359,7 @@ final class SystemOptimizer {
     }
 
     private String run(JSONObject input)throws Exception{
+        if(scheduled)return "invalid";
         if(android.os.Process.myUid()/100000!=0)return "profile";
         if(cancelled())return "cancelled";
         service.beginOptimization(ctx);
@@ -358,7 +390,7 @@ final class SystemOptimizer {
                                 &&!Boolean.TRUE.equals(input.opt("archiveConsent")))return "invalid";
                     }
                 }
-            }else if(scheduled)selected.addAll(ready);
+            }
             int done=0;
             if(!selected.isEmpty()){
                 // Consume the old token before any write. A failed response must not replay a batch.
@@ -378,11 +410,7 @@ final class SystemOptimizer {
                 report.put("processed",selected.size()).put("done",done).put("completed",System.currentTimeMillis());
                 service.optimizerChanged();
             }
-            if(offline)report.put("offline",true).put("issue",channelIssue);
-            SharedPreferences.Editor editor=db.edit().putString(LAST,report.toString());
-            if(!report.optBoolean("offline")&&!report.optBoolean("noList"))editor.putBoolean("seen",true);
-            if(scheduled)editor.putLong(AUTO,report.optLong("at")).putInt("autoDone",done);
-            return editor.commit()?null:"storage";
+            return saveReport(report);
         }finally{service.endOptimization();}
     }
 }
