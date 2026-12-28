@@ -2695,12 +2695,17 @@ public class AdbService {
         int designMah = designMah();
         int typical = BatteryScale.device();
         int mode = appCtx == null ? 0 : appCtx.getSharedPreferences("app", 0).getInt("battery_cap_mode", 0);
-        int scale = BatteryScale.capacity(mode, typical, designMah, cap[0], cap[2]);
+        boolean estimated = "default".equals(designSrc);
+        int reference = BatteryScale.autoReference(typical, designMah, cap[0], cap[2], estimated);
+        int basis = estimated && mode == 0 ? 0 : designMah;
+        int scale = BatteryScale.capacity(mode, typical, basis, cap[0], cap[2]);
         int learnedLast = cap[0] * scale, learnedMin = cap[1] * scale;
         // Mixed firmware histories may include a pre-converted high.
-        int learnedMax = cap[2] * BatteryScale.capacity(mode, typical, designMah, cap[2], cap[2]);
+        int learnedMax = cap[2] * (scale == 2 && mode == 2
+                ? BatteryScale.capacity(mode, typical, designMah, cap[2], cap[2]) : scale);
         String key = typical + "/" + designMah + "/" + scale;
         AppOpsPower.rawLearned = cap[0];
+        AppOpsPower.inferredDesign = typical == 0 ? reference : 0;
         // 健康度：Last + EMA 平滑（α=0.3）。
         // 规则：默认只降不升（老化）；唯一例外是「平滑值比基线高 ≥5%」→ 视为换电池/重校准，
         // 重设基线并进入 24h 校准期，允许继续上升直到稳定，之后恢复只降。
@@ -2765,6 +2770,7 @@ public class AdbService {
             o.put("design_src", designSrc);
             o.put("design_low", designLow);
             o.put("raw_last", cap[0]).put("raw_min", cap[1]).put("raw_max", cap[2]);
+            o.put("inferred_2s", typical == 0 && reference > 0);
             o.put("cap_factor", scale).put("cap_mode", mode).put("typical_2s", typical);
             AppOpsPower.attachLivePower(appCtx, o);
             batteryDiagnostic = o.toString();

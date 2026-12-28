@@ -6,8 +6,10 @@ final class BatteryScale {
     private BatteryScale() {}
     // https://m.vivo.com.cn/vivo/param/iqooz8 (2500 mAh at 7.78 V)
     // https://www.vivo.com.cn/vivo/param/iqooneo9sproplus (2750 mAh at 7.82 V)
+    // https://www.vivo.com.cn/vivo/param/iqooneo5 (2200 mAh at 7.74 V, equivalent to 4400 mAh)
     static int typical(String maker, String model) {
         if (!"vivo".equalsIgnoreCase(maker) && !"iqoo".equalsIgnoreCase(maker)) return 0;
+        if ("V2055A".equalsIgnoreCase(model)) return 4400;
         if ("V2314A".equalsIgnoreCase(model)) return 5000;
         if ("V2403A".equalsIgnoreCase(model)) return 5500;
         return 0;
@@ -18,9 +20,18 @@ final class BatteryScale {
     }
 
     // Use the vendor's equivalent design for detection even with a custom denominator.
-    // A low learned capacity alone on an unknown phone is never evidence of a 2S pack.
+    // Only infer from a real design value. Historical high and last must both be plausible.
+    static boolean inferred(int design, int last, int max) {
+        return design > 0 && last > 0 && max >= last && 100L * max <= 49L * design;
+    }
+
+    static int autoReference(int profile, int design, int last, int max, boolean estimated) {
+        if (profile > 0) return profile;
+        return !estimated && inferred(design, last, max) ? design : 0;
+    }
     static int capacity(int mode, int typical, int design, int last, int max) {
-        if (last <= 0 || mode == 1 || (mode != 2 && typical <= 0)) return 1;
+        if (last <= 0 || mode == 1) return 1;
+        if (mode == 0 && typical <= 0) return inferred(design, last, max) ? 2 : 1;
         int ref = typical > 0 ? typical : design;
         if (ref <= 0 || last * 2L > ref * 1.10) return 1;
         if (mode == 2) return 2;

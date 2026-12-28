@@ -191,6 +191,7 @@ public final class AppOpsPower {
 
     /** 读取实时充/放电功率（纯系统 API，不跑 shell，无后台耗电）。 */
     static volatile int rawLearned;
+    static volatile int inferredDesign;
     private static volatile boolean seenEquivalentCounter;
 
     public static JSONObject readLivePower(Context ctx) {
@@ -230,6 +231,7 @@ public final class AppOpsPower {
             } catch (Throwable ignored) { }
 
             int typical = BatteryScale.device();
+            int reference = typical > 0 ? typical : inferredDesign;
             int counter = 0;
             int rawNow = 0;
             int rawAvg = 0;
@@ -240,7 +242,7 @@ public final class AppOpsPower {
                     int a = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
                     if (n != Integer.MIN_VALUE) rawNow = n;
                     if (a != Integer.MIN_VALUE) rawAvg = a;
-                    if (typical > 0) {
+                    if (reference > 0) {
                         int c = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
                         if (c > 0) counter = c;
                     }
@@ -260,8 +262,8 @@ public final class AppOpsPower {
             double absMa = normalizeAbsCurrentMa(chosen, microUnit);
             int rawMv = voltageMv;
             int mode = ctx.getSharedPreferences("app", 0).getInt("battery_power_mode", 0);
-            if (BatteryScale.equivalentCounter(typical, level, counter)) seenEquivalentCounter = true;
-            int factor = BatteryScale.voltage(mode, typical, rawMv, seenEquivalentCounter, rawLearned);
+            if (BatteryScale.equivalentCounter(reference, level, counter)) seenEquivalentCounter = true;
+            int factor = BatteryScale.voltage(mode, reference, rawMv, seenEquivalentCounter, rawLearned);
             voltageMv *= factor;
             double absWatts = BatteryScale.watts(absMa, voltageMv);
             // 状态语义：插电且非放电视为充电/满电涓流；未插电为电池放电功耗，watts/current_ma 一律为非负绝对值
@@ -274,6 +276,7 @@ public final class AppOpsPower {
             o.put("supported", voltageMv > 0 && (chosen != 0 || full));
             o.put("raw_mv", rawMv).put("raw_watts", BatteryScale.watts(absMa, rawMv));
             o.put("power_factor", factor).put("power_mode", mode).put("typical_2s", typical);
+            o.put("inferred_2s", typical == 0 && reference > 0);
             o.put("counter_equiv", seenEquivalentCounter);
             if (counter > 0) o.put("counter_uah", counter);
             o.put("voltage_mv", voltageMv);

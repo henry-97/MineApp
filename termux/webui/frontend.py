@@ -4546,8 +4546,8 @@ function cellControls(b){
   return '<details class="cell-cal"><summary>' + T('cellTitle') + '</summary>'
     + choice('cellCap','cellCap',b.cap_mode,'cellDouble')
     + choice('cellVolt','cellVolt',b.power_mode,'cellPack')
-    + '<div class="info-note">' + T('cellHint') + '</div>'
-    + '<button class="ghost" id="applyCell">' + T('cellSave') + '</button></details>';
+    + '<button class="ghost" id="applyCell">' + T('cellSave') + '</button>'
+    + '<div class="info-note">' + T('cellHint') + '</div></details>';
 }
 function saveCellModes(){
   var btn = document.getElementById('applyCell');
@@ -4843,7 +4843,7 @@ function pollA11yThenPair(tries){
 /* ---------------- 列表缓存 ----------------
    App 被杀掉再进来时（换图标也会把进程带走），1 分钟内直接用上次的快照，
    不再自动重拉一次列表；手动点刷新永远重新拉。 */
-var CACHE_KEY='listCache711',CACHE_TTL=60000;
+var CACHE_KEY='listCache712',CACHE_TTL=60000;
 var listGeneration=0, statsBusy=false, statTimer=0, firstPaint=0, aotAt=0, uiGuard=0;
 function progressLabel(text){
   var el=document.getElementById('stat');if(el&&!busy)el.textContent=text;
