@@ -1233,14 +1233,14 @@ var I18N = {
     bannerA11y: '开启无障碍并自动配对',
     bannerAuto: '无线 ADB 自动配对',
     bannerRecoverTitle: '等待 WLAN 自动恢复本地 ADB',
-    bannerRecoverWifiHint: '重启后连上任意已信任 WLAN 或无外网热点，将自动恢复本地 ADB {p}（恢复后可随时断开 WLAN）。',
+    bannerRecoverWifiHint: '连上可信 WLAN 后会尝试恢复本地 ADB {p}。恢复后可断开 WLAN。',
     bannerRecoverReadyTitle: '重启后尚未恢复本地 ADB',
     bannerRecoverReadyHint: '已具备自动恢复条件，点击下方按钮即可无需电脑恢复本地 ADB {p}。',
     bannerRecoverUntrustedHint: '请查看系统弹窗，仅在信任的 WLAN 上允许调试。若已关闭弹窗，可点下方按钮重试，本次开机不会自动重复请求。',
-    bannerRecoverOsBugHint: 'Android 11/12 系统存在原生 Bug，重启后会清空已信任 WLAN 记录；点下方按钮并在系统弹窗点一次「允许」即可自动完成恢复（升级 Android 13+ 后可免弹窗静默恢复）。',
+    bannerRecoverOsBugHint: '系统可能在重启后再次确认网络。请仅在可信 WLAN 上允许调试。',
     bannerRecoverNow: '立即恢复本地 ADB',
     bannerRecovering: '正在恢复本地 ADB…',
-    bannerRecoveringHint: '正在恢复：若弹出系统无线调试授权框，勾选「始终允许」并点「允许」即可自动完成…',
+    bannerRecoveringHint: '正在恢复。如系统要求确认，请先核对当前 WLAN 是否可信。',
     bannerRecoverOk: '本地 ADB 已恢复',
     bannerRecoverFail: '自动恢复未完成：{m}',
     bannerA11yPending: '等待无障碍连接…',
@@ -1568,7 +1568,7 @@ var I18N = {
     bootRecGuidePair: '重启自恢复 ADB 当前「未就绪」：需要先在「无线 ADB」模式下完成一次无线配对。\n\n配对完成后可随时切回 Shizuku 或其他通道，重启连上已信任 WLAN 仍会自动恢复本地 ADB 5555 并无缝兜底。\n\n是否现在切换到「无线 ADB」并开始自动配对？',
     bootRecOn: '已开启重启自动恢复', bootRecOff: '已关闭重启自动恢复',
     rebootBtn: '重启',
-    rebootAsk: '确定现在重启手机？\n开启「重启自恢复」且已完成无线配对时，重启连上已信任 WLAN 会自动恢复本地 ADB。',
+    rebootAsk: '确定现在重启手机？\n重启后会尝试恢复本地 ADB。若系统要求确认，请在可信 WLAN 上手动恢复。',
     rebootAskUnready: '确定现在重启手机？\n当前尚未具备重启自恢复条件（需先完成无线配对并自动授予权限），重启后需重新授权 ADB。',
     rebootNoAdb: '当前调试通道未连接，无法在应用内重启',
     rebooting: '正在重启手机…',
@@ -1667,14 +1667,14 @@ var I18N = {
     bannerA11y: 'Enable accessibility and pair',
     bannerAuto: 'Pair ADB over Wi-Fi',
     bannerRecoverTitle: 'Waiting for WLAN to restore local ADB',
-    bannerRecoverWifiHint: 'After reboot, connect to any trusted WLAN or offline hotspot to auto-restore local ADB {p} (you can turn WLAN off afterwards).',
+    bannerRecoverWifiHint: 'Connect to trusted Wi-Fi to try restoring local ADB {p}. Wi-Fi can be turned off afterwards.',
     bannerRecoverReadyTitle: 'Local ADB awaiting post-reboot restore',
     bannerRecoverReadyHint: 'Auto-recovery is ready — tap below to restore local ADB {p} without a PC.',
     bannerRecoverUntrustedHint: 'Only allow debugging on a trusted network. If you closed the prompt, retry below. No repeated automatic requests this boot.',
-    bannerRecoverOsBugHint: 'Android 11/12 has an OS bug that forgets trusted WLANs on reboot — tap below and press Allow once to restore automatically (Android 13+ restores silently).',
+    bannerRecoverOsBugHint: 'Android may request confirmation again after reboot. Only allow debugging on trusted Wi-Fi.',
     bannerRecoverNow: 'Restore local ADB now',
     bannerRecovering: 'Restoring local ADB…',
-    bannerRecoveringHint: 'Restoring: if the system prompt appears, tick "Always allow" and tap Allow to finish automatically…',
+    bannerRecoveringHint: 'Restoring. If prompted, check that you trust this Wi-Fi network first.',
     bannerRecoverOk: 'Local ADB restored',
     bannerRecoverFail: 'Auto-restore incomplete: {m}',
     bannerA11yPending: 'Waiting for accessibility…',
@@ -2000,7 +2000,7 @@ var I18N = {
     bootRecGuidePair: 'Auto-recover ADB is "Not ready" yet: please complete a one-time wireless pairing in "Wireless ADB" mode first.\n\nYou can switch back to Shizuku or another channel afterwards — local ADB 5555 will still auto-recover on reboot over trusted WLAN.\n\nSwitch to "Wireless ADB" and start pairing now?',
     bootRecOn: 'Boot auto-recovery enabled', bootRecOff: 'Boot auto-recovery disabled',
     rebootBtn: 'Reboot',
-    rebootAsk: 'Reboot the phone now?\nWith Auto-recover enabled and wireless paired, local ADB will restore automatically once connected to a trusted WLAN.',
+    rebootAsk: 'Reboot the phone now?\nLocal ADB recovery will be attempted. If Android requires approval, restore manually on trusted Wi-Fi.',
     rebootAskUnready: 'Reboot the phone now?\nBoot auto-recovery is not ready yet (requires wireless pairing + permission), so you will need to re-authorize ADB after reboot.',
     rebootNoAdb: 'ADB is not connected — cannot reboot from the app',
     rebooting: 'Rebooting device…',
@@ -5054,6 +5054,12 @@ function updateBanner(d){
     title = T('bannerLegacy');
     hint = T('bannerLegacyHint');
     pairAfterA11y = false;
+  } else if (bootRecReady && d.boot_recover_quiet && wifiConnected){
+    title = policyText('本地 ADB 未连接','Local ADB offline');
+    hint = policyText('仅静默重连。需要管理应用时，可在可信 WLAN 上手动恢复。','Silent retries only. Restore on trusted Wi-Fi when needed.');
+    primary = T('bannerRecoverNow');
+    primaryMode = 'recover';
+    pairAfterA11y = false;
   } else if (bootRecReady && !wifiConnected){
     title = T('bannerRecoverTitle');
     hint = T2('bannerRecoverWifiHint', {p: adbPort});
@@ -6639,7 +6645,9 @@ function recoveryWord(key){
     mdns_timeout:['未发现连接端口','Service not found'],revoked:['系统已撤销配对','Pairing revoked'],
     permission:['调试已连接 · 权限未就绪','Connected · permission missing'],pair_failed:['本次配对未完成','Pairing incomplete'],
     no_perm:['缺少设置写入权限','Settings permission missing'],waiting_wifi:['等待 WLAN','Waiting for Wi-Fi'],
-    no_pair:['尚未配对','Not paired'],untrusted_wifi:['等待你确认当前 WLAN','Check Wi-Fi consent'],
+    manager_ok:['管理通道查询通过','Manager verified'],
+    quiet:['静默重连未接通','Silent retry offline'],
+    no_pair:['尚未配对','Not paired'],untrusted_wifi:['无线调试未保持开启','Wireless debugging did not stay on'],
     wireless_off:['无线调试已关闭，无法在线复验','Wireless debugging off'],
     write_blocked:['上次系统拒绝写入','Last write was blocked'],ok:['恢复成功','Recovered'],
     failed:['上次恢复未完成','Recovery incomplete'],promote_failed:['本机通道未就绪','Local channel unavailable']};
@@ -6652,6 +6660,7 @@ function bootState(s){
   if(s.dev===false&&!s.paired)return policyText('已开启 · 请核对开发者选项','On · check developer options');
   if(!s.paired)return s.hasFile?policyText('已开启 · 配对待复核','On · verify pairing'):policyText('已开启 · 等待配对','On · pair first');
   if(!s.hasPerm)return policyText('已开启 · 等待权限','On · permission required');
+  if(s.quiet)return s.connected?policyText('仅静默恢复 · 已连接','Silent only · connected'):policyText('仅静默恢复 · 未连接','Silent only · offline');
   if(!s.wifiConnected&&!s.connected)return recoveryWord('waiting_wifi');
   if(s.phase==='retry'||s.phase==='mdns_timeout'||s.phase==='pair_failed')return policyText('已开启 · 连接待核实','On · verify connection');
   if(!s.connected&&s.status==='untrusted_wifi')return recoveryWord('untrusted_wifi');
@@ -6681,7 +6690,9 @@ function bootPanel(s){
    +'</div><div class="br-note">'+tx('最近无线验证 · ','Last wireless check · ')+escHtml(seen)
    +'<br>'+tx('上次恢复 · ','Last recovery · ')+escHtml(recoveryWord(s.status))+(s.lastAt?' · '+new Date(s.lastAt).toLocaleString():'')
    +(s.phase?'<br>'+tx('配对进度 · ','Pairing · ')+escHtml(recoveryWord(s.hasPerm&&s.phase==='permission'?'complete':s.phase)):'')
-   +'<br>'+tx('重启后需连接可信 WLAN，系统确认由你完成。','Reconnect to trusted Wi-Fi and review Android prompts.')
+   +'</div><div class="br-head"><label for="brQuiet">'+tx('仅静默恢复','Silent recovery only')+'</label>'
+   +'<label class="switch"><input id="brQuiet" type="checkbox" '+(s.quiet?'checked ':'')+((!s.enabled||bootBusy||bootActing)?'disabled':'')+'><span class="slider"></span></label></div>'
+   +'<div class="br-note">'+(s.quiet?tx('只连接已开启的通道，不主动打开无线调试。可在首页手动恢复。','Reuse active channels without turning on wireless debugging. Retry from Home.'):tx('若系统多次关闭无线调试，将自动改为仅静默恢复。','Repeated wireless debugging rejections switch recovery to silent only.'))
    +'</div><div class="br-actions"><button class="edit" id="brCheck">'+tx('重新检测','Check')+'</button>'
    +'<button class="edit" id="brPair">'+tx('无线配对','Pair')+'</button><button class="edit" id="brCopy">'+tx('复制摘要','Copy')+'</button>'
    +'<button class="edit" id="tuneRebootBtn">'+T('rebootBtn')+'</button></div>'
@@ -6711,6 +6722,10 @@ function bootQuery(action){
     if(action==='check')bootResult=recoveryWord(s.probe);
     if(s.hasPerm&&s.phase==='permission')s.phase='complete';
     if(action==='on'||action==='off')bootResult=s.enabled===(action==='on')?bootState(s):policyText('开关未保存','Not saved');
+    if(action==='quiet'||action==='auto'){
+      bootResult=s.quiet===(action==='quiet')?bootState(s):policyText('开关未保存','Not saved');
+      load(true,true);
+    }
     if(bootPoll&&s.phase!==bootSeen){
       bootSeen=s.phase;
       if(s.phase)toast(recoveryWord(s.phase),2500);
@@ -6744,6 +6759,11 @@ function wireBoot(d){
     };
   }
   var ck=document.getElementById('brCheck'),pair=document.getElementById('brPair'),copy=document.getElementById('brCopy');
+  var quiet=document.getElementById('brQuiet');
+  if(quiet)quiet.onchange=function(e){
+    if(!e.isTrusted||document.hidden||bootBusy||bootActing){paintBoot();return;}
+    bootQuery(this.checked?'quiet':'auto');
+  };
   if(ck)ck.onclick=function(){bootQuery('check');};
   if(pair)pair.onclick=function(e){if(e.isTrusted&&!bootPoll)bootSetting('pair');};
   if(copy)copy.onclick=function(e){

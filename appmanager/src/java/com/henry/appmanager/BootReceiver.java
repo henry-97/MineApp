@@ -5,13 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
-/**
- * 开机广播接收器：重启解锁后若用户已开启「重启自恢复」且具备前置条件
- * （Android 11+、已有无线配对密钥、持有 WRITE_SECURE_SETTINGS）：
- *   1. 统一登记 JobScheduler「连上任意 WLAN（不要求外网）即恢复本地 ADB 5555」任务；
- *   2. 若开机瞬间已连上 WLAN，同时用 goAsync() 在后台线程立刻触发一次恢复，免去 Job 排队等待。
- *      （AdbAutoRecover 内部用 AtomicBoolean 去重，恢复成功后自动取消 Job。）
- */
+/** Only attempt an existing local channel here. Active recovery belongs to the job. */
 public class BootReceiver extends BroadcastReceiver {
 
     private static final String TAG = "AdbAutoRecover";
@@ -26,30 +20,27 @@ public class BootReceiver extends BroadcastReceiver {
         final Context app = context.getApplicationContext() != null
                 ? context.getApplicationContext() : context;
         if (!AdbAutoRecover.supported() || !AdbAutoRecover.isEnabled(app)) return;
-        if (!AdbAutoRecover.isReady(app)) {
-            Log.i(TAG, "收到 BOOT_COMPLETED，但尚未完成无线配对或未授予 WRITE_SECURE_SETTINGS，跳过自动恢复");
-            return;
-        }
-        Log.i(TAG, "收到 BOOT_COMPLETED，启动/登记 WLAN 自动恢复 ADB 5555");
-        if (AdbService.isWifiConnected(app)) {
-            final PendingResult pr = goAsync();
-            new Thread(new Runnable() {
-                @Override public void run() {
-                    boolean ok = false;
-                    try {
-                        ok = AdbAutoRecover.recoverBlocking(app, "boot", false);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "boot 即时恢复异常: " + t);
-                    } finally {
-                        if (!ok && WifiAdbGate.canSchedule(app) && AdbAutoRecover.isReady(app)) {
-                            AdbAutoRecover.scheduleWhenWifiConnected(app);
-                        }
-                        try { pr.finish(); } catch (Throwable ignored) { }
-                    }
-                }
-            }, "adb-boot-recover").start();
-        } else {
-            AdbAutoRecover.scheduleWhenWifiConnected(app);
-        }
+        if (!AdbAutoRecover.hasPairKey(app) &&
+                !app.getSharedPreferences("app",0).getBoolean("adb_boot_recover",false))return;
+        Log.i(TAG,"boot received edition="+app.getPackageName()+" elapsed="+android.os.SystemClock.elapsedRealtime());
+        final PendingResult pending=goAsync();
+        final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+        final java.util.concurrent.atomic.AtomicBoolean ended=new java.util.concurrent.atomic.AtomicBoolean();
+        final Runnable fallback=new Runnable(){public void run(){
+            if(!ended.compareAndSet(false,true))return;
+            try{AdbAutoRecover.scheduleBoot(app);}finally{pending.finish();}
+        }};
+        // Do not hold a boot broadcast while adbd or the key store is slow.
+        handler.postDelayed(fallback,1800L);
+        new Thread(new Runnable(){public void run(){
+            boolean ok=false;
+            try{ok=AdbAutoRecover.recoverBlocking(app,"fast",false);}
+            catch(RuntimeException e){Log.w(TAG,"boot probe failed");}
+            finally{
+                handler.removeCallbacks(fallback);
+                if(!ok)fallback.run();
+                else if(ended.compareAndSet(false,true))pending.finish();
+            }
+        }},"adb-boot-local").start();
     }
 }

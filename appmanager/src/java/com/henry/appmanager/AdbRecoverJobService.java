@@ -5,67 +5,63 @@ import android.app.job.JobService;
 import android.content.Context;
 import android.util.Log;
 
-import java.util.concurrent.atomic.AtomicInteger;
-
-/**
- * 由 JobScheduler 在连上任意 WLAN（不要求外网连通）时唤醒：
- * 临时打开 adb_wifi_enabled → mDNS 发现端口 → TLS 下发 tcpip:<port> → 关闭 adb_wifi_enabled。
- * 成功后本地 127.0.0.1:5555 持久生效，即便随后关掉 Wi-Fi 也能一直使用直到下次重启。
- */
+/** Probe already authorized channels first, including when WLAN is late. */
 public class AdbRecoverJobService extends JobService {
+    private volatile Thread worker;
 
-    private static final String TAG = "AdbAutoRecover";
-    /** 单次启动周期内最多重试 3 次，避免异常情况下反复拉起 */
-    private static final int MAX_RETRIES = 3;
-    private static final AtomicInteger RETRIES = new AtomicInteger(0);
-
-    private volatile boolean stopped;
-
-    @Override
-    public boolean onStartJob(final JobParameters params) {
-        stopped = false;
-        final Context app = getApplicationContext();
-        if (!AdbAutoRecover.supported() || !WifiAdbGate.canSchedule(app) || !AdbAutoRecover.isReady(app)) {
-            return false;
-        }
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                boolean reschedule = false;
-                try {
-                    boolean ok = AdbAutoRecover.recoverBlocking(app, "job", false);
-                    if (ok) {
-                        RETRIES.set(0);
-                        reschedule = false;
-                    } else if (!stopped) {
-                        String st = AdbAutoRecover.lastStatus(app);
-                        // 不可自动自愈的状态直接结束，不再重试
-                        boolean fatal = "no_pair".equals(st)
-                                || "no_perm".equals(st)
-                                || "untrusted_wifi".equals(st)
-                                || "write_blocked".equals(st)
-                                || "unsupported".equals(st);
-                        if (!fatal && WifiAdbGate.canSchedule(app) && RETRIES.incrementAndGet() <= MAX_RETRIES) {
-                            reschedule = true;
-                            Log.i(TAG, "Job 暂未恢复 (status=" + st + ")，申请退避重试 #" + RETRIES.get());
-                        }
-                    }
-                } catch (Throwable t) {
-                    Log.w(TAG, "Job 执行异常: " + t);
-                } finally {
-                    try {
-                        jobFinished(params, reschedule);
-                    } catch (Throwable ignored) { }
-                }
+    // A short-lived, bind-only name serializes automatic recovery across editions.
+    // No listening socket, messages, network port or permanent lock file.
+    private static boolean runProbe(Context app){
+        String name="com.henry.appmanager.boot."+android.os.Process.myUserHandle().hashCode();
+        for(int i=0;i<21;i++){
+            if(Thread.currentThread().isInterrupted()||!AdbAutoRecover.isEnabled(app))return false;
+            android.net.LocalSocket guard=new android.net.LocalSocket();
+            try{
+                guard.bind(new android.net.LocalSocketAddress(name));
+                return AdbAutoRecover.recoverBlocking(app,"job",false);
+            }catch(java.io.IOException busy){
+                if(i==0)Log.i("AdbAutoRecover","peer busy; wait for local channel");
+            }finally{
+                try{guard.close();}catch(java.io.IOException ignored){}
             }
-        }, "adb-recover-job").start();
+            try{Thread.sleep(350);}catch(InterruptedException e){
+                Thread.currentThread().interrupt();return false;
+            }
+        }
+        return false;
+    }
+    @Override public boolean onStartJob(final JobParameters params) {
+        final Context app=getApplicationContext();
+        if(!AdbAutoRecover.isEnabled(app))return false;
+        final int attempt=params.getExtras().getInt("attempt",0);
+        worker=new Thread(new Runnable(){public void run(){
+            boolean ok=false;
+            try{
+                ok=runProbe(app);
+            }catch(Throwable error){
+                Log.w("AdbAutoRecover","job error "+error.getClass().getSimpleName());
+            }
+            final Thread self=Thread.currentThread();
+            final boolean success=ok;
+            new android.os.Handler(getMainLooper()).post(new Runnable(){public void run(){
+                if(worker!=self)return;
+                worker=null;
+                jobFinished(params,false);
+                String state=AdbAutoRecover.lastStatus(app);
+                if(success||attempt>=3||!AdbAutoRecover.isEnabled(app))return;
+                if("no_pair".equals(state)||"write_blocked".equals(state)||
+                        "no_perm".equals(state)||"untrusted_wifi".equals(state))return;
+                AdbAutoRecover.scheduleRetry(app,attempt+1,"waiting_wifi".equals(state));
+            }});
+        }},"adb-recover-job");
+        worker.start();
         return true;
     }
 
-    @Override
-    public boolean onStopJob(JobParameters params) {
-        stopped = true;
-        Context app = getApplicationContext();
-        return WifiAdbGate.canSchedule(app) && AdbAutoRecover.isReady(app);
+    @Override public boolean onStopJob(JobParameters params){
+        Thread t=worker;
+        worker=null;
+        if(t!=null)t.interrupt();
+        return AdbAutoRecover.isEnabled(getApplicationContext())&&params.getExtras().getInt("attempt",0)<3;
     }
 }

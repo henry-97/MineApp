@@ -608,7 +608,7 @@ public class AdbService {
      * 检查是否存在活跃的 TRANSPORT_WIFI 网络（不要求具备外网连通性）。
      */
     public static boolean isWifiConnected(android.content.Context ctx) {
-        if (ctx == null) return true;
+        if (ctx == null) return false;
         try {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
                     ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
@@ -623,7 +623,7 @@ public class AdbService {
             }
             return false;
         } catch (Throwable ignored) {
-            return true;
+            return false;
         }
     }
 
@@ -745,8 +745,10 @@ public class AdbService {
                 switchToTcpChannel(c, s, targetPort, tcp, keepChannel);
                 Log.i(TAG, "tcpip:" + targetPort + " 静默认证成功（第 " + (i + 1)
                         + " 次探测），" + (keepChannel ? "已就绪为保活通道" : "已切到持久本地 ADB 通道"));
-                AdbAutoRecover.onWirelessPromoted(c, s);
-                Bridge.notifyRecovered();
+                if(knownWifiPort==0){
+                    AdbAutoRecover.onWirelessPromoted(c, s);
+                    Bridge.notifyRecovered();
+                }
                 return true;
             }
         }
@@ -895,15 +897,25 @@ public class AdbService {
             try {
                 String cur = ShizukuShell.run("settings get global adb_wifi_enabled", 3000).trim();
                 if (!"1".equals(cur)) {
-                    if(!"0".equals(cur)||!WifiAdbGate.claim(app,false))return false;
+                    if(!"0".equals(cur)||WifiAdbGate.held(app))return false;
+                    long match=RecoveryCheck.stable(app);
+                    if(match==0||match!=RecoveryCheck.network(app)||
+                            !"0".equals(ShizukuShell.run("settings get global adb_wifi_enabled",3000).trim())
+                            ||!WifiAdbGate.claim(app,false))return false;
                     ShizukuShell.run("settings put global adb_wifi_enabled 1", 3000);
                     turnedWifiAdbOn = true;
                     try { Thread.sleep(1500); } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                     }
+                    if ("0".equals(ShizukuShell.run("settings get global adb_wifi_enabled",3000).trim())) {
+                        turnedWifiAdbOn=false;
+                        WifiAdbGate.result(app,true);
+                        return false;
+                    }
                 }
                 boolean ok = promoteWirelessToTcpip(app, true);
                 if (ok) {
+                    if(turnedWifiAdbOn)WifiAdbGate.result(app,false);
                     Log.i(TAG, "Shizuku(shell) 已借无线配对密钥静默升级持久 tcpip:" + targetPort
                             + "，Shizuku 退出后仍可保活");
                     return true;
@@ -939,6 +951,28 @@ public class AdbService {
         return null;
     }
 
+    // Never launch a permission flow to probe a secondary channel.
+    boolean checkSelectedManager(String name){
+        try{
+            if("shizuku".equals(name)&&ShizukuShell.usable())
+                return RecoveryCheck.verified(ShizukuShell.run(RecoveryCheck.COMMAND,3500));
+            if("root".equals(name)&&RootShell.active()&&rootVerified)
+                return RecoveryCheck.verified(RootShell.run(RecoveryCheck.COMMAND,3500));
+        }catch(Exception ignored){}
+        return false;
+    }
+    private volatile boolean rootVerified;
+    boolean checkLiveManager(){
+        synchronized(lock){
+            if(conn==null||!conn.isConnected())return false;
+            try{
+                if(RecoveryCheck.verified(conn.shell(RecoveryCheck.COMMAND,3500,true)))return true;
+            }catch(Exception ignored){}
+            drop();
+            return false;
+        }
+    }
+
     AdbClient probeTcpSilent(int tcpPort) {
         return tryConnectTcpSilent(tcpPort);
     }
@@ -952,6 +986,10 @@ public class AdbService {
         try {
             applyTcpKeys(c);
             c.connect(HOST, tcpPort, false);
+            if(!RecoveryCheck.verified(c.shell(RecoveryCheck.COMMAND,3500,true))){
+                c.close();
+                return null;
+            }
             return c;
         } catch (Throwable ignored) {
             try { c.close(); } catch (Throwable ignored2) { }
@@ -1799,7 +1837,14 @@ public class AdbService {
             if (ready && ShizukuShell.usable()) return "ok";
         }
         // Root 通道同样不依赖 ADB：su 存在即可用（首次调用会弹 Magisk 授权框）
-        if (RootShell.active()) return "ok";
+        if (RootShell.active()){
+            if(rootVerified)return "ok";
+            try{
+                rootVerified=RecoveryCheck.verified(RootShell.run(RecoveryCheck.COMMAND,5000));
+                if(rootVerified)return "ok";
+            }catch(Exception ignored){}
+            return "disconnected";
+        }
         synchronized (lock) {
             try {
                 conn();
@@ -3384,6 +3429,7 @@ public class AdbService {
             o.put("boot_recover_perm", AdbAutoRecover.hasWriteSecureSettings(appCtx));
             o.put("boot_recover_ready", AdbAutoRecover.isReady(appCtx));
             o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
+            o.put("boot_recover_quiet", WifiAdbGate.quiet(appCtx));
             o.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             o.put("boot_recover_connected", isLive());
             o.put("recovery", AdbAutoRecover.health(appCtx,this,false));
@@ -4344,6 +4390,7 @@ public class AdbService {
             out.put("wifi_connected", isWifiConnected(appCtx));
             out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
             out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
+            out.put("boot_recover_quiet", WifiAdbGate.quiet(appCtx));
             out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
@@ -4395,6 +4442,7 @@ public class AdbService {
             out.put("wifi_connected", isWifiConnected(appCtx));
             out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
             out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
+            out.put("boot_recover_quiet", WifiAdbGate.quiet(appCtx));
             out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
