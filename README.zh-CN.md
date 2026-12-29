@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.8"><img alt="v7.1.8 APKs under 330 KiB" src="https://img.shields.io/badge/v7.1.8%20APKs-%3C330%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.2"><img alt="v7.2 APKs under 340 KiB" src="https://img.shields.io/badge/v7.2%20APKs-%3C340%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/"><b>官网与使用说明</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>下载 APK</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">视频教程</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>网盘仓库(所有版本&amp;档位明细库)</b></a>
 </p>
 
-[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.8/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.8/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.8/pkg-safety-v2.json.gz)
+[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.2/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.2/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.2/pkg-safety-v2.json.gz)
 
 > **Mine App（应用管理器）可以限制后台活动、归档闲置应用，支持 Android 7.0 及以上系统。** 经典版无需 Root 或 Shizuku。
 >
-> - **安装包小。** [v7.1.8](https://github.com/henry-97/MineApp/releases/tag/v7.1.8) 经典版为 **317.4 KiB**，多通道版为 **329.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
+> - **安装包小。** [v7.2](https://github.com/henry-97/MineApp/releases/tag/v7.2) 经典版为 **325.4 KiB**，多通道版为 **337.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
 > - **Android 11+ 无线配对。** 在性能调优页点开「重启自恢复 ADB」，可查看配对、权限和上次恢复结果。两个版本分别配对。
 > - **精准解限。** 只恢复本版可核实的修改。刷新列表不会重新施加后台限制。
+> - **[7.2](docs/RELEASE-7.2.md)** · 性能模式一键切换，新增短时增强与自动恢复保护。
 > - **[7.1.8](docs/RELEASE-7.1.8.md)** · 修复应用查找误报桌面不兼容和索引完成时间错误。
 > - **[7.1.7](docs/RELEASE-7.1.7.md)** · 改进电池健康度估算与性能模式适配，每次开机最多自动开启一次无线调试。
 > - **[7.1.6](docs/RELEASE-7.1.6.md)** · 每周体检改为只检查、只提醒。发现待优化项时，首页横幅会分别显示建议归档和建议限制的数量。后台不再自动停用或限制应用。
@@ -42,7 +43,7 @@
 > - **[7.1.1](docs/RELEASE-7.1.1.md)** · 针对 iQOO Z8（V2314A）和 iQOO Neo9S Pro+（V2403A），分别判断学习容量和电池电压是否需要换算，改善部分固件读数偏低的问题。
 > - **[7.1](docs/RELEASE-7.1.md)** · 进入「性能调优」，点开「重启自恢复 ADB」。开发者选项、无线调试、无线配对、设置写入权限、WLAN 和本机 ADB 旁边会按需显示「设置」。返回应用后自动更新状态。
 > - **增效提速·低打扰**：跨系统 **四级自动升级归档（L1–L4）** + **桌面建标**（支持 **建标亮屏保活** 与 **息屏后清理内存**）、三层深度后台限制与原生墓碑开关；**动态零事件无障碍**平时 `99.9%` 时间零屏幕事件订阅、不刷隐私记录；读内存与实时功率均走系统 API 不跑 shell，熄屏自动降频，后台 45 秒内零次 shell 调用。
-> - **性能模式不费电**：它只解除 CPU 峰值主频上限，不会让 CPU 一直满血跑——前台任务干完就回落低频。真正吃掉待机的是后台偷偷唤醒，所以推荐「**性能模式 + 限制后台**」，比压主频的「均衡」更快也更省。
+> - **放开主频，管住后台。** 前台任务按需提速。建议在应用列表中限制不需要常驻的应用，减少后台唤醒、联网和刷新。
 > - **底层级加速与日常刚需**：原生支持 AOT Speed 单应用/批量静态预编译 + **夜间 AOT 保持**（仅凌晨 02:00–05:00 满电息屏补编）、10 万+ 应用风险库（仅保留本机已安装应用，不占存储）与独家反馈、零拷贝即时分享 APK、本地 `.apk/.apk.1` ADB 直装，以及免权限归档/限制列表备份与恢复。
 
 ---
@@ -105,7 +106,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | 依赖 Shizuku | **否 ✓** | 否 | 是 | 是 |
 | 自带 ADB 客户端 | **是（含纯 Java 无线配对） ✓** | — | 否（走 Shizuku） | 否（走 Shizuku） |
 | 需要常驻后台服务 | **仅通知栏 ✓** | 否 | 是（Shizuku 常驻） | 是（Shizuku 常驻） |
-| APK 体积 | **317.4 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
+| APK 体积 | **325.4 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
 | 批量冻结 / 解冻 | **支持** | — | 支持 | 支持 |
 | 桌面建标 + 自动回档 | **支持 ✓** | — | 部分支持 | 部分支持 |
 | 冻结后重启仍有效 | **是（支持重启自恢复通道） ✓** | 否 | 是 | 是 |
@@ -158,7 +159,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | **应用查找**（3.8 起） | 点每行的定位按钮，就直接跳到该应用所在的桌面页并打开文件夹 —— 应用再多也能一眼找到。索引只需构建一次；没有索引或索引没建完时，列表上方会给出提示，点一下直达设置页补齐 |
 | **白名单（免限制）** | 把应用加进系统的 doze / standby 白名单（`MILLET_NO_RESTRICT_APP`），系统不再按「长时间未使用」压制它的后台活动。**注意：这不等同于 MIUI 界面上的「省电策略 → 无限制」** —— 那个开关由 `com.miui.powerkeeper` 自己维护，写 settings 改不动，需要到应用信息页单独设置。名单内的应用会显示「白名单」胶囊并置顶；页底实时汇总已选应用的 PSS 合计。**对白名单里的应用点「限制」，会先把它移出白名单**（不移出限制写不进去），点「解除限制」时再加回去 |
 | **AOT 编译 & 夜间保持** | `cmd package compile -m speed`，把 dex 提前编译成本地码，冷启动更快；**可单应用或批量编译**并自动从 `dumpsys package dexopt` 回读状态。开启**夜间保持 AOT**后仅在凌晨 02:00–05:00 满电息屏时给更新过的应用补编，手动关掉的绝不强行补回 |
-| **性能档位调优 & 安全重启** | 一键切换系统性能档位，并在被系统回退后自动重新施加；应用内触发重启前先执行 `sleep 1; sync;` 落盘缓冲，避免刚改完的设置丢失 |
+| **性能调优与安全重启** | 一键切换性能模式。短时增强包含温控与超时恢复保护。应用内重启前同步待写入的数据。 |
 | **内存排序** | 按 PSS 排序，一眼看出谁在吃内存；底部实时显示整机内存占用 |
 | **活跃监测** | 还在跑的应用，内存行左侧点一个**呼吸绿点**（依据系统 oom 档位判断，只有纯缓存进程不算）。谁在偷偷活动一眼就能看出来 |
 | **单应用清理** | 每行一个 **×**，走 `am force-stop` 把这个应用的**所有进程**停掉，连同最近任务卡片一起清（`am stack remove`）。点完标注立刻消失、整行 0.8 秒后移除，后台异步执行 |
@@ -198,7 +199,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 > **性能模式**
 >
-> 性能模式按系统能力显示。支持直接切换的 MIUI 和 HyperOS 设备会回读设置，无法确认时提示检查。其他设备提供系统设置入口，部分 vivo 设备可直达电池页，BOOST 由用户在系统中切换。
+> 在首页或「性能调优」点一下即可切换。Mine App 根据设备和管理通道选择可用方式，并核对执行结果。实际效果受机型、电量、温度和系统调度影响。
 >
 > 实际性能、发热和耗电量取决于设备与使用场景。
 
@@ -239,8 +240,8 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.1.8.apk` | 支持无线或本地 ADB，**317.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
-| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.1.8-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**329.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
+| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.2.apk` | 支持无线或本地 ADB，**325.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
+| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.2-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**337.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。

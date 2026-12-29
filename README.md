@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.8"><img alt="v7.1.8 APKs under 330 KiB" src="https://img.shields.io/badge/v7.1.8%20APKs-%3C330%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.2"><img alt="v7.2 APKs under 340 KiB" src="https://img.shields.io/badge/v7.2%20APKs-%3C340%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">Video guide (Chinese)</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>Quark Drive (all versions &amp; risk library)</b></a>
 </p>
 
-[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.8/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.8/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.8/pkg-safety-v2.json.gz)
+[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.2/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.2/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.2/pkg-safety-v2.json.gz)
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Small downloads.** In [v7.1.8](https://github.com/henry-97/MineApp/releases/tag/v7.1.8), Classic is **317.4 KiB** and Multi-Channel is **329.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
+> - **Small downloads.** In [v7.2](https://github.com/henry-97/MineApp/releases/tag/v7.2), Classic is **325.4 KiB** and Multi-Channel is **337.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
 > - **Wireless pairing on Android 11+.** Expand **Auto-recover ADB on reboot** in Performance Tuning to review pairing, permissions and the last recovery. Pair each edition separately.
 > - **Safer restrictions.** Unrestrict restores only verified changes. A refresh never reapplies a background restriction.
+> - **[7.2](docs/RELEASE-7.2.md)** · One-tap performance mode, short boosts and automatic recovery.
 > - **[7.1.8](docs/RELEASE-7.1.8.md)** · Fixed misleading launcher warnings and completion times in app lookup.
 > - **[7.1.7](docs/RELEASE-7.1.7.md)** · Better battery estimates and performance mode support. Wireless debugging opens automatically at most once per boot.
 > - **[7.1.6](docs/RELEASE-7.1.6.md)** · Weekly checks now only report suggestions. The home screen shows how many apps you could archive or restrict. Weekly checks no longer disable or restrict apps automatically.
@@ -42,7 +43,7 @@
 > - **[7.1.1](docs/RELEASE-7.1.1.md)** · Mine App now checks learned capacity and battery voltage separately on iQOO Z8 (V2314A) and iQOO Neo9S Pro+ (V2403A) to address low readings on some firmware versions.
 > - **[7.1](docs/RELEASE-7.1.md)** · In Performance Tuning, expand Auto-recover ADB on reboot. A Set up button appears beside each item that needs attention, covering Developer options, wireless debugging, pairing, secure settings access, Wi-Fi and local ADB. Status refreshes when you return.
 > - **Faster, Lighter & Quieter**: Pair the OS-agnostic **4-tier L1–L4 Archive engine** + **Home-Screen Archive Shortcuts** (with opt-in **Pin screen-on keep-alive** and **Clean memory after screen off**), 3-step deep Restrictions, and a rootless **Cached Apps Freezer** toggle. **Dynamic Zero-Event Accessibility** stays at `eventTypes = 0` 99.9% of the time (no privacy-log spam); RAM & live power polling use system APIs with zero shell forks in 45 s background tests.
-> - **"Performance" mode is not a battery hog**: it only lifts the CPU's peak-frequency cap — it does not pin the CPU at full tilt, and clocks drop back down as soon as foreground work is done. The real standby drain is background wakeups, so we recommend **Performance + Restrict**: faster *and* thriftier than capping the CPU.
+> - **Give foreground tasks room to run.** Restrict apps that do not need to stay active to reduce background wakeups, network use and refreshes.
 > - **Low-Level Acceleration & Daily Utilities**: Built-in Android AOT Speed per-app/batch compilation + **Nightly AOT Keeper** (02:00–05:00 while fully charged & screen off), 105,000-app risk DB (pruned strictly to locally installed apps) + Exclusive User Feedback, zero-copy APK sharing, local `.apk`/`.apk.1` ADB installer, and zero-permission archive/restrict list backup & restore.
 
 ---
@@ -107,7 +108,7 @@ The refresh button updates the list and shows separate timings for the list and 
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **317.4 KiB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **325.4 KiB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -162,7 +163,7 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 | **App finder** (since 3.8) | Tap the locate button on any row and it jumps straight to that app's home-screen page and opens the folder — find any app no matter how many you have. The index only needs building once; if there is none yet, or it is incomplete, a hint above the list takes you to Settings to build it |
 | **Allowlist (exempt)** | Adds an app to the system doze / standby allowlist (`MILLET_NO_RESTRICT_APP`), so the OS stops throttling it as "unused". **Note this is not the same as MIUI's *Battery saver → No restrictions*** — that toggle is separate state kept by `com.miui.powerkeeper`, cannot be written through `settings`, and has to be set on the app-info page. Allowlisted apps get a pill and sort to the top; the footer totals the PSS of everything you have ticked. **Hitting Restrict on an allowlisted app removes it from the allowlist first** (the restriction cannot be written otherwise); unrestricting adds it back |
 | **AOT compile & Nightly Keeper** | `cmd package compile -m speed` — pre-compiles dex to native code for faster cold starts (**per-app or in bulk**) and auto-detects existing AOT states from `dumpsys package dexopt`. **Nightly AOT Keeper** runs strictly between 02:00–05:00 while fully charged & screen off, recompiling only updated apps and never overriding manually disabled apps |
-| **Performance tuning & safe reboot** | One-tap system performance governor, automatically re-applied if the ROM reverts it; in-app reboot performs `sleep 1; sync;` before rebooting to flush recent `SettingsProvider` writes |
+| **Performance tuning and safe reboot** | Switch performance mode in one tap. Short boosts include thermal checks and timeout recovery. In-app reboot syncs pending writes first. |
 | **Memory sort** | Sort by PSS to see exactly what is eating RAM; the footer shows live system-wide memory usage |
 | **Activity monitor** | A **pulsing green dot** on the memory line marks apps that are actually running (based on the system's oom adj — only pure cached processes are excluded) |
 | **Per-app cleanup** | An **×** on every row runs `am force-stop`, stopping **every** process of that app and clearing its recents card too (`am stack remove`). The label clears instantly, the row leaves the list after 0.8 s, and the kill runs asynchronously in the background |
@@ -205,7 +206,7 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 > **Performance mode**
 >
-> Supported MIUI and HyperOS devices now check performance settings after a change and flag unconfirmed results. Other devices offer a shortcut to system settings. On supported vivo phones, open the battery page and switch BOOST there.
+> Use the switch on the home screen or in Performance tuning. Mine App selects a method based on your device and management channel and checks the result. Performance depends on hardware, battery, temperature and system policy.
 >
 > Performance, heat and battery use depend on the device and workload.
 
@@ -247,8 +248,8 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.1.8.apk` | Wireless or local ADB, **317.4 KiB** | Most users, including those without root or Shizuku |
-| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.1.8-multi.apk` | All Classic features plus optional Shizuku and root support, **329.4 KiB** | Users who already use Shizuku or root |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.2.apk` | Wireless or local ADB, **325.4 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.2-multi.apk` | All Classic features plus optional Shizuku and root support, **337.4 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).

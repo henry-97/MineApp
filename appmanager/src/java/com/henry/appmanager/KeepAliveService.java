@@ -467,6 +467,7 @@ public class KeepAliveService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        SmartBoost.cancel();
         sHandler = null;
         sTick = null;
         handler.removeCallbacksAndMessages(null);

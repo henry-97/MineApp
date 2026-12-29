@@ -3398,6 +3398,7 @@ public class AdbService {
             String localFz = freezerSupported ? readLocalFreezerSetting() : "";
             o.put("freezer", "enabled".equals(localFz) || "enabled_and_for_testing".equals(localFz));
             modeFields(o,powerRead(false));
+            compatibilityFields(o);
             for (String[] t : TUNABLE) {
                 o.put(t[0], truthy(shR("settings get " + t[1] + " " + t[2])));
             }
@@ -3594,9 +3595,78 @@ public class AdbService {
         if(known)o.put("perf",v[0]==1&&v[1]==0&&v[2]==0).put("save",v[1]==1).put("balanced",v[2]==1);
         else{o.remove("perf");o.remove("save");o.remove("balanced");}
     }
+    private int saverActive(){
+        try{
+            android.os.PowerManager pm=(android.os.PowerManager)appCtx.getSystemService(android.content.Context.POWER_SERVICE);
+            return pm==null?-1:pm.isPowerSaveMode()?1:0;
+        }catch(RuntimeException ignored){return -1;}
+    }
+    private boolean controlConnected(){return isLive()||RootShell.active()||ShizukuShell.active();}
+    // Save only the current session's opt-in. Normal battery operation alone
+    // must never turn on the MineApp switch before the user's first request.
+    private volatile boolean saverOptIn;
+    private void compatibilityFields(JSONObject o)throws Exception{
+        SmartBoost.fields(o);
+        boolean active=o.optBoolean("boostOn");
+        int saver=saverActive();
+        if(saver!=0)saverOptIn=false;
+        boolean compat=active||saverOptIn||!o.optBoolean("modeDirect");
+        o.put("saverState",saver).put("compat",compat);
+        if(compat)o.put("perf",active||saverOptIn);
+    }
+    private String disableSaver(){
+        String status=BatterySaverControl.disable(new BatterySaverControl.Device(){
+            public int active(){return saverActive();}
+            public int key(){
+                try{return android.provider.Settings.Global.getInt(appCtx.getContentResolver(),"low_power",-1);}
+                catch(RuntimeException ignored){return -1;}
+            }
+            public boolean connected(){return controlConnected();}
+            public boolean safe(){
+                android.os.PowerManager pm=(android.os.PowerManager)appCtx.getSystemService(android.content.Context.POWER_SERVICE);
+                android.os.BatteryManager bm=(android.os.BatteryManager)appCtx.getSystemService(android.content.Context.BATTERY_SERVICE);
+                int pct=bm==null?-1:bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                return pct>20 && pct<=100 && pm!=null && (android.os.Build.VERSION.SDK_INT<29 || pm.getCurrentThermalStatus()==0);
+            }
+            public String command(String cmd)throws Exception{return shDiag(cmd,4500,false).combined;}
+            public void waitForState(int ms)throws Exception{Thread.sleep(ms);}
+        });
+        if(("verified".equals(status)||"already".equals(status))&&saverActive()!=0)return "unverified";
+        return status;
+    }
+    private JSONObject compatibleMode(boolean on)throws Exception{
+        JSONObject out=new JSONObject().put("modeDirect",false).put("modeRom",PkgSafety.detectRom());
+        String result="verified";
+        if(!on){
+            saverOptIn=false;
+            SmartBoost.change(appCtx,this,false);
+        }else{
+            // Only probe the selected channel on user action. No silent privilege prompt.
+            boolean root=!ShizukuShell.active()&&(RootShell.active()||isLive())
+                && "0".equals(shellQuick("id -u",2500).trim());
+            String status=disableSaver();
+            if(!"verified".equals(status)&&!"already".equals(status)){
+                result=status;
+            }else if(root && android.os.Build.VERSION.SDK_INT>=29){
+                JSONObject boost=SmartBoost.change(appCtx,this,true);
+                int reason=boost.optInt("boostReason",-1);
+                if(!boost.optBoolean("boostOn")){
+                    if(reason==BoostPolicy.UNSUPPORTED || reason==BoostPolicy.NOT_ROOT)saverOptIn=true;
+                    else if(reason==BoostPolicy.HOT || reason==BoostPolicy.BATTERY)result="protected";
+                    else if(reason==BoostPolicy.BUSY)result="busy";
+                    else result="unverified";
+                }
+            }else saverOptIn=true;
+        }
+        compatibilityFields(out);
+        boolean ok="verified".equals(result)&&out.optBoolean("perf")==on;
+        if(!ok&&"verified".equals(result))result="unverified";
+        opDiag("mode compatible="+result+" requested="+on+" boost="+out.optBoolean("boostOn"));
+        return out.put("modeResult",result).put("on",out.optBoolean("perf")).put("adb_ok",ok);
+    }
     String powerState(){
         JSONObject o=new JSONObject();
-        try{modeFields(o,powerRead(false));OriginPower.snapshot(appCtx,o);}catch(Exception ignored){}
+        try{modeFields(o,powerRead(false));compatibilityFields(o);OriginPower.snapshot(appCtx,o);}catch(Exception ignored){}
         return o.toString();
     }
     public String setPerf(boolean on){return changeMode("perf",on,false).toString();}
@@ -3604,6 +3674,9 @@ public class AdbService {
         JSONObject o=new JSONObject();
         try{
             android.content.SharedPreferences sp=appCtx.getSharedPreferences("app",0);
+            boolean manualPerf=!background&&"perf".equals(key);
+            if(manualPerf&&(!supportsModes()||saverOptIn||SmartBoost.fields(o).optBoolean("boostOn")))
+                return compatibleMode(on);
             if(!supportsModes()||!PowerModes.mode(key)){
                 modeFields(o,new int[]{-1,-1,-1});
                 return o.put("modeResult","system");
@@ -3615,6 +3688,7 @@ public class AdbService {
             int[] before=powerRead(true);
             modeFields(o,before);
             if(!o.optBoolean("modeDirect")){
+                if(manualPerf)return compatibleMode(on);
                 opDiag("mode request="+key+" auto="+background+" channel="+currentChannelName()+" read=unavailable");
                 return o.put("modeResult","unavailable");
             }
@@ -4118,7 +4192,7 @@ public class AdbService {
         long b0=clock();
         try{out.put("battery",batterySample());}catch(Exception ignored){}
         try{putMem(out);}catch(Exception ignored){}
-        try{modeFields(out,powerRead(false));}catch(Exception ignored){}
+        try{modeFields(out,powerRead(false));compatibilityFields(out);}catch(Exception ignored){}
         long end=clock();
         String timing="list chan="+currentChannelName()+" apps="+packages.size()+" pss="+measured.ms+
             " packages="+pkgTime+" restrict="+checkTime+" battery="+(end-b0)+" base="+first+" subtotal="+(end-started)+"ms";

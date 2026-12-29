@@ -3883,6 +3883,7 @@ public class Bridge {
             String c = ("root".equals(v) || "shizuku".equals(v) || "wifi".equals(v)) ? v : "adb";
             // 经典版只有「ADB / 无线 ADB」两条通道，不允许落到 root/shizuku
             if (!isMulti() && ("root".equals(c) || "shizuku".equals(c))) c = "adb";
+            if (!c.equals(execChannel())) SmartBoost.cancel();
             web.getContext().getSharedPreferences("app", 0)
                     .edit().putString("execChannel", c).commit();
             service.invalidatePackage(null);

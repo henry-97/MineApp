@@ -49,3 +49,6 @@
 -keep public class com.henry.appmanager.BinderUninstaller {
     public static void main(java.lang.String[]);
 }
+-keep public class com.henry.appmanager.BoostWorker {
+    public static void main(java.lang.String[]);
+}

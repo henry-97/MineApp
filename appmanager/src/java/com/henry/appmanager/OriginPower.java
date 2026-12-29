@@ -33,8 +33,8 @@ final class OriginPower {
     }
     static String display(Context c,boolean zh){
         int a=value(c,true),b=value(c,false);
-        if(a<0||b<0)return zh?"部分模式读数不可用，请以系统电池页为准":"Incomplete readings. Check system battery settings.";
-        if(a!=b)return zh?"两项模式读数不一致，请检查系统电池页":"Mode readings differ. Check system battery settings.";
+        if(a<0||b<0)return zh?"无法确认厂商性能模式":"Manufacturer mode unavailable.";
+        if(a!=b)return zh?"厂商性能模式读数不一致":"Manufacturer mode readings differ.";
         return (zh?"系统模式读数  ":"System mode value  ")+a;
     }
     static boolean open(Context c){

@@ -76,11 +76,7 @@ final class AndVmCheck {
         });
         if(OriginPower.known(a)){
             final TextView state=line(content,OriginPower.display(a,zh),14,muted,false);
-            button(t("系统电池设置","System battery settings"),false,new View.OnClickListener(){
-                public void onClick(View v){
-                    if(!busy&&!closed&&!OriginPower.open(a))state.setText(t("请手动打开设置","Open Settings manually"));
-                }
-            });
+            line(content,t("性能调优可在完整界面使用。","Performance tuning is available in the full interface."),13,muted,false);
             state.getViewTreeObserver().addOnWindowFocusChangeListener(new android.view.ViewTreeObserver.OnWindowFocusChangeListener(){
                 public void onWindowFocusChanged(boolean focus){
                     if(focus&&!closed)state.setText(OriginPower.display(a,zh));

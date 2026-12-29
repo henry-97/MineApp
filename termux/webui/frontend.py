@@ -171,7 +171,7 @@ font-size:17px;line-height:1;display:flex;align-items:center;justify-content:cen
 .refresh:active{background:var(--bg)}
 .sw-text{font-size:11.5px;color:var(--ink3);flex:none}
 .sw-group{display:flex;align-items:center;gap:5px;margin-left:10px;flex:none}
-#perfSystem{border:1px solid var(--line);border-radius:12px;padding:0 7px;height:28px;font-size:12px;color:var(--green);background:var(--bg)}
+#perfSwitch .slider::after{content:"";position:absolute;top:-11px;bottom:-11px;left:-2px;right:-2px;cursor:pointer}
 .switch input:disabled + .slider{opacity:.55}
 .bolt{flex:none;width:10px;height:14px;fill:#f0a020;display:block}
 #btnTune{display:flex;align-items:center;gap:3px;padding:6px 2px;border-radius:8px}
@@ -727,7 +727,6 @@ html.dark .br-cell .br-wait{color:#f2bb62}
     <span class="sw-group">
       <svg class="bolt" viewBox="0 0 10 14" aria-hidden="true"><path d="M6 0 L0 8 H4 L3 14 L10 5.5 H6 Z"/></svg>
       <label id="perfSwitch" class="switch" style="display:none"><input type="checkbox" id="perfChk" disabled><span class="slider"></span></label>
-      <button id="perfSystem" style="display:none">设置</button>
     </span>
     <span class="sw-text" id="btnTune" aria-label="tuning">性能模式 <i class="tip-i">ⓘ</i></span>
     <button class="refresh" id="btnRefresh" aria-label="刷新"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M20 12a8 8 0 1 1-8-8"/><path fill="currentColor" d="M15.6 4 11.2 1.4v5.2z"/></svg></button></div>
@@ -1295,11 +1294,11 @@ var I18N = {
     cfmAotTimeout: '「{n}」上次全量编译超时了（系统上限 9.5 分钟，这个应用太大编不完）。\n系统默认的 speed-profile 已经在生效，不影响日常使用。\n再试一次吗？',
     tLowMem: '可用内存只剩 {n}M，全量编译几乎一定失败，请先清理后台',
     tCleared: '已清空选择', tConnFail: '无法连接服务：{m}', tAdbOff: '调试未连接',
-    tPerfNoAdb: '未确认切换，请检查管理连接或系统电池设置',
-    tPerfOn: '已读回性能设置为开', tPerfOff: '已读回性能设置为关',
+    tPerfNoAdb: '未能确认切换，请稍后重试',
+    tPerfOn: '已开启', tPerfOff: '已关闭',
     tNameOk: '名称已更新，桌面图标稍后刷新', tNameFail: '已保存，桌面名称未能修改',
     tuneTitle: '性能调优',
-    tunePerf: '性能模式', tunePerfSub: '关闭省电与均衡，优先性能',
+    tunePerf: '性能模式', tunePerfSub: '提速省电',
     tuneSave: '省电模式', tuneSaveSub: '限制后台活动以延长续航',
     tuneBal: '均衡模式', tuneBalSub: '默认的功耗与性能折中',
     tunePinScreenKeep: '建标亮屏保活',
@@ -1407,7 +1406,7 @@ var I18N = {
     themeAuto: '自动', themeLight: '浅色', themeDark: '深色',
     langAuto: '自动', langZh: '中文', langEn: 'English',
     perfTip: '性能模式',
-    perfNote: '开关反映系统设置读数。实际性能受温度、电量和系统调度影响，图标由系统控制。',
+    perfNote: '<b>放开主频，管住后台。</b>前台任务按需提速，完成后由系统自动调频。建议在应用列表中限制不需要常驻的应用，减少后台唤醒、联网和刷新。',
     secTip: '界面提示', tipHelp: '控制界面上那些 ⓘ 提示要不要显示。',
     keepCard: '后台卡片',
     aotKeep: '保持AOT', aotOn: '已开启 AOT 保持', aotOff: '已关闭 AOT 保持',
@@ -1607,7 +1606,7 @@ var I18N = {
     perfPausedTitle: '系统频繁关闭性能模式',
     perfPausedBody: '最近 1 分钟内被系统关闭了 {n} 次（{when}）。\n'
       + '为避免和系统反复拉锯，已暂停自动维持性能模式。\n'
-      + '建议先到系统「省电与电池」里检查电源管理设置，或确认是否处于低电量 / 高温保护状态。\n'
+      + '请先确认电量与温度正常。\n'
       + '再次手动打开性能模式即可恢复自动维持。',
     icSq: '方块', icCl: '四叶草', icG: '墨绿', icY: '金色', icK: '黑色',
     tIconOk: '图标已切换，桌面可能需要几秒刷新', tIconFail: '图标切换失败',
@@ -1726,11 +1725,11 @@ var I18N = {
     cfmAotTimeout: '"{n}" timed out last time (the system cap is 9.5 min; this app is too big).\nThe default speed-profile is already active, so nothing is broken.\nTry again anyway?',
     tLowMem: 'Only {n}M free — full compilation will almost certainly fail. Close some apps first.',
     tCleared: 'Selection cleared', tConnFail: 'Cannot reach service: {m}', tAdbOff: 'ADB not connected',
-    tPerfNoAdb: 'Change unconfirmed. Check the connection or system battery settings.',
-    tPerfOn: 'Performance setting reads on', tPerfOff: 'Performance setting reads off',
+    tPerfNoAdb: 'Change unconfirmed. Try again later.',
+    tPerfOn: 'Enabled', tPerfOff: 'Disabled',
     tNameOk: 'Name updated, launcher label refreshes shortly', tNameFail: 'Saved, but launcher label could not change',
     tuneTitle: 'Performance tuning',
-    tunePerf: 'Performance mode', tunePerfSub: 'Disable battery saver and balanced mode',
+    tunePerf: 'Performance mode', tunePerfSub: 'Speed and battery life',
     tuneSave: 'Battery saver', tuneSaveSub: 'Limit background activity to extend battery life',
     tuneBal: 'Balanced mode', tuneBalSub: 'Default power/performance trade-off',
     tunePinScreenKeep: 'Pin screen-on keep-alive',
@@ -1838,7 +1837,7 @@ var I18N = {
     themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
     langAuto: 'Auto', langZh: '中文', langEn: 'English',
     perfTip: 'Performance',
-    perfNote: 'The switch reflects system settings. Temperature, battery level and system policy affect performance. Android controls the icon.',
+    perfNote: '<b>Give foreground tasks room to run and limit background activity.</b> The system adjusts CPU speed as demand changes. In the app list, restrict apps that don’t need to stay active to reduce background wakeups, network use and refreshes.',
     secTip: 'Hints', tipHelp: 'Controls whether the little ⓘ hints are shown in the UI.',
     keepCard: 'Card',
     aotKeep: 'Keep AOT', aotOn: 'AOT keep enabled', aotOff: 'AOT keep disabled',
@@ -2039,8 +2038,7 @@ var I18N = {
     perfPausedTitle: 'The system keeps turning performance mode off',
     perfPausedBody: 'It was switched off {n} times in the last minute ({when}).\n'
       + 'Auto-maintenance is paused so the app stops fighting the system.\n'
-      + 'Check the battery settings in Settings, or whether the phone is on low battery / '
-      + 'thermal protection.\n'
+      + 'Check battery level and temperature.\n'
       + 'Turning performance mode on again resumes auto-maintenance.',
     icSq: 'Blocks', icCl: 'Clover', icG: 'Green', icY: 'Gold', icK: 'Black',
     tIconOk: 'Icon changed; the launcher may take a few seconds', tIconFail: 'Failed to change icon',
@@ -2103,7 +2101,7 @@ function applyLang(){
   }
   var bt = document.getElementById('btnTune');
   if (bt) bt.innerHTML = T('perfTip') + ' <i class="tip-i">ⓘ</i>';
-  document.getElementById('perfSystem').textContent=ot('设置','Open');
+  if(perfBox)perfBox.setAttribute('aria-label',T('perfTip'));
   var ph = document.querySelectorAll('[data-tp]');
   for (var j = 0; j < ph.length; j++) ph[j].setAttribute('placeholder', T(ph[j].getAttribute('data-tp')));
   // 说明文字是 innerHTML 重写的，里面的「上次完成」占位会被清空 —— 补回去
@@ -2415,6 +2413,7 @@ function switchChan(k){
     .then(function(r){ return r.json(); })
     .then(function(){
       renderChan();
+      readPower();
       // 切完通道主界面的「调试未连接」必须立刻重判 —— 不然要杀进程重启
       // App 才会变成已连接（用户反馈过这个坑）
       invalidatePolicy();load(true,true);
@@ -6459,11 +6458,12 @@ var perfBusy=false,perfCurrent=false,perfDirect=!HAS_BRIDGE,perfBox=document.get
 function showPower(d){
   if(perfBusy||!d)return;
   if(HAS_BRIDGE&&typeof d.modeDirect!=='boolean')return;
-  perfDirect=!HAS_BRIDGE||d.modeDirect===true&&typeof d.perf==='boolean';
+  perfDirect=!HAS_BRIDGE||(d.modeDirect===true||d.compat===true)&&typeof d.perf==='boolean';
   perfCurrent=perfDirect&&!!d.perf;
-  perfBox.checked=perfCurrent;perfBox.disabled=!perfDirect;
-  document.getElementById('perfSwitch').style.display=perfDirect?'':'none';
-  document.getElementById('perfSystem').style.display=perfDirect?'none':'';
+  perfBox.checked=perfCurrent;
+  perfBox.disabled=!perfDirect;
+  perfBox.setAttribute('aria-label',T('perfTip'));
+  document.getElementById('perfSwitch').style.display='';
 }
 function readPower(){
   if(!HAS_BRIDGE||perfBusy)return;
@@ -6477,7 +6477,6 @@ function openDeviceBattery(){
   fetch('/api/opensetting',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:'deviceBattery'})})
     .then(function(r){return r.json();}).then(function(d){if(!d||!d.ok)help();}).catch(help);
 }
-document.getElementById('perfSystem').onclick=openDeviceBattery;
 function setPower(key,cb,panel){
   var on=cb.checked;
   cb.checked=key==='perf'?perfCurrent:!!(tuneData&&tuneData[key]);
@@ -6492,17 +6491,21 @@ function setPower(key,cb,panel){
   p.then(function(d){
     finish();
     if(!HAS_BRIDGE&&d&&typeof d.on==='boolean')d.perf=d.on;
-    var verified=d&&d.adb_ok!==false&&d[key]===on&&(!HAS_BRIDGE||d.modeDirect===true&&d.modeResult==='verified');
+    var verified=d&&d.adb_ok!==false&&d[key]===on&&(!HAS_BRIDGE||(d.modeDirect===true||d.compat===true)&&d.modeResult==='verified');
     if(d&&(!HAS_BRIDGE||typeof d.modeDirect==='boolean')){
       showPower(d);
       if(tuneData){
-        ['modeDirect','modeRom','perf','balanced','save'].forEach(function(k){tuneData[k]=d[k];});
+        ['modeDirect','modeRom','perf','balanced','save','compat','boostOn','boostReason'].forEach(function(k){tuneData[k]=d[k];});
         if(document.getElementById('tune').classList.contains('show'))renderTune();
       }
     }
     if(!HAS_BRIDGE&&verified)localStorage.setItem('perf',perfCurrent?'1':'0');
     if(!verified){
-      toast(T('tPerfNoAdb'));if(!d||d.modeResult==='error'||!d.modeResult)readPower();
+      var reason=d&&d.modeResult;
+      toast(reason==='protected'?ot('温控或电量保护中，已暂停','Paused due to heat or low battery'):
+            reason==='busy'?ot('另一版本正在使用性能模式','Performance mode is active in the other edition'):
+            reason==='offline'?T('connFail'):T('tPerfNoAdb'));
+      if(!d||reason==='error'||!reason)readPower();
     }else if(key==='perf')toast(T(on?'tPerfOn':'tPerfOff'));
   }).catch(function(){finish();toast(T('tPerfNoAdb'));readPower();});
 }
@@ -6779,17 +6782,13 @@ function renderTune(){
   var r = d.root || {};
   var h = '';
   if(HAS_BRIDGE)h+='<div id="bootPanel">'+bootPanel(d.recovery)+'</div>';
-  if(!HAS_BRIDGE||d.modeDirect===true){
-    h += trowSwitch('perf', T('tunePerf'), T('tunePerfSub'), d.perf);
-    h += '<div class="info-note" style="margin:2px 0 0;padding:0 0 12px">' + T('perfNote') + '</div>';
-    h += trowSwitch('save', T('tuneSave'), T('tuneSaveSub'), d.save);
-    h += trowSwitch('balanced', T('tuneBal'), T('tuneBalSub'), d.balanced);
-  }else{
-    var hint=d.modeRom==='originos'
-      ?ot('请在系统电池页或控制中心切换 BOOST 或 Monster 模式。具体名称以手机为准。','Check Battery or Control Center for BOOST or Monster mode, if available.')
-      :ot('无法直接确认本机模式，请在系统电池设置中查看或切换。','Check or change the mode in your system battery settings.');
-    h+='<div class="trow"><div style="flex:1"><div class="tl">'+T('tunePerf')+'</div><div class="ts">'+hint+'</div></div>'
-      +'<button class="edit" id="panelBattery">'+ot('系统设置','Settings')+'</button></div>';
+  if(!HAS_BRIDGE||d.modeDirect===true||d.compat===true){
+    h += trowSwitch('perf',T('tunePerf'),T('tunePerfSub'),d.perf);
+    h += '<div class="info-note" style="border-top:0;margin:2px 0 0;padding:0 0 12px;border-bottom:0.5px solid var(--line)">'+T('perfNote')+'</div>';
+    if(!d.compat){
+      h += trowSwitch('save', T('tuneSave'), T('tuneSaveSub'), d.save);
+      h += trowSwitch('balanced', T('tuneBal'), T('tuneBalSub'), d.balanced);
+    }
   }
   var pinSec = parseInt(d.shortcut_keep_sec, 10);
   if (!pinSec || pinSec < 1) pinSec = 30;
@@ -6898,7 +6897,7 @@ function openTune(){
     if(tuneData&&epoch!==bootEpoch)d.recovery=tuneData.recovery;
     if(powerGuard!==uiGuard||perfBusy){
       var current=tuneData||{modeDirect:perfDirect,perf:perfCurrent};
-      ['modeDirect','modeRom','perf','balanced','save'].forEach(function(k){d[k]=current[k];});
+      ['modeDirect','modeRom','perf','balanced','save','compat','boostOn','boostReason'].forEach(function(k){d[k]=current[k];});
     }else showPower(d);
     tuneData=d; renderTune();
   }).catch(function(){toast(T('connFail'));});
@@ -7068,7 +7067,6 @@ function saveCleanMin(mins, isReset){
 }
 
 document.getElementById('tuneBody').addEventListener('click', function(e){
-  if(e.target&&e.target.id==='panelBattery'){openDeviceBattery();return;}
   var b = e.target && e.target.closest ? e.target.closest('[data-clean-min]') : null;
   if (!b) return;
   var m = parseInt(b.getAttribute('data-clean-min'), 10);
