@@ -7,9 +7,12 @@ import java.util.regex.Pattern;
 /** All returned capacities are mAh. A remaining-charge counter is never a learned FCC. */
 final class BatteryHealth {
     private BatteryHealth(){}
+    static boolean offsetCounter(String maker,String model){
+        return ("huawei".equalsIgnoreCase(maker)||"honor".equalsIgnoreCase(maker))
+                && "EBG-AN00".equalsIgnoreCase(model);
+    }
     static int modelDesign(String maker,String model){
-        if(("huawei".equalsIgnoreCase(maker)||"honor".equalsIgnoreCase(maker))
-                && "EBG-AN00".equalsIgnoreCase(model))return 4000;
+        if(offsetCounter(maker,model))return 4000;
         if("vivo".equalsIgnoreCase(maker)&&"V2405A".equalsIgnoreCase(model))return 6000;
         return 0;
     }

@@ -504,7 +504,7 @@ public class LogShareProvider extends ContentProvider {
                 st.put("page", sp.getInt("locIndexPage", 0));
                 long at = sp.getLong("locIndexAt", 0L);
                 st.put("at", at);
-                st.put("ready", at > 0L);
+                st.put("ready", at > 0L && idx.length()>0 && sp.getInt("locIndexPage",1)<=1);
                 st.put("a11y_ready", A11yService.ready());
                 st.put("channel", sp.getString("execChannel", "adb"));
                 sb.append("Index    : ").append(st).append('\n');

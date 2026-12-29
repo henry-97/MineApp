@@ -6,7 +6,7 @@ import java.util.Collections;
 
 /** Local, exact package IDs only. A generic "manageable" label never creates an action. */
 final class OptimizationRules {
-    static final int VERSION=8;
+    static final int VERSION=9;
     static final class Rule {
         final String group,action;
         Rule(String g,String a){group=g;action=a;}
@@ -100,9 +100,10 @@ final class OptimizationRules {
         Rule r=RULES.get(p);
         return r!=null && !r.action.isEmpty() && r.action.equals(action);
     }
-    static boolean narrowOnly(Rule r,String grade){
-        return r!=null&&!r.action.isEmpty()&&("mixed".equals(r.group)||"collection".equals(r.group)
-            ||"e".equals(grade)||"u".equals(grade));
+    // A boot dependency may still use reversible package AppOps. Never send it through L1-L4.
+    static boolean archiveProtected(String pkg,String grade,int uid,boolean persistent){
+        return "android".equals(pkg)||"u".equals(grade)||persistent||uid<10000||uid>=100000
+            ||"com.henry.appmanager".equals(pkg)||"com.henry.appmanager.multi".equals(pkg);
     }
     static boolean archiveLevel(String level){
         return "r".equals(level)||"a".equals(level);
@@ -131,14 +132,7 @@ final class OptimizationRules {
         return "";
     }
     // Idle exemptions express power policy, not whether a component is essential.
-    // Restrict still respects battery exemptions. Carrier collection still needs
-    // positive evidence of a cold bucket. Never change the idle whitelist.
     static String powerGuard(Rule rule,String white,String level,String bucket,boolean buckets){
-        if(!"archive".equals(rule.action)){
-            if("user".equals(white)||"system".equals(white)||"exempted".equals(level)
-                ||"unrestricted".equals(level)||"5".equals(bucket))return "white";
-            if(!"no".equals(white))return "unknown";
-        }
         if("collection".equals(rule.group)&&(!buckets||!bucket.matches("30|40|50")))return "protected";
         if(buckets){
             if(!bucket.matches("5|10|20|30|40|45|50"))return "unknown";

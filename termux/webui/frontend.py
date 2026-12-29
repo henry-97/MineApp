@@ -548,6 +548,8 @@ display:flex;flex-direction:column}
 #info .i-sel{flex:none}
 #info .i-mem{margin-left:auto;flex:none;color:var(--ink3);text-align:right}
 #info .i-mem b{color:var(--ink2)}
+#restrictionNote{font-size:13px;line-height:1.45;color:var(--ink2);margin-top:5px}
+.btns #btnRestrict[data-settings]{font-size:14px;padding:0 2px}
 #battery{flex:1;font-size:11.5px;color:var(--ink3);line-height:1.4}
 .btns{display:flex;gap:8px;margin-top:10px;max-height:60px;opacity:1;
 transform:translateY(0);overflow:hidden;
@@ -747,6 +749,7 @@ html.dark .br-cell .br-wait{color:#f2bb62}
 <div class="empty" id="empty" data-t="empty" style="display:none">没有匹配的应用</div>
 <footer>
   <div id="info"></div>
+  <div id="restrictionNote" role="status" hidden></div>
   <div class="btns">
     <button class="ghost" id="btnFreezeSel" data-t="archive">归档</button>
     <button class="ghost" id="btnUnfreeze" data-t="release">还原</button>
@@ -935,7 +938,7 @@ html.dark .br-cell .br-wait{color:#f2bb62}
         <div class="apk-title" data-t="bkTitle">归档与限制列表备份</div>
         <span class="bk-cnt" id="bkCount"></span>
       </div>
-      <div class="apk-sub" data-t="bkDesc">备份当前已归档和已限制的应用列表，重装应用后可读取任意位置备份文件并一键恢复。</div>
+      <div class="apk-sub" data-t="bkDesc">按首页状态备份归档和限制名单。恢复时，可另选是否对缺少完整记录的应用执行标准限制。</div>
       <div class="bk-dir">
         <span class="bk-dir-lb" data-t="bkDirLb">保存位置</span>
         <span class="bk-dir-v" id="bkDirText">Download/MineApp</span>
@@ -984,7 +987,7 @@ html.dark .br-cell .br-wait{color:#f2bb62}
 <!-- 规则与权限浏览页：从设置页顶部图标进入；点 ⓘ 展开更新与说明，顶栏「规则|权限」切换 -->
 <div id="rules" class="sheet">
   <div class="sheet-hd">
-    <h2><span data-t="rulesTitle">规则与权限</span><i class="i-dot tip-i" id="rulesInfo" role="button" aria-label="info">ⓘ</i></h2>
+    <h2><span data-t="rulesTitle">规则与权限</span><i class="i-dot tip-i" id="rulesInfo" role="button" tabindex="0" aria-controls="rulesCard" aria-expanded="true" aria-label="规则更新">ⓘ</i></h2>
     <div class="rules-tabs" id="rulesTabs">
       <button class="rtab on" data-rtab="rules" data-t="rulesTabRules">规则</button>
       <button class="rtab" data-rtab="perms" data-t="rulesTabPerms">权限</button>
@@ -1349,7 +1352,7 @@ var I18N = {
     apkShareUnreadable: '无法读取该应用的安装包路径',
     apkShareFail: '提取或分享安装包失败',
     bkTitle: '归档与限制列表备份',
-    bkDesc: '备份当前已归档和已限制的应用列表，重装应用后可读取任意位置备份文件并一键恢复。',
+    bkDesc: '按首页状态备份归档和限制名单。恢复时，可另选是否对缺少完整记录的应用执行标准限制。',
     bkDirLb: '保存位置',
     bkDirChange: '修改',
     bkDirReset: '恢复默认',
@@ -1780,7 +1783,7 @@ var I18N = {
     apkShareUnreadable: 'Cannot read this app\'s APK path',
     apkShareFail: 'Failed to extract or share APK',
     bkTitle: 'Archive & restrict list backup',
-    bkDesc: 'Back up archived and restricted apps to Downloads (or a custom folder), share, or import from anywhere to restore in one tap.',
+    bkDesc: 'Save the archived and restricted apps shown on Home. On import, choose whether to apply standard limits to apps without a complete record.',
     bkDirLb: 'Save to',
     bkDirChange: 'Change',
     bkDirReset: 'Default',
@@ -2779,20 +2782,25 @@ function renderBkStat(kind, title, meta){
 }
 
 function collectBackupLists(){
-  var archived = [], restricted = [], labels = {};
+  var archived = [], restricted = [], observed = [], labels = Object.create(null);
+  var seen=new Set();
   for (var i = 0; i < apps.length; i++){
     var a = apps[i];
-    if (!a || !a.pkg) continue;
+    if (!a || !a.pkg || seen.has(a.pkg)) continue;
+    if(a.pkg==='com.henry.appmanager'||a.pkg==='com.henry.appmanager.multi'||!/^[A-Za-z0-9._]{2,160}$/.test(a.pkg))continue;
+    seen.add(a.pkg);
     if (a.frozen){
       archived.push(a.pkg);
       if (a.label) labels[a.pkg] = a.label;
     }
-    if (HAS_BRIDGE ? a.managed && a.policy==='limited' : a.restricted){
+    // Match the Home snapshot. A journal identifies ownership, not current state.
+    if (a.restricted){
       restricted.push(a.pkg);
+      if(HAS_BRIDGE&&(!a.managed||a.policy!=='limited'))observed.push(a.pkg);
       if (a.label) labels[a.pkg] = a.label;
     }
   }
-  return {archived: archived, restricted: restricted, labels: labels};
+  return {archived: archived, restricted: restricted, observed_restricted: observed, labels: labels};
 }
 
 function updateBkCount(){
@@ -2958,31 +2966,34 @@ window.__onBackupPicked = function(d){
     toast(em);
     return;
   }
-  var appByPkg = {};
+  var appByPkg = Object.create(null);
   for (var i = 0; i < apps.length; i++) appByPkg[apps[i].pkg] = apps[i];
 
   var inA = d.archived || [];
   var inR = d.restricted || [];
-  var toFreeze = [], ea = 0, ma = 0, redlineWarn = 0;
+  var toFreeze = [], ea = 0, ma = 0, protectedArchive=0;
   for (var j = 0; j < inA.length; j++){
     var p = inA[j];
     var a = appByPkg[p];
     if (!a){ ma++; continue; }
     if (a.frozen){ ea++; continue; }
+    if (a.archiveProtected||a.safe==="u"||a.safety==="u"){protectedArchive++;continue;}
     toFreeze.push(p);
-    if (a.safety === 'u') redlineWarn++;
   }
   var toRestrict = [], er = 0, mr = 0;
+  var observed=new Set(d.observed_restricted||[]), extra=[],protectedCount=protectedArchive;
   for (var k = 0; k < inR.length; k++){
     var p2 = inR[k];
     var a2 = appByPkg[p2];
     if (!a2){ mr++; continue; }
     if (a2.restricted){ er++; continue; }
+    if (a2.restrictionGuard||a2.managed||a2.frozen){protectedCount++;continue;}
+    if(observed.has(p2)){extra.push(p2);continue;}
     toRestrict.push(p2);
   }
 
-  if (!toFreeze.length && !toRestrict.length){
-    var noMsg = T('bkNothingToDo');
+  if (!toFreeze.length && !toRestrict.length && !extra.length){
+    var noMsg = protectedCount?policyText('已跳过 '+protectedCount+' 个受保护、已归档或已有记录的应用','Skipped '+protectedCount+' protected, archived or previously managed apps'):T('bkNothingToDo');
     renderBkStat('ok', noMsg, d.file || '');
     toast(noMsg);
     return;
@@ -2992,7 +3003,7 @@ window.__onBackupPicked = function(d){
   if (d.exported_at) metaParts.push(d.exported_at);
   if (d.device) metaParts.push(d.device);
   var metaStr = metaParts.length ? (' (' + metaParts.join(' · ') + ')') : '';
-  var warnStr = redlineWarn > 0 ? T2('bkRedlineWarn', {u: redlineWarn}) : '';
+  var warnStr = '';
   var bodyText = T2('bkConfirmBody', {
     f: escHtml(d.file || 'backup.json'),
     meta: escHtml(metaStr),
@@ -3001,10 +3012,15 @@ window.__onBackupPicked = function(d){
     warn: escHtml(warnStr)
   });
 
-  showChoice(T('bkConfirmTitle'), bodyText, [
-    {label: T('bkRestoreGo'), cb: function(){ runBackupRestore(toFreeze, toRestrict, d.file || ''); }},
-    {label: T('cancel'), cb: function(){}}
-  ]);
+  if(protectedCount)bodyText+=policyText('\n• 受保护、已归档或已有记录，跳过 '+protectedCount+' 个','\n• Protected, archived or managed, skipped '+protectedCount);
+  var actions=[];
+  if(extra.length){
+    bodyText+=policyText('\n\n另有 '+extra.length+' 个应用原先受限，但没有完整限制记录。对这些应用使用标准限制可能比原来更严格。','\n\nAnother '+extra.length+' apps were restricted without a complete record. Standard limits may be stricter than before.');
+    if(toFreeze.length||toRestrict.length)actions.push({label:policyText('恢复并跳过这 '+extra.length+' 个','Restore and skip these '+extra.length),cb:function(){runBackupRestore(toFreeze,toRestrict,d.file||'');}});
+    actions.push({label:policyText('一并恢复，对这 '+extra.length+' 个应用执行标准限制','Include these '+extra.length+' apps with standard limits'),cb:function(){runBackupRestore(toFreeze,toRestrict.concat(extra),d.file||'');}});
+  }else actions.push({label:T('bkRestoreGo'),cb:function(){runBackupRestore(toFreeze,toRestrict,d.file||'');}});
+  actions.push({label:T('cancel'),cb:null});
+  showChoice(T('bkConfirmTitle'),bodyText,actions);
 };
 
 function runBackupRestore(toFreeze, toRestrict, fileName){
@@ -3610,7 +3626,7 @@ function optWord(key){
     unknown:['状态不完整，已跳过','Skipped, incomplete status'],offline:['本机通道未就绪','Local channel unavailable'],
     ignored:['已排除','Excluded'],changed:['安装状态已变，已跳过','Installation changed, skipped'],
     existing:['已有管理策略','Existing policy'],archived:['已归档','Already archived'],
-    partial:['部分生效','Partially applied'],failed:['未能确认生效','Could not verify'],
+    partial:['已限制','Restricted'],failed:['未能确认生效','Could not verify'],
     cancelled:['已停止','Stopped'],busy:['体检正在进行','Check in progress'],
     profile:['请在主用户空间运行','Use the primary Android profile'],invalid:['建议已变化，请重新体检','Run a new check'],
     stale:['报告已过期，请重新体检','Report expired. Run a new check.'],
@@ -3622,13 +3638,13 @@ function optWord(key){
 function optTime(ms){return new Date(ms).toLocaleString(lang()==='en'?'en-US':'zh-CN',{hour12:false});}
 function optReason(row){
   if(row.grade==='e'||row.grade==='u')return ot('高风险档位，仅建议手动限制后台，不归档。','Higher risk. Only a manual background limit is suggested.');
-  if(row.group==='collection')return ot('可能兼有运营商配置功能，仅限后台，保留唤醒和电池设置。','Possible carrier configuration. Limit background only and retain wake and power settings.');
-  if(row.narrow)return ot('兼有其他功能，仅限制后台运行，保留唤醒、前台服务及电池设置。','Mixed-use service. Limit background use only, preserving wake locks, foreground services and battery settings.');
+  if(row.group==='collection')return ot('可能兼有运营商配置功能，限制后可能影响相关服务。','Restrictions may affect carrier services.');
   var why={
     promo:ot('预装推广入口，停用可减少推荐','Preload offers. Disabling can reduce recommendations.'),
     optional:ot('可选预装组件，停用后对应功能不可用','Optional preload. Its feature will be unavailable.'),
     ads:ot('系统广告服务，停用可减少广告请求','System advertising. Disabling may reduce ad requests.'),
     stats:row.action==='archive'?ot('统计或体验调查，建议归档','Analytics or surveys. Consider archiving.'):ot('统计与采样，限制后台以保留组件','Analytics. Limit background activity without disabling.'),
+    mixed:ot('统计或日志组件，限制后台可能影响诊断记录。','Restricting this component may affect logging or diagnostics.'),
     collection:ot('运营商采集相关。保留入网注册能力，仅建议限制后台。','Carrier collection. Limit background use only.'),
     content:ot('后台推荐内容，限制后可能延迟刷新','Background suggestions. Updates may be delayed.')
   };
@@ -3655,7 +3671,7 @@ function optSummary(){
 }
 function optEligible(row){
   var allowed=row.action==='archive'?(row.grade==='r'||row.grade==='a'):
-    row.action==='restrict'&&(['r','a'].includes(row.grade)||(['e','u'].includes(row.grade)&&row.narrow===true));
+    row.action==='restrict'&&['r','a','e','u'].includes(row.grade);
   return row.state==='ready' && allowed && (optState.ignored||[]).indexOf(row.pkg)<0;
 }
 function optActions(){
@@ -3773,8 +3789,6 @@ function optApply(all){
   var a=rows.filter(function(x){return x.action==='archive';}).length;
   var msg=ot('归档 '+a+' 个，限制 '+(rows.length-a)+' 个。归档会停用应用，限制可能影响通知。继续吗？',
     'Archive '+a+' and restrict '+(rows.length-a)+'? Apps may be disabled and notifications delayed.');
-  var narrow=rows.filter(function(x){return x.narrow;}).length;
-  if(narrow)msg+=ot(' 其中 '+narrow+' 个只限制后台运行，保留其他设置。',' '+narrow+' use only the background control. Other settings stay unchanged.');
   if(a)msg+=ot(' 若停用失败，将对符合条件的预装应用尝试移除当前用户实例并请求保留数据，最后尝试强停和暂停。还原后部分设置或权限可能改变。',' If disabling fails, eligible preloads may be removed for this user with data retention requested, then stopped and suspended if necessary. Restoring may not recover all permissions or settings.');
   askConfirm(msg,function(){optRequest({op:'apply',token:rep.token,archiveConsent:a>0,pkgs:rows.map(function(x){return x.pkg;})});});
 }
@@ -3822,13 +3836,22 @@ function bindOpt(){
 
 var rulesTab = 'rules', permsData = null, permsBusy = false, permsCat = '';
 
-function setRulesTab(tab){
+function showRulesCard(show){
+  var button=document.getElementById('rulesInfo');
+  document.getElementById('rulesCard').style.display=show?'':'none';
+  button.setAttribute('aria-expanded',String(show));
+  button.setAttribute('aria-label',policyText('规则更新','Rule updates'));
+}
+function rulesCardDefault(){
+  try{return localStorage.getItem('rulesCardCollapsed')!=='1';}catch(e){return true;}
+}
+function setRulesTab(tab,focusDownload){
   rulesTab = tab==='opt' && HAS_BRIDGE ? 'opt' : (tab === 'perms') ? 'perms' : 'rules';
   var optimizing=rulesTab==='opt';
   document.getElementById('optPane').style.display=optimizing?'':'none';
   document.getElementById('rulesInfo').hidden=optimizing;
+  showRulesCard(!optimizing&&(focusDownload===true||rulesCardDefault()));
   if(optimizing){
-    document.getElementById('rulesCard').style.display='none';
     optRequest({op:'state'});
   }else clearTimeout(optTimer);
   var tabs = document.querySelectorAll('#rulesTabs [data-rtab]');
@@ -3953,16 +3976,14 @@ function loadPermsSummary(force){
     });
 }
 
-function openRules(){
+function openRules(focusDownload){
   var ac = document.getElementById('safeAutoChk');
   if (ac) ac.checked = isSafeAutoOn();
   var tc = document.getElementById('safeTagChk');
   if (tc) tc.checked = isSafeTagsOn();
-  var card = document.getElementById('rulesCard');
-  if (card) card.style.display = 'none';
   permsData = null;
   document.getElementById('rules').classList.add('show');
-  setRulesTab('rules');
+  setRulesTab('rules',focusDownload===true);
   loadSafetyStatus();
   loadRules(true);
 }
@@ -4186,11 +4207,16 @@ function openSafetyInfo(pkg, allowEx){
     permsData = null;
     loadPermsSummary(true);
   });
+  if (ri) ri.addEventListener('keydown',function(e){
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();ri.click();}
+  });
   if (ri) ri.addEventListener('click', function(){
+    if(rulesTab==='opt')return;
     var card = document.getElementById('rulesCard');
     if (!card) return;
     var show = card.style.display === 'none';
-    card.style.display = show ? '' : 'none';
+    showRulesCard(show);
+    try{localStorage.setItem('rulesCardCollapsed',show?'0':'1');}catch(e){}
     if (show) loadSafetyStatus();
   });
   if (rt) rt.addEventListener('click', function(e){
@@ -4341,8 +4367,21 @@ function openSafetyInfo(pkg, allowEx){
 /* 状态胶囊：固定放右下角，显示 正常 / 已限制 / 已归档（或已暂停） */
 var policyEpoch=0, policyWrites=0, policyScan=0;
 function policyText(zh,en){return lang()==='en'?en:zh;}
+function restrictionReason(r){
+  switch(r){
+    case 'scopeUnavailable':return policyText('未能确认仅对该应用生效，请查看权限详情','Package isolation could not be verified. Check permissions.');
+    case 'systemUid':return policyText('与系统共用身份，无法单独限制后台','Shares the system UID. Separate limits are unavailable.');
+    case 'phoneUid':return policyText('与电话服务共用身份，无法单独限制后台','Shares the phone UID. Separate limits are unavailable.');
+    case 'sharedUid':return policyText('与其他应用共用身份，无法单独限制后台','Shares a UID with other apps. Separate limits are unavailable.');
+    case 'systemScope':return policyText('系统保留或其他用户的应用，无法单独限制','Reserved or other-profile app. Separate limits are unavailable.');
+    case 'installChanged':return policyText('安装信息已变化，原记录无法直接使用','Installation changed. The saved settings no longer match.');
+    case 'identity':case 'unverifiedIdentity':return policyText('无法确认应用身份，已跳过','Could not verify app identity. Skipped.');
+  }
+  return '';
+}
 function policyLabel(k){
   var labels={
+    fg_limited:['仅限前台服务','FGS limited'],
     limited:['后台已受限','Restricted'],partial:['部分限制','Partial'],
     external:['后台受限','Restricted'],legacy:['旧版记录','Earlier record'],
     pending:['状态未读回','Status unavailable'],unknown:['状态未知','Unknown'],settings:['由系统管理','Managed by Android'],
@@ -4358,13 +4397,14 @@ function invalidatePolicy(){
 function beginPolicy(){policyWrites++;invalidatePolicy();}
 function endPolicy(){policyWrites=Math.max(0,policyWrites-1);invalidatePolicy();updateActions();}
 function policyRow(a){
-  var label=a.restricted ? (a.policy==='partial'?policyLabel('partial'):T('tagRestricted'))
+  var label=a.restricted ? T('tagRestricted')
       : a.managed ? policyText('有记录','Recorded')
-      : a.policy==='partial' ? policyLabel('partial') : '—';
+      : '—';
   return '<span role="button" class="tag'+(a.restricted?' w':'')+'" data-policy="'+escHtml(a.pkg)+'">'+escHtml(label)+'</span>';
 }
 function policyCard(p){
   var h='<div class="op-sec">'+policyText('后台限制体检','Background check')+'</div>';
+  if(restrictionReason(p.reason))h+='<div class="op-tm">'+restrictionReason(p.reason)+'</div>';
   h+='<div class="op-row"><div class="op-l"><div class="op-nm">'+policyLabel(p.state)+'</div><div class="op-tm">'+
        policyText('系统等级 ','System ')+escHtml(lang()==='zh'?({background_restricted:'后台受限',adaptive_bucket:'自适应',restricted_bucket:'受限分组',exempted:'豁免',unrestricted:'无限制',hibernation:'休眠'}[p.level]||'未知'):p.level)+' · '+policyText('待机组 ','Bucket ')+escHtml(p.bucket)+
        ' · '+policyText('白名单 ','Allowlist ')+escHtml(lang()==='zh'?({user:'用户',system:'系统',no:'否'}[p.white]||'未知'):p.white)+'</div></div></div>';
@@ -4373,7 +4413,7 @@ function policyCard(p){
     h+='<div class="op-row"><div class="op-l"><div class="op-nm">'+escHtml(T('op_'+k))+'</div><div class="op-tm">'+
         policyText('包级 ','Package ')+escHtml(lang()==='zh'&&p[k]!=='?'?opModeText(p[k]):p[k+'Pkg']||p[k])+(p[k+'Uid']?' · UID '+escHtml(p[k+'Uid']):'')+'</div></div></div>';
   });
-  if(p.legacy||p.state==='legacy'||p.state==='external'||p.state==='conflict'){
+  if(!p.reason&&(p.legacy||p.state==='legacy'||p.state==='external'||p.state==='conflict')){
     h+='<div class="op-sec">'+policyText('未找到可直接还原的原值。解限时只尝试恢复明确受限的后台运行项。','No restorable baseline. Only confirmed background blocks are eligible for a reset.')+'</div>';
   }
   return h+'<div class="op-tm">'+new Date(p.at).toLocaleTimeString()+' · '+policyText('只读核验','Read only')+'</div>';
@@ -4405,17 +4445,21 @@ function openPolicySettings(pkg){
     .catch(function(){toast(policyText('请在系统设置中打开该应用详情','Open app info in Android settings'),3000);});
 }
 function policySummary(d,failed,undo){
-  var partial=0,unknown=0,notChanged=0;
+  var unknown=0,notChanged=0,protectedCount=0;
+  if(!undo&&!d.ok&&failed.length===1){
+    var why=restrictionReason(d.results[failed[0]].reason);
+    if(why)return why;
+  }
   failed.forEach(function(p){
     var r=d.results[p];
-    if(r.state==='partial')partial++;
-    else if(r.state==='pending'||r.state==='unknown')unknown++;
+    if(!undo&&restrictionReason(r.reason))protectedCount++;
+    else if(r.state==='pending'||r.state==='unknown'||r.state==='partial')unknown++;
     else notChanged++;
   });
   var parts=[];
   if(d.ok)parts.push(policyText((undo?'已解限 ':'已限制 ')+d.ok+' 个',d.ok+(undo?' restored':' restricted')));
-  if(partial)parts.push(policyText('部分生效 '+partial+' 个',partial+' partial'));
   if(unknown)parts.push(policyText('未能确认结果 '+unknown+' 个',unknown+' unconfirmed'));
+  if(protectedCount)parts.push(policyText('因身份限制跳过 '+protectedCount+' 个',protectedCount+' skipped for identity checks'));
   if(notChanged)parts.push(policyText('未完成 '+notChanged+' 个',notChanged+' incomplete'));
   return parts.join(' · ');
 }
@@ -4426,7 +4470,7 @@ function checkedBatch(d,pkgs,policy){
   if(!d.fail.every(function(p){return req.has(p);}))return false;
   return !policy||!HAS_BRIDGE||!!(d.results&&pkgs.every(function(p){
     var r=d.results[p];
-    return r&&(!r.ok||r.state==='limited'||r.state==='restored')&&typeof r.ok==='boolean'&&r.ok===!bad.has(p)&&typeof r.state==='string';
+    return r&&(!r.ok||r.state==='limited'||r.state==='partial'||r.state==='restored'||r.state==='fg_limited')&&typeof r.ok==='boolean'&&r.ok===!bad.has(p)&&typeof r.state==='string';
   }));
 }
 function stateTag(a){
@@ -4690,7 +4734,7 @@ function refreshLivePowerBox(){
       if (slot !== document.getElementById('pwrLiveSlot')) return;
       document.getElementById('pwrLiveSlot').innerHTML = fmtPowerBox(p);
       var rb = document.getElementById('btnPwrRef');
-      if (rb) rb.onclick = refreshLivePowerBox;
+      if (rb) rb.onclick = refreshBatteryReading;
     })
     .catch(function(){});
 }
@@ -4789,6 +4833,8 @@ function openAppOps(pkg){
       var ops = d.ops || [];
       var h = '<div class="sf-pkg" style="margin:2px 0 6px">' + escHtml(pkg) + '</div>';
       if(d.policy)h+=policyCard(d.policy);
+      var guard=d.policy&&restrictionReason(d.policy.reason);
+      if(guard)h+='<button type="button" class="choice-btn" id="guardSettings">'+policyText('系统设置','App settings')+'</button>';
       if (d.safe === 'u'){
         h += '<div class="sf-adv u">' + T('opsCritWarn') + '</div>';
       }
@@ -4802,7 +4848,7 @@ function openAppOps(pkg){
            +   '<div class="op-l"><div class="op-nm">' + escHtml(label) + '</div>'
            +     '<div class="op-tm">' + escHtml(fmtOpTime(it)) + '</div></div>'
            +   '<label class="switch"><input type="checkbox" data-op="' + escHtml(it.op) + '"'
-           + (it.mode==='?'?' disabled':allowed?' checked':'') + '><span class="slider"></span></label>'
+           + (allowed?' checked':'')+(guard||it.mode==='?'?' disabled':'') + '><span class="slider"></span></label>'
            + '</div>';
       }
       h += '<div class="op-sec">' + T('opsSecPriv') + '</div>';
@@ -4821,6 +4867,8 @@ function openAppOps(pkg){
       }
       h += '<div class="info-note">' + T('opsNote') + '</div>';
       body.innerHTML = h;
+      var settings=body.querySelector('#guardSettings');
+      if(settings)settings.onclick=function(){openPolicySettings(pkg);};
       var cbs = body.querySelectorAll('input[data-op]');
       for (var m = 0; m < cbs.length; m++){
         cbs[m].onchange = function(){
@@ -4844,7 +4892,7 @@ function openAppOps(pkg){
                 }
               } else {
                 el.checked = !wantAllow;
-                toast(policyLabel(res&&res.state),3600);
+                toast(restrictionReason(res&&res.reason)||policyLabel(res&&res.state),3600);
               }
             })
             .catch(function(err){
@@ -4890,7 +4938,28 @@ function saveCellModes(){
       if (btn === document.getElementById('applyCell') && document.getElementById('modal').classList.contains('show')) showBatteryInfo();
     }).catch(function(){btn.disabled=false;toast(T('tFail'));});
 }
+function refreshBatteryReading(){
+  var btn=document.getElementById('btnPwrRef');
+  var b=lastBattery;
+  if(!btn||btn.disabled)return;
+  if(!HAS_BRIDGE||!b||!b.counter_origin)return refreshLivePowerBox();
+  btn.disabled=true;
+  fetch('/api/batterycal',{method:'POST',body:JSON.stringify({modes:'sample'})})
+    .then(function(r){return r.json();}).then(function(d){
+      if(!d||!d.ok||!d.battery)throw Error('sample');
+      if(btn!==document.getElementById('btnPwrRef')||!document.getElementById('modal').classList.contains('show'))return;
+      var cap=document.getElementById('cellCap'),power=document.getElementById('cellVolt');
+      updateBattery(d.battery);
+      if(cap&&power&&(Number(cap.value)!==b.cap_mode||Number(power.value)!==b.power_mode))refreshLivePowerBox();
+      else showBatteryInfo();
+    }).catch(function(){btn.disabled=false;refreshLivePowerBox();});
+}
 function batteryExplanation(b){
+  if(b.health_source==='delta')return ot('按三次放电读数的变化估算，样本跨度至少 30 个百分点。结果保留 7 天，仅供参考。','Estimated from three discharge readings spanning at least 30 percentage points. Kept for seven days.');
+  if(b.counter_status==='delta_collecting')return ot('已采集 '+b.counter_points+' / 3 个有效读数。继续正常使用，电量再下降约 '+b.counter_gap+' 个百分点后刷新。采样期间请勿充电或重启。','Collected '+b.counter_points+' of 3 readings. Refresh after another '+b.counter_gap+' percentage points of normal discharge without charging or restarting.');
+  if(b.counter_status==='delta_inconsistent')return ot('读数变化不一致，已舍弃本组样本。可在下次正常放电时重新采样。','Readings were inconsistent. Try again during the next discharge.');
+  if(b.counter_status==='delta_low_start'||b.counter_status==='delta_waiting')return ot('下次电量较高时拔下充电器，在正常使用时分三次刷新，例如电量 80%、65%、50% 时。无需放空电池。','Unplug at a higher level and refresh three times during normal use, for example at 80%, 65% and 50%. No deep discharge is needed.');
+  if(b.counter_status==='delta_unavailable')return ot('电量计暂未提供可用读数。可稍后刷新或查看系统电池设置。','No usable charge reading yet. Refresh later or check system battery settings.');
   if(b.health_source==='soh')return ot('百分比由系统直接报告。','Reported directly by the system.');
   if(b.health_source==='full')return ot('根据电池报告的满充容量与设计容量估算。','Estimated from full-charge and design capacities.');
   if(b.health_source==='counter')return ot('根据相隔至少 20 个电量百分点的电荷计数交叉估算。系统电量计可能存在偏差。','Estimated from charge readings at least 20 percentage points apart. Fuel gauges can vary.');
@@ -4918,6 +4987,7 @@ function showBatteryInfo(){
   if (b.cap_base && b.cap_base !== b.learned_last) kv(T('cellBase'),b.cap_base,T('cellSmooth'));
   if(b.health_source==='full')kv(ot('满充容量','Full charge'),b.full_mah,ot('电池报告','Fuel gauge'));
   if(b.health_source==='counter')kv(ot('推算满充容量','Est. full charge'),b.counter_mah,ot('电荷计数','Charge counter'));
+  if(b.health_source==='delta')kv(ot('推算满充容量','Est. full charge'),b.counter_mah,ot('放电变化量','Discharge sample'));
   if (b.design_mah > 0){
     var srcKey = 'battDesign' + (b.design_src === 'auto' ? 'Auto'
                                : b.design_src === 'user' ? 'User'
@@ -4929,7 +4999,7 @@ function showBatteryInfo(){
        power_factor:b.power_factor, power_mode:b.power_mode, charging: b.charging, full: b.full, plugged: b.plugged}
     : null;
   var title=b.health_pct>0?(b.health_source==='soh'?ot('电池健康度 ','Battery health ')+b.health_pct+'%':T2('battTitle',{p:b.health_pct+'%'})):
-      (b.counter_status==='learning'?ot('电池健康度采样中','Collecting battery data'):ot('电池健康度暂不可用','Battery health unavailable'));
+      (b.counter_status==='learning'||b.counter_status==='delta_collecting'?ot('电池健康度采样中','Collecting battery data'):ot('电池健康度暂不可用','Battery health unavailable'));
   askInfo(
     '<div class="info-title">' + title + '</div>'
     + '<div class="info-t">' + T('battLevel') + ' <b>' + b.level + '%</b>'
@@ -4946,7 +5016,7 @@ function showBatteryInfo(){
     + '<div class="info-note">' + (b.health_pct?batteryExplanation(b)+'<br>':'') + T('pwrDualNote') + '</div>'
   );
   var rb = document.getElementById('btnPwrRef');
-  if (rb) rb.onclick = refreshLivePowerBox;
+  if (rb) rb.onclick = refreshBatteryReading;
   var systemBattery = document.getElementById('btnBattSystem');
   if(systemBattery)systemBattery.onclick=openDeviceBattery;
   var applyCell = document.getElementById('applyCell');
@@ -4988,6 +5058,9 @@ function updateMemOnly(){
      限制   —— 勾选非空，且都不是已归档、也都不是已限制
      解限   —— 勾选非空，且都不是已归档、且全部已限制
    空选 / 断连 / 忙 一律全灰。 */
+function manualPackageLimit(a){
+  return !!a.restrictionGuard&&a.canLimitPackage===true;
+}
 function updateActions(){
   var F = document.getElementById('btnFreezeSel'),
       R = document.getElementById('btnUnfreeze'),
@@ -4997,10 +5070,23 @@ function updateActions(){
   var sel = apps.filter(function(a){ return keep.has(a.pkg); });
   var n = sel.length;
   var canArchive = n > 0, canRelease = n > 0, canRestrict = n > 0, canUnrestrict = n > 0;
+  var protectedRows=HAS_BRIDGE?sel.filter(function(a){return !a.frozen&&!a.restricted&&!a.managed&&restrictionReason(a.restrictionGuard)&&!manualPackageLimit(a);}):[];
+  var settingsOnly=protectedRows.length===1&&n===1;
+  var note=document.getElementById('restrictionNote');
+  note.hidden=!protectedRows.length;
+  note.textContent=settingsOnly?restrictionReason(sel[0].restrictionGuard):protectedRows.length?
+    policyText('限制时将跳过 '+protectedRows.length+' 个系统保护或共用身份的应用',protectedRows.length+' protected or shared apps will be skipped when restricting.'):'';
+  if(note.hidden&&sel.some(function(a){return !a.frozen&&!a.restricted&&!a.managed&&(a.archiveProtected||a.safe==='u');})){
+    note.hidden=false;
+    note.textContent=policyText('含受保护组件，不能归档。可单独限制后台。','Protected components cannot be archived. Background limits are available.');
+  }
+  if(settingsOnly)S.setAttribute('data-settings',sel[0].pkg);else S.removeAttribute('data-settings');
+  S.textContent=settingsOnly?policyText('系统设置','Settings'):T('restrict');
+  if(!settingsOnly&&n===protectedRows.length)canRestrict=false;
   var anyHasIcon = false;
   for (var i = 0; i < n; i++){
     var a = sel[i];
-    if (a.frozen) canArchive = false;
+    if (a.frozen||a.archiveProtected||a.safe==='u') canArchive = false;
     if (!a.frozen) canRelease = false;
     if (a.frozen && a.has_icon) anyHasIcon = true;
     if (a.frozen || a.restricted || (HAS_BRIDGE && a.managed)) canRestrict = false;
@@ -6069,9 +6155,7 @@ function bindIdxHint(el, offKey, onTap, offValue){
 
 /* 从横幅直达「规则与权限」页并自动展开更新卡片 + 脉冲高亮「下载」按钮 */
 function goRulesDownload(){
-  openRules();
-  var card = document.getElementById('rulesCard');
-  if (card) card.style.display = '';
+  openRules(true);
   setTimeout(function(){
     var b = document.getElementById('safeSyncBtn');
     if (!b) return;
@@ -6149,7 +6233,7 @@ document.getElementById('btnFreezeSel').addEventListener('click', function(){
     return;
   }
   var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen; });
-  if (!sel.length){ toast(T('tNoArchivable')); return; }
+  if (!sel.length||sel.some(function(a){return a.archiveProtected||a.safe==='u';})){toast(T('tNoArchivable'));return;}
   var hasRisk = sel.some(function(a){ return a.safe === 'u' || a.safe === 'e'; });
   if (!hasRisk){
     askConfirm(T2('cfmArchive', {n: sel.length}), function(){
@@ -6258,6 +6342,12 @@ function runShortcut(pkgs){
 document.getElementById('btnRestrict').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
   var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen; });
+  if(HAS_BRIDGE){
+    if(sel.length===1&&this.getAttribute('data-settings')===sel[0].pkg&&restrictionReason(sel[0].restrictionGuard)){
+      openPolicySettings(sel[0].pkg);return;
+    }
+    sel=sel.filter(function(a){return !restrictionReason(a.restrictionGuard)||manualPackageLimit(a);});
+  }
   if (!sel.length){ toast(T('tPickRestrict')); return; }
   var hasCrit = sel.some(function(a){ return a.safe === 'u'; });
   if (!hasCrit){
@@ -6341,12 +6431,17 @@ function run(url, pkgs, word){
   if(busy)return;
   var policy=url==='/api/restrict'||url==='/api/unrestrict',settled=false;
   var defaults=arguments[3]||[];
+  var packageOnly=[];
+  if(HAS_BRIDGE&&url==='/api/restrict'){
+    var requested=new Set(pkgs);
+    packageOnly=apps.filter(function(a){return requested.has(a.pkg)&&manualPackageLimit(a);}).map(function(a){return a.pkg;});
+  }
   beginPolicy();
   busy = true;
   setBusy(true);
   document.getElementById('stat').textContent = T2('running', {n: pkgs.length});
   fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
-              body: JSON.stringify({pkgs:pkgs,defaults:defaults})})
+              body: JSON.stringify({pkgs:pkgs,defaults:defaults,packageOnly:packageOnly})})
     .then(function(r){ return r.json(); })
     .then(function(d){
     settled=true;endPolicy();
@@ -6368,10 +6463,9 @@ function run(url, pkgs, word){
       apps.forEach(function(it){
         var r=d.results[it.pkg];if(!r)return;
         if(typeof r.managed==='boolean')it.managed=r.managed;
-        if(!r.ok && r.actual)it.restricted=!!r.backgroundResidual;
-        else if(!r.ok && r.managed && r.state==='partial')it.restricted=true;
+        if(!r.ok && r.actual)it.restricted=!!r.residual;
         if(!r.ok)it.policy=r.state;
-        else it.policy=url==='/api/restrict'?'limited':r.residual?'partial':'';
+        else it.policy=url==='/api/restrict'?r.state:r.residual?'partial':'';
       });
       render();updateActions();
     }
@@ -6382,7 +6476,7 @@ function run(url, pkgs, word){
           if (!it || !okSet.has(it.pkg)) continue;
           if (url === '/api/restrict'){ it.restricted = true; changed = true; }
           else if (url === '/api/unrestrict'){
-            it.restricted=!!(HAS_BRIDGE && d.results[it.pkg].backgroundResidual);changed=true;
+            it.restricted=!!(HAS_BRIDGE && d.results[it.pkg].residual);changed=true;
           }
           else if (url === '/api/freeze'){ it.frozen = true; changed = true; }
           else if (url === '/api/unfreeze'){ it.frozen = false; it.suspended = false; changed = true; }
@@ -7041,6 +7135,11 @@ function runBuild(classic){
       if(d && !d.ok && d.reason==='channel'){
         idxClientLog('channel_lost','');
         askA11yChoice(false,null,false,null);
+        return;
+      }
+      if(d && !d.ok && (d.reason==='navigation'||d.reason==='folders')){
+        idxClientLog('interrupted',d.reason);
+        toast(d.reason==='folders'?policyText('文件夹未能打开，索引未完成，请稍后重试','Folder unavailable. Index incomplete. Please retry.'):policyText('未能确认桌面翻页，请回到主屏幕后重试','Could not confirm the page change. Return to Home and retry.'),4500);
         return;
       }
       if(d && !d.ok && (d.unsupported||d.reason==='empty'||d.reason==='unreadable')){

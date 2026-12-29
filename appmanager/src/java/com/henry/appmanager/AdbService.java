@@ -2711,6 +2711,31 @@ public class AdbService {
         return sample.clone();
     }
 
+    private int deltaCapacity(int level,int charge,int design,boolean draining,String origin,JSONObject o)throws Exception{
+        android.content.SharedPreferences sp=appCtx.getSharedPreferences("app",0);
+        int boot=-1;
+        try{boot=android.provider.Settings.Global.getInt(appCtx.getContentResolver(),"boot_count",-1);}
+        catch(RuntimeException ignored){}
+        String old=sp.getString("battWindow419","");
+        ChargeWindow w=ChargeWindow.sample(old,boot,design,level,charge,clock(),draining,origin);
+        String next=w.save();
+        long now=System.currentTimeMillis();
+        int value=w.result;
+        if(!next.equals(old)||value>0){
+            android.content.SharedPreferences.Editor ed=sp.edit().putString("battWindow419",next);
+            if(value>0)ed.putInt("battDelta419",value).putInt("battDesign419",design).putLong("battAt419",now);
+            ed.apply();
+        }
+        long since=now-sp.getLong("battAt419",0L);
+        if(value==0&&since>=0&&since<BatteryHealth.AGE&&sp.getInt("battDesign419",0)==design){
+            int cached=sp.getInt("battDelta419",0);
+            if(cached>=design*.55&&cached<=design*1.05)value=cached;
+        }
+        o.put("counter_status",value>0?"verified":"delta_"+w.state).put("counter_points",w.points)
+          .put("counter_gap",w.gap).put("counter_origin",origin).put("counter_cached",value>0&&w.result==0);
+        return value;
+    }
+
     private int counterCapacity(int level,int charge,int design,JSONObject o)throws Exception{
         if(design<=0||appCtx==null)return 0;
         android.content.SharedPreferences prefs=appCtx.getSharedPreferences("app",0);
@@ -2860,6 +2885,11 @@ public class AdbService {
 
     JSONObject calibrateBattery(String modes) throws Exception {
         JSONObject result = new JSONObject();
+        if("sample".equals(modes)&&appCtx!=null&&BatteryHealth.offsetCounter(android.os.Build.MANUFACTURER,android.os.Build.MODEL)){
+            synchronized(batteryGate){
+                return result.put("ok",true).put("battery",batterySample());
+            }
+        }
         if (appCtx == null || modes == null || !modes.matches("[012][012]"))
             return result.put("ok", false);
         synchronized (batteryGate) {
@@ -2884,9 +2914,15 @@ public class AdbService {
         int health = (int) num(info, "health", 1.0);
         double temp = Math.round(num(info, "temperature", 10.0) * 10.0) / 10.0;
         int charge = (int) num(info, "Charge counter", 1.0);
-        if(charge<=0&&appCtx!=null)try{
+        boolean offset=BatteryHealth.offsetCounter(android.os.Build.MANUFACTURER,android.os.Build.MODEL);
+        String origin="dump";
+        if((charge<=0&&(!offset||charge==0||charge==-1||charge==Integer.MIN_VALUE))&&appCtx!=null)try{
             android.os.BatteryManager bm=(android.os.BatteryManager)appCtx.getSystemService(android.content.Context.BATTERY_SERVICE);
-            if(bm!=null)charge=Math.max(0,bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER));
+            if(bm!=null){
+                int n=bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+                charge=offset&&n!=Integer.MIN_VALUE?n:Math.max(0,n);
+                origin="api";
+            }
         }catch(RuntimeException ignored){}
         int[] cap = getLearnedCapacity();
         int designMah = designMah();
@@ -2964,10 +3000,14 @@ public class AdbService {
             healthPct=Math.min(100,BatteryScale.percent(equivalent,designMah));
             source="full";
         }else if(!estimated&&typical==0&&mode!=2&&learnedLast==0&&full==0){
-            int q=counterCapacity(level,charge,designMah,o);
+            boolean draining="3".equals(info.get("status"))&&!"true".equalsIgnoreCase(info.get("AC powered"))
+                    &&!"true".equalsIgnoreCase(info.get("USB powered"))&&!"true".equalsIgnoreCase(info.get("Wireless powered"))
+                    &&!"true".equalsIgnoreCase(info.get("Dock powered"));
+            int q=offset&&appCtx!=null?deltaCapacity(level,charge,designMah,draining,origin,o)
+                    :counterCapacity(level,charge,designMah,o);
             if(q>0){
                 healthPct=Math.min(100,BatteryScale.percent(q,designMah));
-                source="counter";
+                source=offset?"delta":"counter";
                 o.put("counter_mah",q);
             }
         }
@@ -3980,12 +4020,14 @@ public class AdbService {
             // 前端要用它判断「应用更新后 AOT 记录是否失效」，同时缓存第三方应用版本供 AotKeeper 复用。
             Map<String, Long> userVers = new java.util.LinkedHashMap<String, Long>();
             Map<String,Integer> ids=new HashMap<>();
+            Set<String> persistent=new HashSet<>();
             verCache.clear();
             for (android.content.pm.PackageInfo pi : pm.getInstalledPackages(0)) {
                 android.content.pm.ApplicationInfo ai = pi.applicationInfo;
                 if (ai == null) continue;
                 try {
                     ids.put(ai.packageName,ai.uid);
+                    if((ai.flags&android.content.pm.ApplicationInfo.FLAG_PERSISTENT)!=0)persistent.add(ai.packageName);
                     long vc=android.os.Build.VERSION.SDK_INT>=28?pi.getLongVersionCode():pi.versionCode;
                     verCache.put(ai.packageName, vc);
                     boolean isSys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
@@ -4005,6 +4047,7 @@ public class AdbService {
                 } catch (Throwable ignored) { }
             }
             uidLookup=ids;
+            persistentLookup=persistent;
             mappedEpoch=epoch;lastLocale=locale;
             userVerCache = userVers;
             userVerCacheAt = now;
@@ -4087,6 +4130,7 @@ public class AdbService {
     private volatile long snapshotNumber;
     private final java.util.concurrent.ExecutorService meter=java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile Map<String,Integer> uidLookup=Collections.emptyMap();
+    private volatile Set<String> persistentLookup=Collections.emptySet();
     private volatile long batteryAt;
     private volatile JSONObject sharedBattery;
     private final Object batteryGate=new Object();
@@ -4284,6 +4328,7 @@ public class AdbService {
         Set<String> restricted=policies.found;
         long r1 = android.os.SystemClock.elapsedRealtime();
         Map<String, String> labels = labelMap(all.size());
+        Map<String,String> restrictionHints=RestrictionPolicy.restrictionHints(uidLookup);
 
         // 对 pm uninstall --user 0 的系统应用补查 LAUNCHER 入口与系统 APK 路径（PackageManager 会跳过它们）
         Set<String> uninstalledSys = new HashSet<String>();
@@ -4327,6 +4372,9 @@ public class AdbService {
                 a.put("frozen", isFrozen);
                 if (isSuspended) a.put("suspended", true);
                 a.put("system", system.contains(pkg));
+                if(restrictionHints.containsKey(pkg))a.put("restrictionGuard",restrictionHints.get(pkg));
+                if(restrictionHints.containsKey(pkg)&&RestrictionPolicy.packageCandidate(pkg))
+                    a.put("canLimitPackage",true);
                 a.put("restricted", restricted.contains(pkg));
                 String tag=policies.tags.get(pkg);
                 if(tag!=null)a.put("policy",tag);
@@ -4344,6 +4392,9 @@ public class AdbService {
                 // 系统包安全等级码（u=红线 / e=谨慎 / a=进阶 / r=推荐），未命中不写字段省体积
                 String safeLvl = PkgSafety.levelOf(appCtx, pkg);
                 if (!safeLvl.isEmpty()) a.put("safe", safeLvl);
+                Integer uid=uidLookup.get(pkg);
+                if(OptimizationRules.archiveProtected(pkg,safeLvl,uid==null?10000:uid,persistentLookup.contains(pkg)))
+                    a.put("archiveProtected",true);
             } catch (Exception ignored) { }
             apps.add(a);
         }
@@ -4506,16 +4557,26 @@ public class AdbService {
         int ok = 0;
         List<String> items = new ArrayList<String>();
         Set<String> resetAllowed = new HashSet<String>();
+        Set<String> packageOnly=new HashSet<String>();
         try {
             JSONArray in;
-            if ("unrestrict".equals(action) && pkgsJson.trim().startsWith("{")) {
+            if ("restrict".equals(action)&&pkgsJson.trim().startsWith("{")){
+                JSONObject request=new JSONObject(pkgsJson);
+                in=request.getJSONArray("pkgs");
+                JSONArray scoped=request.getJSONArray("packageOnly");
+                for(int i=0;i<scoped.length();i++){
+                    String pkg=scoped.getString(i);
+                    if(!RestrictionPolicy.packageCandidate(pkg))throw new IllegalArgumentException();
+                    packageOnly.add(pkg);
+                }
+            }else if ("unrestrict".equals(action) && pkgsJson.trim().startsWith("{")) {
                 JSONObject actionData=new JSONObject(pkgsJson);
                 in=actionData.getJSONArray("pkgs");
                 JSONArray defaults=actionData.getJSONArray("defaults");
                 for(int i=0;i<defaults.length();i++)resetAllowed.add(defaults.getString(i));
             } else in=new JSONArray(pkgsJson);
             for (int i=0;i<in.length();i++)items.add(in.getString(i));
-            if(!items.containsAll(resetAllowed))items.clear();
+            if(!items.containsAll(resetAllowed)||!items.containsAll(packageOnly))items.clear();
         } catch (Exception invalidBatch) {items.clear();}
 
         if (!"ok".equals(st)) {
@@ -4560,7 +4621,7 @@ public class AdbService {
         for (String p : new java.util.LinkedHashSet<String>(items)) {
             boolean done;
             if ("restrict".equals(action)||"unrestrict".equals(action)) {
-                JSONObject r=policy().change(p,"unrestrict".equals(action),resetAllowed.contains(p));
+                JSONObject r=packageOnly.contains(p)?policy().manualPackage(p):policy().change(p,"unrestrict".equals(action),resetAllowed.contains(p));
                 done=r.optBoolean("ok");
                 try{results.put(p,r);}catch(Exception ignored){}
             } else done = doOne(p, action, active, disabled, suspended);
@@ -4604,6 +4665,15 @@ public class AdbService {
             Log.w(TAG, "拒绝归档本应用: " + p);
             return false;
         }
+
+        // Recheck at the shared entry point, including restores and shortcut re-archive.
+        if(appCtx==null)return false;
+        try{
+            android.content.pm.ApplicationInfo ai=appCtx.getPackageManager().getApplicationInfo(p,0);
+            PkgSafety.ensureLoaded(appCtx);
+            if(OptimizationRules.archiveProtected(p,PkgSafety.levelOf(appCtx,p),ai.uid,
+                    (ai.flags&android.content.pm.ApplicationInfo.FLAG_PERSISTENT)!=0))return false;
+        }catch(Exception unknown){return false;}
 
         // 快捷方式退台重归档：原归档就是 L4 暂停，直接重新暂停，不误升级为卸载
         if (ArchiveShortcut.MODE_SUSPEND.equals(preferredMode)) {

@@ -111,6 +111,8 @@ public class Bridge {
     private volatile long watchToken;
     /** 当前跑的是建索引（提示文案用「已暂停」，定位用「已停止」）。 */
     private volatile boolean idxRunning;
+    private final LauncherRead.Direction pageDirection=new LauncherRead.Direction();
+    private java.util.Set<String> indexLabels;
 
     private void dispatch(final int id, final Task task) {
         worker.execute(new Runnable() {
@@ -898,10 +900,12 @@ public class Bridge {
             // 🔴 先精确匹配，再退到前缀匹配。
             // 只做前缀会把「QQ」错认成「QQ邮箱」（实测点定位跳到了 QQ邮箱）。
             // 前缀是为了覆盖「微信, 3 条通知」这种带角标后缀的描述。
-            if (!desc.equals(label)) continue;
+            if (!desc.equals(label) && (wantFolder || !label.equals(nodeAttr(tag,"text")))) continue;
+            if("false".equals(nodeAttr(tag,"visible-to-user")))continue;
             String cls = nodeAttr(tag, "class");
-            boolean isFolder = cls != null && cls.endsWith("RelativeLayout");
-            if (isFolder != wantFolder) continue;
+            boolean isFolder = isFolderNode(tag,nodeAttr(tag,"content-desc"));
+            if (wantFolder && !isFolder) continue;
+            if (!wantFolder && isFolder && !label.equals(stripBadge(desc))) continue;
             int[] bd = parseBounds(nodeAttr(tag, "bounds"));
             if (bd == null) continue;
             if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;   // 相邻页的节点，不在本屏
@@ -924,7 +928,7 @@ public class Bridge {
             if (suffix.isEmpty()) continue;
             if ("，,：: ".indexOf(suffix.charAt(0)) < 0) continue;
             String cls = nodeAttr(tag, "class");
-            if (cls == null || cls.endsWith("RelativeLayout")) continue;
+            if (cls == null || isFolderNode(tag,nodeAttr(tag,"content-desc"))) continue;
             int[] bd = parseBounds(nodeAttr(tag, "bounds"));
             if (bd == null) continue;
             if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;   // 相邻页的节点，不在本屏
@@ -947,6 +951,7 @@ public class Bridge {
      */
     private static boolean isFolderNode(String tag, String desc) {
         if (desc == null || desc.isEmpty()) return false;
+        if ("false".equals(nodeAttr(tag,"visible-to-user")))return false;
         if (!"true".equals(nodeAttr(tag, "clickable"))) return false;
         // 🔴 MIUI 的应用图标在无障碍树里也可能是 clickable 的 RelativeLayout，
         //    但它们的 text 和 content-desc 是同一个应用名；真文件夹 text 为空。
@@ -1068,7 +1073,7 @@ public class Bridge {
         return cx >= 0 && cx < SW && cy >= 0 && cy < SH;
     }
 
-    private static java.util.List<Object[]> findFoldersNamed(String xml) {
+    private java.util.List<Object[]> findFoldersNamed(String xml) {
         java.util.List<Object[]> out = new java.util.ArrayList<Object[]>();
         java.util.regex.Matcher m = java.util.regex.Pattern
                 .compile("<node\\b[^>]*>").matcher(xml);
@@ -1077,6 +1082,7 @@ public class Bridge {
             String desc = nodeAttr(tag, "content-desc");
             if (desc == null || desc.isEmpty()) continue;
             if (!isFolderNode(tag, desc)) continue;
+            if(knownIcon(tag,indexLabels))continue;
             int[] bd = parseBounds(nodeAttr(tag, "bounds"));
             if (bd == null) continue;
             if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;
@@ -1127,16 +1133,19 @@ public class Bridge {
                 .compile("<node\\b[^>]*>").matcher(xml);
         int cur = -1, total = -1;
         java.util.List<int[]> dots = new java.util.ArrayList<int[]>();
-        java.util.List<String> dotDescs = new java.util.ArrayList<String>();
+        int selectedDot=-1;
         while (m.find()) {
             String tag = m.group();
             String desc = nodeAttr(tag, "content-desc");
             if (desc == null || desc.isEmpty()) continue;
 
+            if("false".equals(nodeAttr(tag,"visible-to-user")))continue;
+            int[] box=parseBounds(nodeAttr(tag,"bounds"));
+            if(box!=null&&!onScreen(box[0],box[1],box[2],box[3]))continue;
             // ① MIUI：「第 1 页共 3 页」
-            if (desc.contains("页共")) {
+            if (desc.contains("页")&&desc.contains("共")) {
                 java.util.regex.Matcher n = java.util.regex.Pattern
-                        .compile("第\\s*(\\d+)\\s*页共\\s*(\\d+)\\s*页").matcher(desc);
+                        .compile("第\\s*(\\d+)\\s*页\\s*共\\s*(\\d+)\\s*页").matcher(desc);
                 if (n.find()) {
                     cur = Integer.parseInt(n.group(1));
                     total = Integer.parseInt(n.group(2));
@@ -1170,23 +1179,14 @@ public class Bridge {
                 int x1 = Integer.parseInt(b.group(1)), y1 = Integer.parseInt(b.group(2));
                 int x2 = Integer.parseInt(b.group(3)), y2 = Integer.parseInt(b.group(4));
                 dots.add(new int[]{(x1 + x2) / 2, (y1 + y2) / 2});
-                dotDescs.add(desc);
+                if("true".equals(nodeAttr(tag,"selected")))selectedDot=dots.size();
             }
         }
 
-        // ④ 只有圆点没有文字时：圆点个数 = 总页数；
-        //    当前页优先看 selected="true" 的那个，退而求其次看「第 N 屏」里的 N
-        if (total < 0 && dots.size() > 1) {
-            total = dots.size();
-            if (cur < 0) {
-                for (int i = 0; i < dotDescs.size(); i++) {
-                    java.util.regex.Matcher n = java.util.regex.Pattern
-                            .compile("(\\d+)").matcher(dotDescs.get(i));
-                    if (n.find()) { cur = Integer.parseInt(n.group(1)); break; }
-                }
-            }
-        }
-
+        // The first dot is not necessarily selected. Unnumbered launchers use the sweep fallback.
+        if(total<0&&dots.size()>1&&selectedDot>0){cur=selectedDot;total=dots.size();}
+        if(total<1||total>20||cur<1||cur>total)return new int[]{-1,-1};
+        if(dots.size()!=total)dots.clear();
         int[] out = new int[2 + dots.size() * 2];
         out[0] = cur;
         out[1] = total;
@@ -1247,83 +1247,70 @@ public class Bridge {
     }
 
     private boolean jumpToPage(int[] pager, int page) {
-        int maxPage = pager[1] > 0 ? pager[1] : 3;   // 读不到页码时按 3 页算（不是 8：空页会让它一直滑）
-        if (page < 1 || page > maxPage) return false;
-        int idx = 2 + (page - 1) * 2;
-        if (idx + 1 < pager.length) {
-            // 有圆点：直接点
-            doTap(pager[idx], pager[idx + 1]);
-            try { Thread.sleep(400); } catch (InterruptedException ignored) { }
-            // 🔴 点圆点不等于切页成功：坐标偏一点、圆点被组件遮挡、命中区太小都会点空。
-            //    以前这里直接 return true，点空了也没人知道 —— 后续 dump 到的还是原页，
-            //    索引却按目标页记录，于是「所有应用都指向同一页」，定位跳过去当然找不到。
-            //    所以必须回读一次真实页码；不对就退回逐页滑动。
-            int[] after = parsePager(dumpHome(true));
-            dbg("圆点跳页: 目标 " + page + " 实际 " + (after.length > 0 ? after[0] : -1));
-            if (after[0] > 0 && after[0] != page) {
-                dbg("圆点跳页失败：目标第 " + page + " 页，实际第 " + after[0] + " 页，改用滑动");
-                return jumpToPageBySwipe(page);
-            }
-            return true;
-        }
-        // 没圆点：按「当前页 → 目标页」的差值滑。
-        //
-        // 🔴 绝对不能「先无条件滑 8 次回最左」—— 逐页扫描时每页都会调一次
-        //    jumpToPage，8 页 × 8 次就变成几十次无效滑动，
-        //    用户看到屏幕一个劲乱滑（实测被投诉）。
-        //    按差值滑，整轮扫描总共只滑 N-1 次，方向和次数都符合预期。
-        int cur;
-        if (pager[0] > 0) {
-            cur = pager[0];
-        } else {
-            // 🔴 解析不到当前页时**不能直接当第 1 页**：实际可能已经在最后一页，
-            //    那样 diff 会一次比一次大，滑动次数累加，表现是「在最后一页疯狂右滑、
-            //    反复遍历同一页」（2026-10-29 实测被投诉）。先 HOME 回默认页再算。
-            dbg("页号解析失败，先回默认页再跳");
-            doHome();
-            try { Thread.sleep(400); } catch (InterruptedException ignored) { }
-            cur = 1;
-        }
-        int diff = page - cur;
-        if (diff == 0) return true;
-        // 🔴 硬上限：差值算错也不许无限滑
-        int steps = Math.min(Math.abs(diff), 16);
-        for (int i = 0; i < steps; i++) {
-            // 用户一碰屏幕就立刻收手：以前这里连滑 8 次 + 逐页修正，
-            // 全程没有检查，用户自己也在滑，两边抢着滑，要滑到目标页才停
-            // （实测被投诉「滑动很多次才停下」）。
-            if (interrupted()) {
-                dbg("跳页被打断（用户操作），停止滑动");
-                return false;
-            }
-            swipePageRaw(diff > 0, false);
-        }
-        // 🔴 滑完必须验证真的到了目标页：没到就**逐页修正**，不要放弃也不要继续瞎滑。
-        //    没有圆点的机型只能靠滑，一次滑动跨的页数受惯性/屏幕尺寸影响，不总等于 1，
-        //    所以「按差值滑 N 次」经常过冲或不足（实测目标第 2 页停在第 3 页）。
-        if (interrupted()) return false;
-        int[] after = parsePager(dumpHome(true));
-        if (after[0] > 0 && after[0] != page) {
-            dbg("跳页偏差：目标第 " + page + " 页，实际第 " + after[0] + " 页，开始逐页修正");
-            for (int round = 0; round < 2 && after[0] > 0 && after[0] != page; round++) {
-                int fix = page - after[0];
-                int n = Math.min(Math.abs(fix), 12);
-                for (int i = 0; i < n; i++) {
-                    if (interrupted()) {
-                        dbg("逐页修正被打断（用户操作）");
-                        return false;
-                    }
-                    swipePageRaw(fix > 0, false);
-                }
-                if (interrupted()) return false;
-                after = parsePager(dumpHome(true));
-            }
-            if (after[0] > 0 && after[0] != page) {
-                dbg("跳页最终失败：目标第 " + page + " 页，停在第 " + after[0] + " 页");
-                return false;
-            }
-        }
+        if(interrupted()||page<1||page>20)return false;
+        int[] current=parsePager(dumpHome(true));
+        if(current[1]<1)return false;
+        String xml=numberedPage(current,page);
+        if(xml==null)return false;
+        pager[0]=page;
         return true;
+    }
+
+    private String numberedPage(int[] pager,int page){
+        if(interrupted()||!isLauncherFront()||page<1||page>pager[1])return null;
+        String xml=dumpHome(false);
+        int[] now=parsePager(xml);
+        int total=pager[1];
+        if(now[1]!=total||now[0]<1)return null;
+        if(now[0]==page)return xml;
+        int at=2+(page-1)*2;
+        if(at+1<now.length&&now.length==total*2+2){
+            if(interrupted()||!isLauncherFront())return null;
+            doTap(now[at],now[at+1]);
+            try{Thread.sleep(420);}catch(InterruptedException e){Thread.currentThread().interrupt();return null;}
+            if(interrupted()||!isLauncherFront())return null;
+            xml=dumpHome(true);
+            now=parsePager(xml);
+            if(now[1]!=total||now[0]<1)return null;
+            if(now[0]==page)return xml;
+        }
+        boolean miui="com.miui.home".equals(launcherPkg());
+        int stalled=0;
+        // Re-read after every gesture. Never use the initial pager for a second jump.
+        for(int i=0;i<total+3;i++){
+            if(interrupted()||!isLauncherFront())return null;
+            int current=now[0];
+            boolean left=pageDirection.left(current,page,miui);
+            if(stalled>=2)left=!left;
+            swipePageRaw(left,stalled==1);
+            if(interrupted()||!isLauncherFront())return null;
+            String moved=dumpHome(false);
+            int[] next=parsePager(moved);
+            if(next[0]==current||next[1]!=total||Math.abs(next[0]-current)>1){
+                try{Thread.sleep(280);}catch(InterruptedException e){Thread.currentThread().interrupt();return null;}
+                if(interrupted()||!isLauncherFront())return null;
+                moved=dumpHome(false);
+                next=parsePager(moved);
+            }
+            if(next[1]!=total||next[0]<1){
+                dbg("index pager lost, stop before recording a panel");
+                return null;
+            }
+            if(next[0]==current){
+                String previous=pageSignature(xml),after=pageSignature(moved);
+                if(!previous.isEmpty()&&!after.isEmpty()&&!previous.equals(after)){
+                    dbg("index stale pager, content changed");
+                    return null;
+                }
+                if(++stalled>=(miui&&pageDirection.sign==0?3:2))return null;
+                continue;
+            }
+            if(!pageDirection.observe(current,next[0],total,left))return null;
+            dbg("index step "+current+"->"+next[0]+" dir="+pageDirection.sign);
+            if(next[0]==page)return moved;
+            xml=moved;now=next;stalled=0;
+        }
+        return null;
     }
 
     /** 探测并缓存本机所有带桌面启动入口的应用显示名（0 shell，供识别嵌入式负一屏用）。 */
@@ -1398,7 +1385,7 @@ public class Bridge {
             String tag = m.group();
             String cls = nodeAttr(tag, "class");
             boolean isTv = cls != null && cls.endsWith("TextView");
-            if (!isTv) continue;
+            if(!isTv&&!knownIcon(tag,installedLabels))continue;
             String lbl = nodeLabel(tag);
             if (lbl == null || lbl.isEmpty()) continue;
             int[] bd = parseBounds(nodeAttr(tag, "bounds"));
@@ -1932,6 +1919,8 @@ public class Bridge {
                 try {
                     o.put("found", false);
                     locStop = false;
+                    idxStop=false;
+                    pageDirection.sign=0;
                     // 硬性超时：索引没命中时要全量扫，桌面页多 + 文件夹多能扫两分钟。
                     // 用户会觉得「停不下来」，所以给一个上限，到点就收尾并提示。
                     locDeadline = System.currentTimeMillis() + 40000L;
@@ -2151,10 +2140,8 @@ public class Bridge {
                         for (int pg = 1; pg <= total && pg <= 8; pg++) {
                             // 用户随时可以打断：切到别的应用、按了通知栏「停止」、或者超时
                             if (userLeft()) return o.toString();
-                            if (pg != (pager[0] > 0 ? pager[0] : -1)) {
-                                if (!jumpToPage(pager, pg)) continue;
-                            }
-                            String px = dumpHome(false);
+                            String px=numberedPage(pager,pg);
+                            if(px==null)break;
                             if (px.isEmpty()) return o.toString();     // 用户切走了
                             hit = findNode(px, label, false);
                             if (hit != null) { hitPage = pg; break; }
@@ -2462,6 +2449,7 @@ public class Bridge {
                             && System.currentTimeMillis() - lastDoneAt > 24L * 3600L * 1000L;
                     // Rebuild in memory. Keep a previous complete index until a replacement succeeds.
                     boolean rebuild=lastDoneAt>0L && (resumePage<=1||staleIdx);
+                    if(index.length()==0){resumePage=1;lastDoneAt=0L;}
                     if(rebuild){
                         resumePage=1;
                         index=new JSONObject();
@@ -2488,7 +2476,13 @@ public class Bridge {
                     // 免得把点「开始」那一下的手指抬起当成用户操作。
                     scheduleTouchWatch(800);
                     stage = "pager";
+                    indexLabels=installedLauncherLabels();
+                    pageDirection.sign=0;
                     int[] pager = parsePager(dumpHome(true));
+                    if(pager[1]<=0 && !interrupted() && isLauncherFront() && A11yService.ready()){
+                        try{Thread.sleep(300);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+                        pager=parsePager(dumpHome(false));
+                    }
                     // 🔴 读不到页数时**不能默认 8 页**：桌面只有 3 页的话，
                     //    后面 5 页全是空的，表现就是「在最后一页疯狂右滑」。
                     int total = pager[1] > 0 ? pager[1] : 0;
@@ -2551,25 +2545,20 @@ public class Bridge {
                                 if (interrupted()) break;
                                 String[] step = swipePageAndWait(true, lastSweepSig);
                                 sweepXml = step[0];
-                                if (!step[1].isEmpty()) lastSweepSig = step[1];
+                                if(step[1].isEmpty()||step[1].equals(lastSweepSig)){
+                                    if(interrupted())break;
+                                    throw new LauncherRead.Failure("navigation");
+                                }
+                                lastSweepSig = step[1];
                                 sweepCur++;
                             }
                             if (interrupted()) break;
                         } else {
-                            boolean jumped = jumpToPage(pager, page);
-                            // 🔴 跳页失败不能照记：dump 到的是别的页，按 page 落库就会
-                            //    「所有应用都指向某一页」，定位跳过去当然找不到。
-                            //    失败先重试一次，仍失败就跳过本页（宁可少收，不要记错）。
-                            if (!jumped) {
-                                dbg("第 " + page + " 页跳页失败，重试一次");
-                                jumped = jumpToPage(pager, page);
-                            }
-                            if (!jumped) {
-                                dbg("第 " + page + " 页仍跳不过去，跳过本页");
-                                skippedPages++;
-                                android.util.Log.w("Bridge", "buildindex 跳过页: page=" + page
-                                        + "/" + total + " reason=jump_failed");
-                                continue;
+                            sweepXml=numberedPage(pager,page);
+                            if(sweepXml==null){
+                                if(interrupted()||!isLauncherFront())break;
+                                dbg("index unverified page="+page+" total="+total);
+                                throw new LauncherRead.Failure("navigation");
                             }
                         }
                         String xml = (sweepXml != null && !sweepXml.isEmpty())
@@ -2588,13 +2577,29 @@ public class Bridge {
                         //    完整树本身就是带页码的，直接解析它即可，不用再 dump 一次
                         //    （再 dump 一次既慢，两次之间页面还可能变，导致页码与内容错位）。
                         int[] real = parsePager(xml);
-                        int recPage = (real[0] > 0) ? real[0] : page;
+                        if(!sweepMode){
+                            if(real[0]!=page||real[1]!=total)throw new LauncherRead.Failure("navigation");
+                            pager=real;
+                        }
+                        int recPage = sweepMode?page:real[0];
                         dbg("第 " + page + " 页：real=" + real[0] + " total=" + (real.length > 1 ? real[1] : -9)
                                 + " rec=" + recPage + " 长度=" + xml.length());
                         if (recPage != page) {
                             dbg("第 " + page + " 页实际停在第 " + recPage + " 页，按实际记录");
                         }
-                        added += indexPage(index, xml, recPage, "");
+                        int pageAdded=indexPage(index,xml,recPage,"");
+                        if(pageAdded==0&&index.length()==0&&!sweepMode&&a11y&&!interrupted()&&isLauncherFront()){
+                            // Some launchers only expose labels after the workspace animation finishes.
+                            try{Thread.sleep(320);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+                            String again=dumpHome(false);
+                            int[] check=parsePager(again);
+                            if(check[0]==page&&check[1]==total&&isLauncherFront()&&!interrupted()){
+                                xml=again;
+                                pageAdded=indexPage(index,xml,recPage,"");
+                            }
+                        }
+                        added+=pageAdded;
+                        dbg("index desktop page="+recPage+" icons="+pageAdded+" count="+index.length());
                         // 该页的文件夹（带名字：定位时能直接打开目标文件夹，不用逐个试）
                         java.util.List<Object[]> folders = findFoldersNamed(xml);
                         // 🔴 有的桌面（Pixel / AOSP）所有文件夹的无障碍名**完全一样**
@@ -2615,19 +2620,22 @@ public class Bridge {
                             //    改成「确认读到文件夹内容才算数」，读不到重试一次，仍不行跳过。
                             String fx = null;
                             for (int attempt = 0; attempt < 2 && fx == null; attempt++) {
+                                if(interrupted()||!isLauncherFront()){idxStop=true;break;}
                                 doTap(f[0], f[1]);
                                 fx = waitFolderView(folders.size());
                                 if (fx == null) {
                                     dbg("文件夹没打开（第 " + (attempt + 1) + " 次）: " + fname);
                                 }
                             }
+                            if(interrupted()||!isLauncherFront()){idxStop=true;break;}
                             if (fx != null) {
-                                added += indexPage(index, fx, page, fname);
+                                added += indexPage(index, fx, recPage, fname);
                             } else {
                                 dbg("文件夹跳过（点不开）: " + fname);
                                 failedFolders++;
                                 android.util.Log.w("Bridge", "buildindex 文件夹失败: page=" + page
                                         + "/" + total + " folder=" + fname);
+                                break;
                             }
                             // 🔴 用 BACK 关文件夹，不要用 HOME。
                             //    HOME 一定会跳回桌面**第 1 页**（实测「第 1 页共 3 页」），
@@ -2644,13 +2652,15 @@ public class Bridge {
                         // 用开局那份旧的会导致「多滑一页再修正」。
                         // 滑动模式下没有页码可测，这一步纯属白等 3 秒（实测每页多花 9 秒），跳过
                         // 没开过文件夹就没必要再读一遍：那一 dump 纯粹是白等
+                        if(interrupted())break;
+                        if(failedFolders>0)throw new LauncherRead.Failure("folders");
                         if (!sweepMode && !folders.isEmpty()) {
                             int[] nowP = parsePager(dumpHome(true));
                             if (nowP[0] > 0) {
                                 pager = nowP;
                                 if (nowP[0] != page) {
                                     dbg("索引：页号偏了(" + nowP[0] + "→" + page + ")，纠正");
-                                    jumpToPage(pager, page);
+                                    if(!jumpToPage(pager,page)&&!interrupted())throw new LauncherRead.Failure("navigation");
                                 }
                             }
                         }
@@ -2701,7 +2711,7 @@ public class Bridge {
                 } catch (LauncherRead.Failure e) {
                     dbg("buildindex stopped stage="+stage+" reason="+e.getMessage());
                     try{stopLocateNotice("索引未完成");}catch(Throwable ignored){}
-                    if(!interrupted())backToApp(0L,0);
+                    if(!interrupted())try{if(isLauncherFront())backToApp(0L,0);}catch(LauncherRead.Failure ignored){}
                     return "{\"ok\":false,\"reason\":\""+e.getMessage()+"\"}";
                 } catch (Throwable e) {
                     dbg("buildindex 失败: stage=" + stage + " page=" + logPage
@@ -2717,6 +2727,7 @@ public class Bridge {
                             + " page=" + logPage + "/" + logTotal + " " + e, e);
                     try { stopLocateNotice("索引失败: " + stage); } catch (Throwable ignored) { }
                 } finally {
+                    indexLabels=null;
                     // 提前 return 的分支（比如刚开始就发现用户切走了）也要清干净，
                     // 否则监听线程、idxRunning 与无障碍索引态会一直挂着
                     A11yService.setIndexingWindow(false);
@@ -2739,6 +2750,13 @@ public class Bridge {
      *
      * 已存在的条目**不覆盖**：桌面层级的记录先写入，比文件夹内的更可信。
      */
+    private static boolean knownIcon(String tag,java.util.Set<String> installed){
+        if(installed==null||installed.isEmpty()||"false".equals(nodeAttr(tag,"visible-to-user")))return false;
+        String desc=nodeAttr(tag,"content-desc"),txt=nodeAttr(tag,"text");
+        if(desc!=null&&(desc.contains("文件夹")||desc.contains("个应用")||desc.toLowerCase(java.util.Locale.ROOT).startsWith("folder:")))return false;
+        return installed.contains(stripBadge(desc))||installed.contains(stripBadge(txt));
+    }
+
     private int indexPage(JSONObject index, String xml, int page, String folder) {
         int n = 0;
         int wLim = SW > 0 ? Math.max(400, (int) (SW * 0.45f)) : 450;
@@ -2748,28 +2766,18 @@ public class Bridge {
         while (m.find()) {
             String tag = m.group();
             String cls = nodeAttr(tag, "class");
-            if (cls == null || !cls.endsWith("TextView")) continue;   // 只收应用图标
-            String desc = nodeAttr(tag, "content-desc");
-            boolean fromText = false;
-            if (desc == null || desc.isEmpty()) {
-                // 部分桌面图标仅写 text 而不写 content-desc；要求 clickable=true 且图标尺寸以防误收时钟/天气文案
-                if (!"true".equals(nodeAttr(tag, "clickable"))) continue;
-                desc = nodeAttr(tag, "text");
-                if (desc == null || desc.isEmpty()) continue;
-                fromText = true;
-            }
-            // 🔴 只收本屏可见的图标：无障碍树带着相邻页的节点，
-            //    不过滤就会把第 3 页的应用记成第 1 页（实测「博看书苑」）。
-            int[] bd = parseBounds(nodeAttr(tag, "bounds"));
-            if (bd != null) {
-                if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;
-                if (fromText) {
-                    int w = bd[2] - bd[0], h = bd[3] - bd[1];
-                    if (w <= 0 || h <= 0 || w > wLim || h > hLim) continue;
-                }
-            }
-            // 去掉角标后缀：「微信，3 条通知」→「微信」
-            String name = stripBadge(desc);
+            if("false".equals(nodeAttr(tag,"visible-to-user")))continue;
+            boolean known=knownIcon(tag,indexLabels);
+            boolean standard=cls!=null&&cls.endsWith("TextView");
+            if(!known&&!standard)continue;
+            int[] bd=parseBounds(nodeAttr(tag,"bounds"));
+            if(bd==null||!onScreen(bd[0],bd[1],bd[2],bd[3]))continue;
+            int width=bd[2]-bd[0],height=bd[3]-bd[1];
+            if(width<=0||height<=0||width>wLim||height>hLim)continue;
+            String name=stripBadge(nodeLabel(tag));
+            if(known&&!indexLabels.contains(name))name=stripBadge(nodeAttr(tag,"text"));
+            if(!known&&!"true".equals(nodeAttr(tag,"clickable"))&&
+                    stripBadge(nodeAttr(tag,"content-desc")).isEmpty())continue;
             if (name.isEmpty() || index.has(name)) continue;
             try {
                 org.json.JSONArray v = new org.json.JSONArray();
@@ -5721,11 +5729,14 @@ public class Bridge {
                     android.content.Context ctx = web == null ? null : web.getContext();
                     if (ctx == null) return "{\"ok\":false,\"err\":\"no_context\"}";
                     JSONObject j = new JSONObject(arg == null ? "{}" : arg);
-                    return BackupStore.saveBackup(
+                    JSONObject saved = BackupStore.saveBackup(
                             ctx,
                             j.optJSONArray("archived"),
                             j.optJSONArray("restricted"),
-                            j.optJSONObject("labels")).toString();
+                            j.optJSONObject("labels"),j.optJSONArray("observed_restricted"));
+                    if(saved.optBoolean("ok"))AdbService.opDiag("backup archived="+saved.optInt("archived_count")
+                            +" restricted="+saved.optInt("restricted_count"));
+                    return saved.toString();
                 } catch (Throwable t) {
                     return "{\"ok\":false,\"err\":\"save_fail\",\"msg\":"
                             + JSONObject.quote(String.valueOf(t.getMessage())) + "}";
@@ -5749,7 +5760,7 @@ public class Bridge {
                             ctx,
                             j.optJSONArray("archived"),
                             j.optJSONArray("restricted"),
-                            j.optJSONObject("labels"));
+                            j.optJSONObject("labels"),j.optJSONArray("observed_restricted"));
                     byte[] bytes = (doc.toString(2) + "\n").getBytes("UTF-8");
                     return LogShareProvider.shareBackupJson(
                             ctx, bytes, BackupStore.defaultFileName(), zh);

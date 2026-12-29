@@ -296,7 +296,7 @@ public class A11yService extends AccessibilityService {
                 info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                         | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                         | AccessibilityEvent.TYPE_VIEW_SCROLLED;
-                info.flags = 0;
+                info.flags = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
                 info.packageNames = null;
                 info.notificationTimeout = 80;
             } else if (want == MODE_ARCHIVE) {
@@ -462,6 +462,8 @@ public class A11yService extends AccessibilityService {
           .append("\" package=\"").append(esc(n.getPackageName()))
           .append("\" content-desc=\"").append(esc(n.getContentDescription()))
           .append("\" clickable=\"").append(n.isClickable() ? "true" : "false")
+          .append("\" selected=\"").append(n.isSelected() ? "true" : "false")
+          .append("\" visible-to-user=\"").append(n.isVisibleToUser() ? "true" : "false")
           .append("\" enabled=\"").append(n.isEnabled() ? "true" : "false")
           .append("\" bounds=\"[").append(r.left).append(',').append(r.top)
           .append("][").append(r.right).append(',').append(r.bottom).append("]\">");

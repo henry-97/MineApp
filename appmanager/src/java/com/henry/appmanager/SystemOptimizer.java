@@ -191,12 +191,9 @@ final class SystemOptimizer {
                 ||"android.permission.RECEIVE_SMS".equals(perm)||"android.permission.SEND_SMS".equals(perm))return "protected";
         String grade=PkgSafety.optimizerLevel(ctx,p);
         String action=OptimizationRules.actionFor(rule,grade,scheduled);
-        boolean narrow=OptimizationRules.narrowOnly(rule,grade);
-        if(row.has("id") && (!grade.equals(row.optString("grade"))||!action.equals(row.optString("action"))||
-                row.optBoolean("narrow")!=narrow))return "changed";
-        row.put("grade",grade).put("action",action).put("narrow",narrow);
-        if(action.isEmpty())return grade.isEmpty()?"unrated":"risk";
-        if(narrow && Build.VERSION.SDK_INT<28)return "unsupported";
+        if("archive".equals(action)&&OptimizationRules.archiveProtected(p,grade,ai.uid,persistent))return "protected";
+        if(row.has("id") && (!grade.equals(row.optString("grade"))||!action.equals(row.optString("action"))))return "changed";
+        row.put("grade",grade).put("action",action);
         String id=policy.identity(p)+"/"+pi.lastUpdateTime+"/"+pi.versionCode;
         if(row.has("id")&&!id.equals(row.getString("id")))return "changed";
         row.put("id",id);

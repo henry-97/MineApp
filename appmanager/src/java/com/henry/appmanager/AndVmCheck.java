@@ -114,7 +114,6 @@ final class AndVmCheck {
             return t("高风险档位 · 仅限后台，不归档","High risk · background limit only");
         if("qccPersistent".equals(s))return t("保留 · 系统常驻，解限后重启可能仍受限","Keep · persistent, limits may return after restart");
         if("observe".equals(s))return t("仅识别 · 不自动处理","Detected only · no action");
-        if("ready".equals(s)&&row.optBoolean("narrow"))return t("建议仅限制后台运行","Limit background use only");
         if("suspended".equals(s))return t("已暂停 · 进程仍可能运行","Suspended · process may run");
         if("setup".equals(s))return t("首次设置尚未完成，保留","Setup incomplete · keep");
         if("ready".equals(s))return "archive".equals(row.optString("action"))?t("建议归档","Archive suggested"):t("建议限制","Limit suggested");

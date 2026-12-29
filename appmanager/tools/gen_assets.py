@@ -65,6 +65,7 @@ SHIM = r"""
     else if(ep==='bootsetup') p=call(ep,(body.action||'')+'|'+(body.lang==='en'?'en':'zh'));
     else if(ep==='bootcheck') p=call(ep,body.action||'state');
     else if (NOARG[ep]) p = call(ep, '');
+    else if (ep==='restrict' && Array.isArray(body.packageOnly) && body.packageOnly.length) p=call(ep,JSON.stringify({pkgs:body.pkgs,packageOnly:body.packageOnly}));
     else if (ep==='unrestrict' && Array.isArray(body.defaults) && body.defaults.length)
       p=call(ep,JSON.stringify({pkgs:body.pkgs,defaults:body.defaults}));
     else if (ep==='policysettings') p=call(ep,String(body.pkg||''));
