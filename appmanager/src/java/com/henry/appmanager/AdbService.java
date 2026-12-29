@@ -518,6 +518,9 @@ public class AdbService {
                             && conn != null && conn.isConnected()) {
                         return conn;
                     }
+                    // While the OS prompt is pending, leave the service lock free for its callback.
+                    if(!wifiAdbOn && appCtx!=null && WifiAdbGate.held(appCtx)
+                            && !WifiAdbGate.canSchedule(appCtx))throw ce;
                     int fresh = rediscoverConnectPort();
                     if (fresh >= PORT_MIN) {
                         Log.i(TAG, "本地 " + port + " 未开，自动发现无线调试端口 " + fresh + " 接续");
@@ -892,6 +895,7 @@ public class AdbService {
             try {
                 String cur = ShizukuShell.run("settings get global adb_wifi_enabled", 3000).trim();
                 if (!"1".equals(cur)) {
+                    if(!"0".equals(cur)||!WifiAdbGate.claim(app,false))return false;
                     ShizukuShell.run("settings put global adb_wifi_enabled 1", 3000);
                     turnedWifiAdbOn = true;
                     try { Thread.sleep(1500); } catch (InterruptedException ie) {
@@ -2641,30 +2645,57 @@ public class AdbService {
      * 注意：grep 不能加 -m1 —— 提前退出会让上游 dumpsys 收到 SIGPIPE，
      * 实测会导致 shell 挂住。让它读完整个输出更稳。
      */
-    private volatile int[] lastCapacity=new int[3];
-    private volatile long capacityNext;
-    private synchronized int[] getLearnedCapacity() {
+    private int[] lastCapacity=new int[3];
+    private long capacityNext;
+    private int gaugeFull,gaugeSoh;
+    // Called only while batteryGate is held. Missing optional inputs must not abort the sample.
+    private int[] getLearnedCapacity(){
         if(clock()<capacityNext)return lastCapacity.clone();
-        int last = 0, min = 0, max = 0;
-        try {
-            String out = shR("dumpsys -t 3 batterystats --charged | grep 'learned battery capacity'");
-            if(!out.contains("Last learned"))out=shR("dumpsys -t 3 batterystats | grep 'learned battery capacity'");
-            for (String line : out.split("\n")) {
-                java.util.regex.Matcher m =
-                        Pattern.compile("(\\d+)\\s*mAh").matcher(line);
-                if (!m.find()) continue;
-                int v = Integer.parseInt(m.group(1));
-                if (v < 1 || v > 30000) continue;
-                if (line.contains("Last learned")) last = v;
-                else if (line.contains("Min learned")) min = v;
-                else if (line.contains("Max learned")) max = v;
+        int[] sample=new int[3];
+        try{
+            sample=BatteryHealth.learned(shR("dumpsys -t 3 batterystats --charged | grep -i 'learned battery capacity'"));
+            if(sample[0]==0)sample=BatteryHealth.learned(shR("dumpsys -t 3 batterystats | grep -i 'learned battery capacity'"));
+        }catch(Exception ignored){}
+        lastCapacity=sample;
+        try{
+            String nodes=sh(BatteryHealth.NODES,2500,false);
+            gaugeFull=BatteryHealth.full(nodes);
+            gaugeSoh=BatteryHealth.soh(nodes);
+        }catch(Exception ignored){gaugeFull=0;gaugeSoh=0;}
+        capacityNext=clock()+(sample[0]>0?21600000L:120000L);
+        return sample.clone();
+    }
+
+    private int counterCapacity(int level,int charge,int design,JSONObject o)throws Exception{
+        if(design<=0||appCtx==null)return 0;
+        android.content.SharedPreferences prefs=appCtx.getSharedPreferences("app",0);
+        long now=System.currentTimeMillis();
+        int point=BatteryHealth.point(level,charge,design);
+        boolean valid=prefs.getInt("qDesign",0)==design;
+        long age=now-prefs.getLong("qStamp",0L);
+        int anchor=prefs.getInt("qLevel",0);
+        int estimate=0;
+        if(point>0){
+            if(valid&&age>=0&&age<=BatteryHealth.AGE)
+                estimate=BatteryHealth.estimate(anchor,prefs.getInt("qCharge",0),level,charge,design);
+            if(!valid||age<0||age>BatteryHealth.AGE||Math.abs(level-anchor)>=BatteryHealth.GAP){
+                android.content.SharedPreferences.Editor ed=prefs.edit().putInt("qDesign",design)
+                    .putLong("qStamp",now).putInt("qLevel",level).putInt("qCharge",charge);
+                if(estimate>0)ed.putInt("qEstimate",estimate).putLong("qAt",now);
+                else ed.remove("qEstimate").remove("qAt");
+                ed.apply();
+                anchor=level;
             }
-        } catch (Exception e) {
-            Log.w(TAG, "读取满电容量失败: " + e);
+            if(estimate==0&&valid){
+                long since=now-prefs.getLong("qAt",0L);
+                int old=prefs.getInt("qEstimate",0);
+                if(since>=0&&since<=BatteryHealth.AGE&&Math.abs(old-point)<=design*.05)estimate=old;
+            }
+            if(estimate==0)o.put("counter_gap",Math.max(1,BatteryHealth.GAP-Math.abs(level-anchor)));
         }
-        if(last>0)lastCapacity=new int[]{last,min,max};
-        capacityNext=clock()+(last>0?21600000L:120000L);
-        return lastCapacity.clone();
+        o.put("counter_status",estimate>0?"verified":point>0?"learning":
+            charge<=0?"unavailable":level<20?"low":"inconsistent");
+        return estimate;
     }
 
     // 手动整机容量 > 已核对的串联机型等效容量 > 系统节点 > 普通机型表 > 估算。
@@ -2719,6 +2750,8 @@ public class AdbService {
             designSrc = "device";
             return designMahCache = typical;
         }
+        int model=BatteryHealth.modelDesign(android.os.Build.MANUFACTURER,android.os.Build.MODEL);
+        if(model>0){designSrc="device";return designMahCache=model;}
         // ② 系统节点 charge_full_design（µAh）
         try {
             String out = shR("cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null;"
@@ -2797,7 +2830,8 @@ public class AdbService {
     private JSONObject getBattery() throws Exception {
         JSONObject o = new JSONObject();
         Map<String, String> info = new HashMap<String, String>();
-        for (String line : shR("dumpsys battery").split("\n")) {
+        String dump=shR("dumpsys battery");
+        for(String line:dump.split("\n")){
             int i = line.indexOf(':');
             if (i > 0) info.put(line.substring(0, i).trim(), line.substring(i + 1).trim());
         }
@@ -2805,6 +2839,10 @@ public class AdbService {
         int health = (int) num(info, "health", 1.0);
         double temp = Math.round(num(info, "temperature", 10.0) * 10.0) / 10.0;
         int charge = (int) num(info, "Charge counter", 1.0);
+        if(charge<=0&&appCtx!=null)try{
+            android.os.BatteryManager bm=(android.os.BatteryManager)appCtx.getSystemService(android.content.Context.BATTERY_SERVICE);
+            if(bm!=null)charge=Math.max(0,bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER));
+        }catch(RuntimeException ignored){}
         int[] cap = getLearnedCapacity();
         int designMah = designMah();
         int typical = BatteryScale.device();
@@ -2862,12 +2900,34 @@ public class AdbService {
         }
         // 没有上下文（极少数调用路径）时退回 Last，保证仍能出数
         if (capBase <= 0 && learnedLast > 0) capBase = learnedLast;
-        int rawPct = BatteryScale.percent(capBase, designMah);
-        // 🔴 必须封顶 100：设计容量是用户手填的（允许 1000~30000），
-        //    填成 1000 而学习容量是 4270 时会算出 427%（实测确认）。
-        int healthPct = Math.min(100, rawPct);
-        // 明显超过 100% 说明「设计容量填小了」，界面要提示用户核对而不是假装正常
-        boolean designLow = rawPct > 103;
+        int rawPct=BatteryScale.percent(capBase,designMah);
+        int healthPct=0;
+        String source="missing";
+        int soh=BatteryHealth.soh(dump);
+        if(soh<=0)soh=gaugeSoh;
+        int full=BatteryHealth.full(dump);
+        if(full<=0)full=gaugeFull;
+        int equivalent=full*BatteryScale.capacity(mode,typical,basis,full,0);
+        boolean designLow=rawPct>103;
+        if(soh>0){
+            designLow=false;
+            healthPct=soh;source="soh";
+        }else if(rawPct>0&&rawPct<=110){
+            healthPct=Math.min(100,rawPct);source="learned";
+        }else if(!estimated&&equivalent>=designMah*.25&&equivalent<=designMah*1.1){
+            designLow=false;
+            healthPct=Math.min(100,BatteryScale.percent(equivalent,designMah));
+            source="full";
+        }else if(!estimated&&typical==0&&mode!=2&&learnedLast==0&&full==0){
+            int q=counterCapacity(level,charge,designMah,o);
+            if(q>0){
+                healthPct=Math.min(100,BatteryScale.percent(q,designMah));
+                source="counter";
+                o.put("counter_mah",q);
+            }
+        }
+        o.put("health_source",source).put("gauge_soh",soh).put("raw_full_mah",full);
+        if("full".equals(source))o.put("full_mah",equivalent);
         try {
             o.put("level", level);
             o.put("health", health);
@@ -3270,8 +3330,6 @@ public class AdbService {
 
     /** 可写的调优项：{界面键, 命名空间, 设置键} */
     private static final String[][] TUNABLE = {
-            {"save", "system", "POWER_SAVE_MODE_OPEN"},
-            {"balanced", "system", "POWER_BALANCED_MODE_OPEN"},
             {"gpu", "global", "GPUTUNER_SWITCH"},
             {"game", "system", "cloud_periodic_game_enable"},
     };
@@ -3339,7 +3397,7 @@ public class AdbService {
             o.put("freezer_supported", freezerSupported);
             String localFz = freezerSupported ? readLocalFreezerSetting() : "";
             o.put("freezer", "enabled".equals(localFz) || "enabled_and_for_testing".equals(localFz));
-            o.put("perf", getPerfMode());
+            modeFields(o,powerRead(false));
             for (String[] t : TUNABLE) {
                 o.put(t[0], truthy(shR("settings get " + t[1] + " " + t[2])));
             }
@@ -3385,26 +3443,9 @@ public class AdbService {
                     try { mins = Integer.parseInt(rawVal.trim()); } catch (Throwable ignored) { }
                 }
                 ScreenOffCleaner.setDelayMin(appCtx, mins);
-            } else if ("perf".equals(key)) {
-                setPerf(on);              // 走互斥逻辑
-            } else if (on && ("save".equals(key) || "balanced".equals(key))) {
-                // 🔴 与 setPerf 对称：省电 / 均衡 / 性能三者互斥。
-                // 以前这里只写自己那一个键，会和性能模式同时为 1，
-                // 表现是省电图标与性能标志叠加（实测）。打开任一模式时清掉另外两个。
-                String keep = "save".equals(key)
-                        ? "POWER_SAVE_MODE_OPEN" : "POWER_BALANCED_MODE_OPEN";
-                StringBuilder sb = new StringBuilder();
-                for (String k : new String[]{"POWER_SAVE_MODE_OPEN",
-                        "POWER_BALANCED_MODE_OPEN", "POWER_PERFORMANCE_MODE_OPEN"}) {
-                    if (!k.equals(keep)) sb.append("settings put system ").append(k).append(" 0;");
-                }
-                sb.append("settings put system ").append(keep).append(" 1");
-                sh(sb.toString());
-                // 用户主动切走性能模式 → 撤销「常驻守护」的意图，否则 KeepAlive 会写回来
-                if (appCtx != null) {
-                    appCtx.getSharedPreferences("app", 0).edit()
-                            .putBoolean("perfWanted", false).apply();
-                }
+            } else if (PowerModes.mode(key)) {
+                JSONObject result=changeMode(key,on,false);
+                return result.toString();
             } else if ("freezer".equals(key)) {
                 // 显式写入 enabled / disabled，匹配开发者选项语义：
                 // 否则在默认开启 use_freezer=true 的类原生 ROM 上，写 delete/default 关不掉且开关会回弹。
@@ -3511,74 +3552,105 @@ public class AdbService {
         return getMillet();
     }
 
-    // ---------- 性能模式 ----------
-
-    /**
-     * MIUI/HyperOS 的「性能模式」开关。
-     * 实测 `settings put system POWER_PERFORMANCE_MODE_OPEN 1` 可写、且能保持。
-     */
-    private boolean getPerfMode() {
-        // 优先读本地 Settings，避开 KeepAlive 每轮和列表刷新争用 AdbService 锁。
-        try {
-            if (appCtx != null) {
-                String raw = android.provider.Settings.System.getString(
-                        appCtx.getContentResolver(), "POWER_PERFORMANCE_MODE_OPEN");
-                raw = raw == null ? "" : raw.trim();
-                if ("1".equals(raw)) return true;
-                if ("0".equals(raw)) return false;
-            }
-        } catch (Throwable ignored) { }
-        return getPerfModeShell();
+    // ---------- Power modes ----------
+    private static final String[] MODE_KEYS={"POWER_PERFORMANCE_MODE_OPEN","POWER_SAVE_MODE_OPEN","POWER_BALANCED_MODE_OPEN"};
+    static boolean supportsModes(){return PowerModes.direct(PkgSafety.detectRom());}
+    private static int localMode(android.content.Context ctx,String k){
+        try{return PowerModes.bit(android.provider.Settings.System.getString(ctx.getContentResolver(),k));}
+        catch(RuntimeException ignored){return -1;}
     }
-
-    private boolean getPerfModeShell() {
-        try {
-            String v = shR("settings get system POWER_PERFORMANCE_MODE_OPEN").trim();
-            return "1".equals(v);
-        } catch (Exception e) {
-            return false;
+    static JSONObject modeDiagnostic(android.content.Context ctx)throws Exception{
+        JSONObject o=new JSONObject().put("rom",PkgSafety.detectRom()).put("romEligible",supportsModes());
+        android.content.SharedPreferences s=ctx.getSharedPreferences("app",0);
+        o.put("wanted",supportsModes()&&s.getBoolean("perfWanted",false));
+        o.put("paused",supportsModes()&&s.getBoolean("perfPaused",false));
+        if(supportsModes()){
+            for(int i=0;i<3;i++)o.put(new String[]{"perfKey","saveKey","balancedKey"}[i],localMode(ctx,MODE_KEYS[i]));
         }
+        android.os.PowerManager pm=(android.os.PowerManager)ctx.getSystemService(android.content.Context.POWER_SERVICE);
+        if(pm!=null)o.put("androidSaver",pm.isPowerSaveMode());
+        OriginPower.snapshot(ctx,o);
+        return o;
     }
-
-    /** 只读查询，给常驻服务做「被系统改回去了吗」的判断 */
-    public boolean perfOn() { return getPerfMode(); }
-
-    public String setPerf(boolean on) {
-        JSONObject o = new JSONObject();
-        // 记住用户意图，供 KeepAliveService 在后台守着自己重新施加。
-        // 用户主动打开 = 重置「频繁被系统取消」的计数与暂停状态。
-        try {
-            if (appCtx != null) {
-                android.content.SharedPreferences.Editor e =
-                        appCtx.getSharedPreferences("app", 0).edit()
-                                .putBoolean("perfWanted", on);
-                if (on) e.putBoolean("perfPaused", false).putString("perfReverts", "");
-                e.apply();
-            }
-        } catch (Throwable ignored) { }
-        try {
-            // 三个模式互斥：省电 / 均衡 / 性能，同时只能有一个为 1。
-            // 只开性能而不关省电，会被省电模式压回去 —— 这是「总回退」的根因。
-            if (on) {
-                sh("settings put system POWER_SAVE_MODE_OPEN 0");
-                sh("settings put system POWER_BALANCED_MODE_OPEN 0");
-                sh("settings put system POWER_PERFORMANCE_MODE_OPEN 1");
-            } else {
-                sh("settings put system POWER_PERFORMANCE_MODE_OPEN 0");
-                sh("settings put system POWER_BALANCED_MODE_OPEN 1");
-            }
-            // 写入后直接回读 shell，避免 ContentResolver 缓存短暂返回旧值。
-            o.put("on", getPerfModeShell());
-            o.put("adb_ok", true);
-        } catch (Exception e) {
-            try {
-                o.put("on", false);
-                o.put("adb_ok", false);
-                o.put("adb_msg", String.valueOf(e.getMessage()));
-            } catch (Exception ignored) { }
+    private int[] powerRead(boolean forceShell){
+        int[] v={-1,-1,-1};
+        if(!supportsModes())return v;
+        if(!forceShell){
+            for(int i=0;i<3;i++)v[i]=localMode(appCtx,MODE_KEYS[i]);
+            if(v[0]>=0&&v[1]>=0&&v[2]>=0)return v;
+            if(!isLive()&&!ShizukuShell.active()&&!RootShell.active())return v;
         }
+        try{
+            StringBuilder query=new StringBuilder();
+            for(int i=0;i<3;i++)RestrictionPolicy.append(query,"m"+i,"settings get system "+MODE_KEYS[i]);
+            String raw=sh(query.append("echo @END").toString(),forceShell?5000:2500,false).replace("\r","")+"\n";
+            if(raw.contains("@END"))for(int i=0;i<3;i++)v[i]=PowerModes.bit(RestrictionPolicy.field(raw,"m"+i));
+        }catch(Exception ignored){}
+        return v;
+    }
+    private static void modeFields(JSONObject o,int[] v)throws Exception{
+        boolean known=supportsModes()&&v[0]>=0&&v[1]>=0&&v[2]>=0;
+        o.put("modeRom",PkgSafety.detectRom()).put("modeDirect",known);
+        if(known)o.put("perf",v[0]==1&&v[1]==0&&v[2]==0).put("save",v[1]==1).put("balanced",v[2]==1);
+        else{o.remove("perf");o.remove("save");o.remove("balanced");}
+    }
+    String powerState(){
+        JSONObject o=new JSONObject();
+        try{modeFields(o,powerRead(false));OriginPower.snapshot(appCtx,o);}catch(Exception ignored){}
         return o.toString();
     }
+    public String setPerf(boolean on){return changeMode("perf",on,false).toString();}
+    private synchronized JSONObject changeMode(String key,boolean on,boolean background){
+        JSONObject o=new JSONObject();
+        try{
+            android.content.SharedPreferences sp=appCtx.getSharedPreferences("app",0);
+            if(!supportsModes()||!PowerModes.mode(key)){
+                modeFields(o,new int[]{-1,-1,-1});
+                return o.put("modeResult","system");
+            }
+            if(background&&(!sp.getBoolean("perfWanted",false)||sp.getBoolean("perfPaused",false)))
+                return o.put("modeResult","skipped");
+            if(!background)sp.edit().putBoolean("perfWanted",false).remove("perf_keep")
+                    .putBoolean("perfPaused",false).remove("perfReverts").apply();
+            int[] before=powerRead(true);
+            modeFields(o,before);
+            if(!o.optBoolean("modeDirect")){
+                opDiag("mode request="+key+" auto="+background+" channel="+currentChannelName()+" read=unavailable");
+                return o.put("modeResult","unavailable");
+            }
+            if(background&&(before[0]!=0||before[1]!=0))return o.put("modeResult","skipped");
+            int[] want=PowerModes.requested(key,on,before);
+            if(want==null)return o.put("modeResult","unavailable");
+            StringBuilder cmd=new StringBuilder();
+            for(int next=0;next<=1;next++)for(int i=0;i<3;i++)
+                if(want[i]==next&&before[i]!=next)
+                    cmd.append("settings put system ").append(MODE_KEYS[i]).append(' ').append(next).append(" && ");
+            boolean wrote=true;
+            if(cmd.length()>0){
+                ShellDiag res=shDiag(cmd.append("echo MINE_MODE_OK").toString(),12000,false);
+                wrote=res.exitCode<=0&&"MINE_MODE_OK".equals(res.combined.trim());
+            }
+            int[] after=powerRead(true);
+            boolean accepted=wrote&&PowerModes.matches(want,after);
+            modeFields(o,after);
+            if(!background&&accepted&&"perf".equals(key)&&on)
+                sp.edit().putBoolean("perfWanted",true).apply();
+            opDiag("mode request="+key+" on="+on+" auto="+background+" channel="+currentChannelName()
+                    +" write="+wrote+" before="+java.util.Arrays.toString(before)+" after="+java.util.Arrays.toString(after));
+            return o.put("modeResult",accepted?"verified":"mismatch").put("on",o.optBoolean("perf")).put("adb_ok",accepted);
+        }catch(Exception e){
+            opDiag("mode request="+key+" auto="+background+" error="+e.getClass().getSimpleName());
+            try{o.put("modeResult","error").put("adb_ok",false);}catch(Exception ignored){}
+            return o;
+        }
+    }
+    boolean needsPerfRestore(){
+        if(!supportsModes())return false;
+        android.os.PowerManager pm=(android.os.PowerManager)appCtx.getSystemService(android.content.Context.POWER_SERVICE);
+        if(pm!=null&&pm.isPowerSaveMode())return false;
+        return localMode(appCtx,MODE_KEYS[0])==0&&localMode(appCtx,MODE_KEYS[1])==0;
+    }
+    void restorePerf(){changeMode("perf",true,true);}
 
     // ---------- 主接口 ----------
 
@@ -4046,7 +4118,7 @@ public class AdbService {
         long b0=clock();
         try{out.put("battery",batterySample());}catch(Exception ignored){}
         try{putMem(out);}catch(Exception ignored){}
-        try{out.put("perf",getPerfMode());}catch(Exception ignored){}
+        try{modeFields(out,powerRead(false));}catch(Exception ignored){}
         long end=clock();
         String timing="list chan="+currentChannelName()+" apps="+packages.size()+" pss="+measured.ms+
             " packages="+pkgTime+" restrict="+checkTime+" battery="+(end-b0)+" base="+first+" subtotal="+(end-started)+"ms";
@@ -4205,7 +4277,7 @@ public class AdbService {
             // 「系统频繁取消性能模式」的暂停状态：前端据此弹一次说明
             try {
                 android.content.SharedPreferences sp = appCtx.getSharedPreferences("app", 0);
-                boolean paused = sp.getBoolean("perfPaused", false);
+                boolean paused = supportsModes() && sp.getBoolean("perfPaused", false);
                 out.put("perf_paused", paused);
                 if (paused) out.put("perf_reverts", sp.getString("perfReverts", ""));
             } catch (Throwable ignored) { }

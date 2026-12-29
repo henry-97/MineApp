@@ -171,6 +171,8 @@ font-size:17px;line-height:1;display:flex;align-items:center;justify-content:cen
 .refresh:active{background:var(--bg)}
 .sw-text{font-size:11.5px;color:var(--ink3);flex:none}
 .sw-group{display:flex;align-items:center;gap:5px;margin-left:10px;flex:none}
+#perfSystem{border:1px solid var(--line);border-radius:12px;padding:0 7px;height:28px;font-size:12px;color:var(--green);background:var(--bg)}
+.switch input:disabled + .slider{opacity:.55}
 .bolt{flex:none;width:10px;height:14px;fill:#f0a020;display:block}
 #btnTune{display:flex;align-items:center;gap:3px;padding:6px 2px;border-radius:8px}
 #btnTune:active{background:var(--bg);opacity:.7}
@@ -724,7 +726,8 @@ html.dark .br-cell .br-wait{color:#f2bb62}
   <div class="hd"><h1 id="appTitle"><span id="appNameTx">Mine App</span><i class="i-dot tip-i" aria-hidden="true">ⓘ</i></h1>
     <span class="sw-group">
       <svg class="bolt" viewBox="0 0 10 14" aria-hidden="true"><path d="M6 0 L0 8 H4 L3 14 L10 5.5 H6 Z"/></svg>
-      <label class="switch"><input type="checkbox" id="perfChk"><span class="slider"></span></label>
+      <label id="perfSwitch" class="switch" style="display:none"><input type="checkbox" id="perfChk" disabled><span class="slider"></span></label>
+      <button id="perfSystem" style="display:none">设置</button>
     </span>
     <span class="sw-text" id="btnTune" aria-label="tuning">性能模式 <i class="tip-i">ⓘ</i></span>
     <button class="refresh" id="btnRefresh" aria-label="刷新"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M20 12a8 8 0 1 1-8-8"/><path fill="currentColor" d="M15.6 4 11.2 1.4v5.2z"/></svg></button></div>
@@ -1234,7 +1237,7 @@ var I18N = {
     bannerRecoverWifiHint: '重启后连上任意已信任 WLAN 或无外网热点，将自动恢复本地 ADB {p}（恢复后可随时断开 WLAN）。',
     bannerRecoverReadyTitle: '重启后尚未恢复本地 ADB',
     bannerRecoverReadyHint: '已具备自动恢复条件，点击下方按钮即可无需电脑恢复本地 ADB {p}。',
-    bannerRecoverUntrustedHint: '当前 WLAN 尚未信任无线调试：点击下方按钮后，在系统弹窗勾选「始终允许」并点「允许」即可自动恢复（双频合一 / Mesh 2.4G 与 5G 需各允许一次）。',
+    bannerRecoverUntrustedHint: '请查看系统弹窗，仅在信任的 WLAN 上允许调试。若已关闭弹窗，可点下方按钮重试，本次开机不会自动重复请求。',
     bannerRecoverOsBugHint: 'Android 11/12 系统存在原生 Bug，重启后会清空已信任 WLAN 记录；点下方按钮并在系统弹窗点一次「允许」即可自动完成恢复（升级 Android 13+ 后可免弹窗静默恢复）。',
     bannerRecoverNow: '立即恢复本地 ADB',
     bannerRecovering: '正在恢复本地 ADB…',
@@ -1292,8 +1295,8 @@ var I18N = {
     cfmAotTimeout: '「{n}」上次全量编译超时了（系统上限 9.5 分钟，这个应用太大编不完）。\n系统默认的 speed-profile 已经在生效，不影响日常使用。\n再试一次吗？',
     tLowMem: '可用内存只剩 {n}M，全量编译几乎一定失败，请先清理后台',
     tCleared: '已清空选择', tConnFail: '无法连接服务：{m}', tAdbOff: '调试未连接',
-    tPerfNoAdb: '调试未连接，性能模式未生效',
-    tPerfOn: '性能模式已开启', tPerfOff: '性能模式已关闭',
+    tPerfNoAdb: '未确认切换，请检查管理连接或系统电池设置',
+    tPerfOn: '已读回性能设置为开', tPerfOff: '已读回性能设置为关',
     tNameOk: '名称已更新，桌面图标稍后刷新', tNameFail: '已保存，桌面名称未能修改',
     tuneTitle: '性能调优',
     tunePerf: '性能模式', tunePerfSub: '关闭省电与均衡，优先性能',
@@ -1404,7 +1407,7 @@ var I18N = {
     themeAuto: '自动', themeLight: '浅色', themeDark: '深色',
     langAuto: '自动', langZh: '中文', langEn: 'English',
     perfTip: '性能模式',
-    perfNote: '「性能模式」不是费电开关 —— 它只是<b>解除主频上限</b>，并不会让 CPU 一直满血跑。前台活干得快，几秒就回落到低频，比被压着主频慢慢磨更省。<br>真正吃待机的是后台偷偷唤醒、联网、刷新。「省电 / 均衡」压主频，前台同样的事要跑更久、后台该醒还是醒，反而<b>又卡又费电</b>。<br>推荐组合：<b>性能模式 + 限制用不着的应用</b>。前台快、后台静，两头都省。',
+    perfNote: '开关反映系统设置读数。实际性能受温度、电量和系统调度影响，图标由系统控制。',
     secTip: '界面提示', tipHelp: '控制界面上那些 ⓘ 提示要不要显示。',
     keepCard: '后台卡片',
     aotKeep: '保持AOT', aotOn: '已开启 AOT 保持', aotOff: '已关闭 AOT 保持',
@@ -1666,7 +1669,7 @@ var I18N = {
     bannerRecoverWifiHint: 'After reboot, connect to any trusted WLAN or offline hotspot to auto-restore local ADB {p} (you can turn WLAN off afterwards).',
     bannerRecoverReadyTitle: 'Local ADB awaiting post-reboot restore',
     bannerRecoverReadyHint: 'Auto-recovery is ready — tap below to restore local ADB {p} without a PC.',
-    bannerRecoverUntrustedHint: 'This WLAN is not trusted yet — tap below, tick "Always allow" and press Allow to restore automatically (dual-band / Mesh 2.4G & 5G BSSIDs each need one-time approval).',
+    bannerRecoverUntrustedHint: 'Only allow debugging on a trusted network. If you closed the prompt, retry below. No repeated automatic requests this boot.',
     bannerRecoverOsBugHint: 'Android 11/12 has an OS bug that forgets trusted WLANs on reboot — tap below and press Allow once to restore automatically (Android 13+ restores silently).',
     bannerRecoverNow: 'Restore local ADB now',
     bannerRecovering: 'Restoring local ADB…',
@@ -1721,8 +1724,8 @@ var I18N = {
     cfmAotTimeout: '"{n}" timed out last time (the system cap is 9.5 min; this app is too big).\nThe default speed-profile is already active, so nothing is broken.\nTry again anyway?',
     tLowMem: 'Only {n}M free — full compilation will almost certainly fail. Close some apps first.',
     tCleared: 'Selection cleared', tConnFail: 'Cannot reach service: {m}', tAdbOff: 'ADB not connected',
-    tPerfNoAdb: 'ADB not connected, performance mode not applied',
-    tPerfOn: 'Performance mode on', tPerfOff: 'Performance mode off',
+    tPerfNoAdb: 'Change unconfirmed. Check the connection or system battery settings.',
+    tPerfOn: 'Performance setting reads on', tPerfOff: 'Performance setting reads off',
     tNameOk: 'Name updated, launcher label refreshes shortly', tNameFail: 'Saved, but launcher label could not change',
     tuneTitle: 'Performance tuning',
     tunePerf: 'Performance mode', tunePerfSub: 'Disable battery saver and balanced mode',
@@ -1833,7 +1836,7 @@ var I18N = {
     themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
     langAuto: 'Auto', langZh: '中文', langEn: 'English',
     perfTip: 'Performance',
-    perfNote: "'Performance' sounds like a battery hog, but it isn't — it only <b>lifts the CPU's peak-frequency cap</b>; it does not pin the CPU at full tilt. Foreground work finishes in seconds and the CPU drops back down, which costs less than grinding along under a cap.<br>What actually drains a phone on standby is background apps waking, going online and refreshing. Battery-saver / balanced modes cap the CPU, so the foreground takes longer while the background keeps waking — <b>slower and just as thirsty</b>.<br>Our recommendation: <b>Performance + restrict the apps you don't need</b>. Fast foreground, quiet background — you save on both ends.",
+    perfNote: 'The switch reflects system settings. Temperature, battery level and system policy affect performance. Android controls the icon.',
     secTip: 'Hints', tipHelp: 'Controls whether the little ⓘ hints are shown in the UI.',
     keepCard: 'Card',
     aotKeep: 'Keep AOT', aotOn: 'AOT keep enabled', aotOff: 'AOT keep disabled',
@@ -2096,6 +2099,7 @@ function applyLang(){
   }
   var bt = document.getElementById('btnTune');
   if (bt) bt.innerHTML = T('perfTip') + ' <i class="tip-i">ⓘ</i>';
+  document.getElementById('perfSystem').textContent=ot('设置','Open');
   var ph = document.querySelectorAll('[data-tp]');
   for (var j = 0; j < ph.length; j++) ph[j].setAttribute('placeholder', T(ph[j].getAttribute('data-tp')));
   // 说明文字是 innerHTML 重写的，里面的「上次完成」占位会被清空 —— 补回去
@@ -4883,6 +4887,17 @@ function saveCellModes(){
       if (btn === document.getElementById('applyCell') && document.getElementById('modal').classList.contains('show')) showBatteryInfo();
     }).catch(function(){btn.disabled=false;toast(T('tFail'));});
 }
+function batteryExplanation(b){
+  if(b.health_source==='soh')return ot('百分比由系统直接报告。','Reported directly by the system.');
+  if(b.health_source==='full')return ot('根据电池报告的满充容量与设计容量估算。','Estimated from full-charge and design capacities.');
+  if(b.health_source==='counter')return ot('根据相隔至少 20 个电量百分点的电荷计数交叉估算。系统电量计可能存在偏差。','Estimated from charge readings at least 20 percentage points apart. Fuel gauges can vary.');
+  if(b.health_pct>0)return T('battNote');
+  if(b.counter_status==='learning')return ot('正在采样。电量相对起点变化至少 20 个百分点后，刷新应用列表即可复测，无需刻意充放电。','Collecting samples. Refresh the app list after a change of at least 20 percentage points. No special charging cycle is needed.');
+  if(b.counter_status==='inconsistent')return ot('电荷计数与机型容量不符，无法可靠估算。请查看系统电池健康页面。','The charge counter and design capacity disagree. Check battery health in system settings.');
+  if(b.counter_status==='low')return ot('电量低于 20%，请在电量回升后刷新应用列表。','Charge is below 20%. Refresh the list after charging.');
+  if(b.design_src==='default')return ot('缺少可靠容量数据。可在设置中填写设计容量，满充容量仍需系统提供。','Set design capacity in Settings. A valid capacity reading is also needed.');
+  return ot('系统暂未提供有效的满充容量或健康度。请查看系统电池设置。','No valid full-charge capacity or health reading is available. Check system settings.');
+}
 function showBatteryInfo(){
   var b = lastBattery;
   if (!b) return;
@@ -4898,6 +4913,8 @@ function showBatteryInfo(){
   kv('Last', b.learned_last, T('battLast'));
   kv('Min', b.learned_min, T('battMin'));
   if (b.cap_base && b.cap_base !== b.learned_last) kv(T('cellBase'),b.cap_base,T('cellSmooth'));
+  if(b.health_source==='full')kv(ot('满充容量','Full charge'),b.full_mah,ot('电池报告','Fuel gauge'));
+  if(b.health_source==='counter')kv(ot('推算满充容量','Est. full charge'),b.counter_mah,ot('电荷计数','Charge counter'));
   if (b.design_mah > 0){
     var srcKey = 'battDesign' + (b.design_src === 'auto' ? 'Auto'
                                : b.design_src === 'user' ? 'User'
@@ -4908,21 +4925,27 @@ function showBatteryInfo(){
     ? {supported: true, watts: b.watts, current_ma: b.current_ma, voltage_mv: b.voltage_mv,
        power_factor:b.power_factor, power_mode:b.power_mode, charging: b.charging, full: b.full, plugged: b.plugged}
     : null;
+  var title=b.health_pct>0?(b.health_source==='soh'?ot('电池健康度 ','Battery health ')+b.health_pct+'%':T2('battTitle',{p:b.health_pct+'%'})):
+      (b.counter_status==='learning'?ot('电池健康度采样中','Collecting battery data'):ot('电池健康度暂不可用','Battery health unavailable'));
   askInfo(
-    '<div class="info-title">' + T2('battTitle', {p: (b.health_pct > 0 ? b.health_pct + '%' : '—')}) + '</div>'
+    '<div class="info-title">' + title + '</div>'
     + '<div class="info-t">' + T('battLevel') + ' <b>' + b.level + '%</b>'
     + (b.health ? ' · ' + T('battSys') + ' <b>' + healthName(b.health) + '</b>' : '')
     + (b.temp > 0 ? ' · ' + T('temp').replace('℃','') + ' <b>' + b.temp + '°C</b>' : '') + '</div>'
     + '<div id="pwrLiveSlot">' + fmtPowerBox(initPwr) + '</div>'
+    + (!b.health_pct?'<div class="info-note">'+batteryExplanation(b)+'</div>':'')
     + rows
+    + (HAS_BRIDGE&&!b.health_pct?'<div class="pwr-acts"><button class="ghost" id="btnBattSystem">'+ot('系统电池设置','System battery settings')+'</button></div>':'')
     + '<div class="pwr-acts"><button class="ghost" id="btnPwrRank">' + T('pwrRankBtn') + '</button></div>'
     + (b.design_low ? '<div class="info-note" style="color:var(--red)">'
         + T2('battDesignLow', {d: b.design_mah, m: b.cap_base || b.learned_last}) + '</div>' : '')
     + cellControls(b)
-    + '<div class="info-note">' + T('battNote') + '<br>' + T('pwrDualNote') + '</div>'
+    + '<div class="info-note">' + (b.health_pct?batteryExplanation(b)+'<br>':'') + T('pwrDualNote') + '</div>'
   );
   var rb = document.getElementById('btnPwrRef');
   if (rb) rb.onclick = refreshLivePowerBox;
+  var systemBattery = document.getElementById('btnBattSystem');
+  if(systemBattery)systemBattery.onclick=openDeviceBattery;
   var applyCell = document.getElementById('applyCell');
   if (applyCell) applyCell.onclick = saveCellModes;
   var rkb = document.getElementById('btnPwrRank');
@@ -5191,10 +5214,7 @@ function renderStats(d,stats){
   if(stats.mem_total){
     d.mem_total=memTotal=stats.mem_total;d.mem_pct=memPct=stats.mem_pct;d.mem_avail=memAvail=stats.mem_avail;
   }
-  if(typeof stats.perf==='boolean'){
-    d.perf=stats.perf;
-    if(uiGuard===d.uiGuard)document.getElementById('perfChk').checked=d.perf;
-  }
+  if(uiGuard===d.uiGuard&&(HAS_BRIDGE||typeof stats.perf==='boolean'))showPower(stats);
   hasPss=d.with_pss;
   if(sortMode!=='default'&&sortMode!=='idle'){
     render();
@@ -5295,8 +5315,7 @@ function applyData(d){
     render();
     return;
   }
-  // 用户希望保持性能模式：一旦发现被系统回退，立即重新施加
-  if(typeof d.perf==='boolean')document.getElementById('perfChk').checked=d.perf;
+  if(!HAS_BRIDGE&&typeof d.perf==='boolean')showPower(d);
   apps = d.apps || [];
   // 历史面板可能比列表先打开（冷启动直接点开），那时 apps 还是空的，
   // 名字只能回落到包名。列表一到就补渲染一次，避免「历史里全是包名」的错觉。
@@ -6434,22 +6453,63 @@ document.getElementById('btnRefresh').addEventListener('click', function(){
 /* 点电池信息看明细 */
 document.getElementById('battery').addEventListener('click', showBatteryInfo);
 
-/* 性能模式开关：状态存本地，每次刷新都会尝试重新施加，
-   因为 MIUI 会在某些时机把它回退成均衡模式。 */
-var perfWanted = localStorage.getItem('perf') === '1';
-document.getElementById('perfChk').checked = perfWanted;
-
-document.getElementById('perfChk').addEventListener('change', function(){
-  uiGuard++;perfWanted = this.checked;
-  localStorage.setItem('perf', perfWanted ? '1' : '0');
-  fetch('/api/perf', {method:'POST', headers:{'Content-Type':'application/json'},
-                      body: JSON.stringify({on: perfWanted})})
-    .then(function(r){ return r.json(); })
-    .then(function(d){
-      if (d.adb_ok === false){ toast(T('tPerfNoAdb')); return; }
-      toast(d.on ? T('tPerfOn') : T('tPerfOff'));
-    });
-});
+/* Android reads the ROM capabilities before exposing a direct toggle. */
+var perfBusy=false,perfCurrent=false,perfDirect=!HAS_BRIDGE,perfBox=document.getElementById('perfChk');
+function showPower(d){
+  if(perfBusy||!d)return;
+  if(HAS_BRIDGE&&typeof d.modeDirect!=='boolean')return;
+  perfDirect=!HAS_BRIDGE||d.modeDirect===true&&typeof d.perf==='boolean';
+  perfCurrent=perfDirect&&!!d.perf;
+  perfBox.checked=perfCurrent;perfBox.disabled=!perfDirect;
+  document.getElementById('perfSwitch').style.display=perfDirect?'':'none';
+  document.getElementById('perfSystem').style.display=perfDirect?'none':'';
+}
+function readPower(){
+  if(!HAS_BRIDGE||perfBusy)return;
+  var guard=uiGuard;
+  tunePost('powerState').then(function(d){
+    if(guard===uiGuard)showPower(d&&typeof d.modeDirect==='boolean'?d:{modeDirect:false});
+  }).catch(function(){if(guard===uiGuard)showPower({modeDirect:false});});
+}
+function openDeviceBattery(){
+  function help(){toast(ot('请打开系统设置，进入电池页面','Open Battery in system settings'));}
+  fetch('/api/opensetting',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:'deviceBattery'})})
+    .then(function(r){return r.json();}).then(function(d){if(!d||!d.ok)help();}).catch(help);
+}
+document.getElementById('perfSystem').onclick=openDeviceBattery;
+function setPower(key,cb,panel){
+  var on=cb.checked;
+  cb.checked=key==='perf'?perfCurrent:!!(tuneData&&tuneData[key]);
+  if(perfBusy||!perfDirect)return;
+  uiGuard++;perfBusy=true;perfBox.disabled=cb.disabled=true;
+  function finish(){
+    uiGuard++;perfBusy=false;cb.disabled=false;perfBox.disabled=!perfDirect;
+  }
+  var p=panel?tunePost(key+'='+(on?'1':'0')):
+    fetch('/api/perf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:on})})
+      .then(function(r){return r.json();});
+  p.then(function(d){
+    finish();
+    if(!HAS_BRIDGE&&d&&typeof d.on==='boolean')d.perf=d.on;
+    var verified=d&&d.adb_ok!==false&&d[key]===on&&(!HAS_BRIDGE||d.modeDirect===true&&d.modeResult==='verified');
+    if(d&&(!HAS_BRIDGE||typeof d.modeDirect==='boolean')){
+      showPower(d);
+      if(tuneData){
+        ['modeDirect','modeRom','perf','balanced','save'].forEach(function(k){tuneData[k]=d[k];});
+        if(document.getElementById('tune').classList.contains('show'))renderTune();
+      }
+    }
+    if(!HAS_BRIDGE&&verified)localStorage.setItem('perf',perfCurrent?'1':'0');
+    if(!verified){
+      toast(T('tPerfNoAdb'));if(!d||d.modeResult==='error'||!d.modeResult)readPower();
+    }else if(key==='perf')toast(T(on?'tPerfOn':'tPerfOff'));
+  }).catch(function(){finish();toast(T('tPerfNoAdb'));readPower();});
+}
+perfBox.addEventListener('change',function(){setPower('perf',this,false);});
+if(HAS_BRIDGE){
+  readPower();
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)readPower();});
+}else showPower({perf:localStorage.getItem('perf')==='1'});
 
 /* ---------- 性能调优面板 ---------- */
 var tuneData=null;
@@ -6718,12 +6778,18 @@ function renderTune(){
   var r = d.root || {};
   var h = '';
   if(HAS_BRIDGE)h+='<div id="bootPanel">'+bootPanel(d.recovery)+'</div>';
-  h += trowSwitch('perf', T('tunePerf'), T('tunePerfSub'), d.perf);
-  // 说明紧跟「性能模式」：这个开关最容易被误解成费电，解释要贴着它
-  h += '<div class="info-note" style="border-top:0;margin:2px 0 0;padding:0 0 12px;'
-     + 'border-bottom:0.5px solid var(--line)">' + T('perfNote') + '</div>';
-  h += trowSwitch('save', T('tuneSave'), T('tuneSaveSub'), d.save);
-  h += trowSwitch('balanced', T('tuneBal'), T('tuneBalSub'), d.balanced);
+  if(!HAS_BRIDGE||d.modeDirect===true){
+    h += trowSwitch('perf', T('tunePerf'), T('tunePerfSub'), d.perf);
+    h += '<div class="info-note" style="margin:2px 0 0;padding:0 0 12px">' + T('perfNote') + '</div>';
+    h += trowSwitch('save', T('tuneSave'), T('tuneSaveSub'), d.save);
+    h += trowSwitch('balanced', T('tuneBal'), T('tuneBalSub'), d.balanced);
+  }else{
+    var hint=d.modeRom==='originos'
+      ?ot('请在系统电池页或控制中心切换 BOOST 或 Monster 模式。具体名称以手机为准。','Check Battery or Control Center for BOOST or Monster mode, if available.')
+      :ot('无法直接确认本机模式，请在系统电池设置中查看或切换。','Check or change the mode in your system battery settings.');
+    h+='<div class="trow"><div style="flex:1"><div class="tl">'+T('tunePerf')+'</div><div class="ts">'+hint+'</div></div>'
+      +'<button class="edit" id="panelBattery">'+ot('系统设置','Settings')+'</button></div>';
+  }
   var pinSec = parseInt(d.shortcut_keep_sec, 10);
   if (!pinSec || pinSec < 1) pinSec = 30;
   h += trowSwitch('shortcut_screen_on_keep', T('tunePinScreenKeep'),
@@ -6825,10 +6891,14 @@ function openTune(){
     var tb = document.getElementById('tuneBody');
     if (tb) tb.innerHTML = '<div class="panel-loading">' + T('loading') + '</div>';
   }
-  var epoch=bootEpoch;bootResult='';
+  var epoch=bootEpoch,powerGuard=uiGuard;bootResult="";
   tunePost('').then(function(d){
     if(!d||!d.recovery&&HAS_BRIDGE){toast(T('connFail'));return;}
     if(tuneData&&epoch!==bootEpoch)d.recovery=tuneData.recovery;
+    if(powerGuard!==uiGuard||perfBusy){
+      var current=tuneData||{modeDirect:perfDirect,perf:perfCurrent};
+      ['modeDirect','modeRom','perf','balanced','save'].forEach(function(k){d[k]=current[k];});
+    }else showPower(d);
     tuneData=d; renderTune();
   }).catch(function(){toast(T('connFail'));});
 }
@@ -6999,6 +7069,7 @@ function saveCleanMin(mins, isReset){
 }
 
 document.getElementById('tuneBody').addEventListener('click', function(e){
+  if(e.target&&e.target.id==='panelBattery'){openDeviceBattery();return;}
   var b = e.target && e.target.closest ? e.target.closest('[data-clean-min]') : null;
   if (!b) return;
   var m = parseInt(b.getAttribute('data-clean-min'), 10);
@@ -7011,15 +7082,12 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
   if (!cb) return;
   var key = cb.getAttribute('data-tune');
   if(key==='boot_recover'){bootQuery(cb.checked?'on':'off');return;}
+  if(key==='perf'||key==='save'||key==='balanced'){setPower(key,cb,true);return;}
   cb.disabled = true;
   tunePost(key + '=' + (cb.checked ? '1' : '0')).then(function(d){
     tuneData = d;
     renderTune();
-    if (key === 'perf'){
-      perfWanted = !!d.perf;
-      localStorage.setItem('perf', perfWanted ? '1' : '0');
-      document.getElementById('perfChk').checked = perfWanted;
-    } else if (key === 'shortcut_screen_on_keep'){
+    if (key === 'shortcut_screen_on_keep'){
       var ps = (d && d.shortcut_keep_sec) || 30;
       toast(cb.checked ? T2('tunePinScreenKeepOn', {s: ps}) : T('tunePinScreenKeepOff'));
     } else if (key === 'screen_off_clean'){

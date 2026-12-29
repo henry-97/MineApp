@@ -3602,6 +3602,9 @@ public class Bridge {
                 try {
                     String pkg = web.getContext().getPackageName();
                     String cmd;
+                    if ("deviceBattery".equals(arg)) {
+                        return OriginPower.open(web.getContext())?"{\"ok\":true}":"{\"ok\":false}";
+                    }
                     if ("shortcut".equals(arg)) {
                         boolean ok = ArchiveShortcut.openShortcutPermSettings(web.getContext());
                         return ok ? "{\"ok\":true}" : "{\"ok\":false}";
@@ -5194,11 +5197,6 @@ public class Bridge {
     @JavascriptInterface
     public void perf(final int id, final String on) {
         final boolean want = "1".equals(on);
-        // 记录偏好，供常驻服务周期性把性能模式写回去
-        if (web != null && web.getContext() != null) {
-            web.getContext().getSharedPreferences("app", 0)
-                    .edit().putBoolean("perf_keep", want).apply();
-        }
         dispatch(id, new Task() {
             @Override
             public String run() { return service.setPerf(want); }
@@ -5211,6 +5209,7 @@ public class Bridge {
         dispatch(id, new Task() {
             @Override
             public String run() {
+                if("powerState".equals(arg))return service.powerState();
                 int i = arg.indexOf('=');
                 if (i < 0) return service.tuningJson();
                 return service.setTuning(arg.substring(0, i), arg.substring(i + 1));

@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.6"><img alt="v7.1.6 APKs under 325 KiB" src="https://img.shields.io/badge/v7.1.6%20APKs-%3C325%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.7"><img alt="v7.1.7 APKs under 330 KiB" src="https://img.shields.io/badge/v7.1.7%20APKs-%3C330%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/"><b>官网与使用说明</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>下载 APK</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">视频教程</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>网盘仓库(所有版本&amp;档位明细库)</b></a>
 </p>
 
-[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.6/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.6/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.6/pkg-safety-v2.json.gz)
+[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.7/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.7/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.7/pkg-safety-v2.json.gz)
 
 > **Mine App（应用管理器）可以限制后台活动、归档闲置应用，支持 Android 7.0 及以上系统。** 经典版无需 Root 或 Shizuku。
 >
-> - **安装包小。** [v7.1.6](https://github.com/henry-97/MineApp/releases/tag/v7.1.6) 经典版为 **309.4 KiB**，多通道版为 **321.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
+> - **安装包小。** [v7.1.7](https://github.com/henry-97/MineApp/releases/tag/v7.1.7) 经典版为 **317.4 KiB**，多通道版为 **329.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
 > - **Android 11+ 无线配对。** 在性能调优页点开「重启自恢复 ADB」，可查看配对、权限和上次恢复结果。两个版本分别配对。
 > - **精准解限。** 只恢复本版可核实的修改。刷新列表不会重新施加后台限制。
+> - **[7.1.7](docs/RELEASE-7.1.7.md)** · 改进电池健康度估算与性能模式适配，每次开机最多自动开启一次无线调试。
 > - **[7.1.6](docs/RELEASE-7.1.6.md)** · 每周体检改为只检查、只提醒。发现待优化项时，首页横幅会分别显示建议归档和建议限制的数量。后台不再自动停用或限制应用。
 > - **[7.1.5](docs/RELEASE-7.1.5.md)** · 系统体检优先复用首页最近核实的已安装应用清单，减少重复查询。清单过期后，体检会通过当前管理通道重新读取。
 > - **[7.1.4](docs/RELEASE-7.1.4.md)** · 在「规则与权限 → 系统优化」中一键体检。156 条本地规则按包名识别推广、统计、诊断和运营商组件，并结合系统身份、共享 UID 和使用状态筛选建议。体检本身不会更改应用。
@@ -103,7 +104,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | 依赖 Shizuku | **否 ✓** | 否 | 是 | 是 |
 | 自带 ADB 客户端 | **是（含纯 Java 无线配对） ✓** | — | 否（走 Shizuku） | 否（走 Shizuku） |
 | 需要常驻后台服务 | **仅通知栏 ✓** | 否 | 是（Shizuku 常驻） | 是（Shizuku 常驻） |
-| APK 体积 | **309.4 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
+| APK 体积 | **317.4 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
 | 批量冻结 / 解冻 | **支持** | — | 支持 | 支持 |
 | 桌面建标 + 自动回档 | **支持 ✓** | — | 部分支持 | 部分支持 |
 | 冻结后重启仍有效 | **是（支持重启自恢复通道） ✓** | 否 | 是 | 是 |
@@ -194,24 +195,11 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 > 两个数字都对，只是回答的问题不同 —— 想横向比较应用之间谁占得多，看 PSS（列表那个数）；
 > 想知道某个进程碰了多少内存，看 RSS。
 
-> **关于「性能模式」：它其实不费电**
+> **性能模式**
 >
-> 「性能模式」听起来像个费电开关，其实相反——它只是**解除 CPU 的峰值主频上限**，
-> 并不会让 CPU 一直满血跑。CPU 是按需调度的：前台任务几秒干完就回落到低频，
-> 比被压着主频慢慢磨更省。
+> 性能模式按系统能力显示。支持直接切换的 MIUI 和 HyperOS 设备会回读设置，无法确认时提示检查。其他设备提供系统设置入口，部分 vivo 设备可直达电池页，BOOST 由用户在系统中切换。
 >
-> 真正吃掉待机电量的，是**后台应用偷偷唤醒、联网、刷新**，不是峰值主频。
-> 传统「省电 / 均衡」压主频，前台同样的事要跑更久，后台该醒还是醒——结果往往是
-> **又卡又费电**。
->
-> 所以推荐的是一个组合：
->
-> | 动作 | 作用 |
-> |---|---|
-> | 打开**性能模式** | 放开主频上限，前台跑完就退，不拖时间 |
-> | **限制**用不着的应用 | 让后台真正睡下去，砍掉唤醒 |
->
-> 前台快、后台静，两头都省。
+> 实际性能、发热和耗电量取决于设备与使用场景。
 
 <p align="center">
   <img src="docs/tune.jpg" width="320" alt="性能调优">
@@ -250,8 +238,8 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.1.6.apk` | 支持无线或本地 ADB，**309.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
-| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.1.6-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**321.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
+| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.1.7.apk` | 支持无线或本地 ADB，**317.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
+| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.1.7-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**329.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。

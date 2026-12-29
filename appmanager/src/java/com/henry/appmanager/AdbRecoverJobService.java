@@ -25,7 +25,7 @@ public class AdbRecoverJobService extends JobService {
     public boolean onStartJob(final JobParameters params) {
         stopped = false;
         final Context app = getApplicationContext();
-        if (!AdbAutoRecover.supported() || !AdbAutoRecover.isEnabled(app) || !AdbAutoRecover.isReady(app)) {
+        if (!AdbAutoRecover.supported() || !WifiAdbGate.canSchedule(app) || !AdbAutoRecover.isReady(app)) {
             return false;
         }
         new Thread(new Runnable() {
@@ -45,7 +45,7 @@ public class AdbRecoverJobService extends JobService {
                                 || "untrusted_wifi".equals(st)
                                 || "write_blocked".equals(st)
                                 || "unsupported".equals(st);
-                        if (!fatal && RETRIES.incrementAndGet() <= MAX_RETRIES) {
+                        if (!fatal && WifiAdbGate.canSchedule(app) && RETRIES.incrementAndGet() <= MAX_RETRIES) {
                             reschedule = true;
                             Log.i(TAG, "Job 暂未恢复 (status=" + st + ")，申请退避重试 #" + RETRIES.get());
                         }
@@ -66,6 +66,6 @@ public class AdbRecoverJobService extends JobService {
     public boolean onStopJob(JobParameters params) {
         stopped = true;
         Context app = getApplicationContext();
-        return AdbAutoRecover.isEnabled(app) && AdbAutoRecover.isReady(app);
+        return WifiAdbGate.canSchedule(app) && AdbAutoRecover.isReady(app);
     }
 }

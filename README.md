@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.6"><img alt="v7.1.6 APKs under 325 KiB" src="https://img.shields.io/badge/v7.1.6%20APKs-%3C325%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.1.7"><img alt="v7.1.7 APKs under 330 KiB" src="https://img.shields.io/badge/v7.1.7%20APKs-%3C330%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1HdUFz1E96">Video guide (Chinese)</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>Quark Drive (all versions &amp; risk library)</b></a>
 </p>
 
-[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.6/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.6/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.6/pkg-safety-v2.json.gz)
+[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.1.7/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.1.7/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.1.7/pkg-safety-v2.json.gz)
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Small downloads.** In [v7.1.6](https://github.com/henry-97/MineApp/releases/tag/v7.1.6), Classic is **309.4 KiB** and Multi-Channel is **321.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
+> - **Small downloads.** In [v7.1.7](https://github.com/henry-97/MineApp/releases/tag/v7.1.7), Classic is **317.4 KiB** and Multi-Channel is **329.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
 > - **Wireless pairing on Android 11+.** Expand **Auto-recover ADB on reboot** in Performance Tuning to review pairing, permissions and the last recovery. Pair each edition separately.
 > - **Safer restrictions.** Unrestrict restores only verified changes. A refresh never reapplies a background restriction.
+> - **[7.1.7](docs/RELEASE-7.1.7.md)** · Better battery estimates and performance mode support. Wireless debugging opens automatically at most once per boot.
 > - **[7.1.6](docs/RELEASE-7.1.6.md)** · Weekly checks now only report suggestions. The home screen shows how many apps you could archive or restrict. Weekly checks no longer disable or restrict apps automatically.
 > - **[7.1.5](docs/RELEASE-7.1.5.md)** · System checks reuse the recent list of installed apps from the home screen. When it expires, Mine App reads a fresh list through the selected management channel.
 > - **[7.1.4](docs/RELEASE-7.1.4.md)** · Open Rules & Perms → Optimize to check your device. The check uses 156 local rules and considers system roles, shared UIDs and activity. Scanning alone changes nothing.
@@ -105,7 +106,7 @@ The refresh button updates the list and shows separate timings for the list and 
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **309.4 KiB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **317.4 KiB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -201,24 +202,11 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 > single-process app**. Both numbers are correct, they just answer different questions: use PSS (the
 > list) to compare apps, use RSS to see how much a specific process touches.
 
-> **On "Performance" mode: it is not actually a battery hog**
+> **Performance mode**
 >
-> It sounds like one, but the opposite is true — it only **lifts the CPU's peak-frequency cap**;
-> it does not pin the CPU at full tilt. The CPU is demand-driven: foreground work finishes in
-> seconds and drops back to low clocks, which costs less than grinding along under a cap.
+> Supported MIUI and HyperOS devices now check performance settings after a change and flag unconfirmed results. Other devices offer a shortcut to system settings. On supported vivo phones, open the battery page and switch BOOST there.
 >
-> What really drains a phone on standby is **background apps waking, going online and refreshing** —
-> not peak frequency. Traditional battery-saver / balanced modes cap the CPU, so the foreground
-> takes longer to do the same work while the background keeps waking: **slower and just as thirsty**.
->
-> So the recommendation is a combination:
->
-> | Action | What it does |
-> |---|---|
-> | Turn on **Performance** | Lifts the CPU cap, so foreground work finishes and exits quickly |
-> | **Restrict** the apps you don't need | Puts the background to sleep and removes the wakeups |
->
-> Fast foreground, quiet background — you save on both ends.
+> Performance, heat and battery use depend on the device and workload.
 
 <p align="center">
   <img src="docs/tune-en.jpg" width="320" alt="Performance tuning">
@@ -258,8 +246,8 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.1.6.apk` | Wireless or local ADB, **309.4 KiB** | Most users, including those without root or Shizuku |
-| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.1.6-multi.apk` | All Classic features plus optional Shizuku and root support, **321.4 KiB** | Users who already use Shizuku or root |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.1.7.apk` | Wireless or local ADB, **317.4 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.1.7-multi.apk` | All Classic features plus optional Shizuku and root support, **329.4 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).

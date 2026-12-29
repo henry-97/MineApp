@@ -74,6 +74,19 @@ final class AndVmCheck {
                 .setNegativeButton(android.R.string.cancel,null)
                 .setPositiveButton(android.R.string.ok,new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface dialog,int which){closed=true;a.openFullInterface();}}).show();}
         });
+        if(OriginPower.known(a)){
+            final TextView state=line(content,OriginPower.display(a,zh),14,muted,false);
+            button(t("系统电池设置","System battery settings"),false,new View.OnClickListener(){
+                public void onClick(View v){
+                    if(!busy&&!closed&&!OriginPower.open(a))state.setText(t("请手动打开设置","Open Settings manually"));
+                }
+            });
+            state.getViewTreeObserver().addOnWindowFocusChangeListener(new android.view.ViewTreeObserver.OnWindowFocusChangeListener(){
+                public void onWindowFocusChanged(boolean focus){
+                    if(focus&&!closed)state.setText(OriginPower.display(a,zh));
+                }
+            });
+        }
         a.setContentView(scroll);
     }
     private void check(boolean ask){

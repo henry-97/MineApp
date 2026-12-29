@@ -494,6 +494,9 @@ public class LogShareProvider extends ContentProvider {
                 sb.append("Power    : ").append(AppOpsPower.readLivePower(ctx).toString()).append('\n');
             } catch (Throwable ignored) { }
             try {
+                sb.append("PerfMode : ").append(AdbService.modeDiagnostic(ctx).toString()).append('\n');
+            } catch (Throwable ignored) { }
+            try {
                 android.content.SharedPreferences sp = ctx.getSharedPreferences("app", 0);
                 JSONObject idx = new JSONObject(sp.getString("locIndex", "{}"));
                 JSONObject st = new JSONObject();

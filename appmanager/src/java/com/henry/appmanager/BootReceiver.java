@@ -41,7 +41,7 @@ public class BootReceiver extends BroadcastReceiver {
                     } catch (Throwable t) {
                         Log.w(TAG, "boot 即时恢复异常: " + t);
                     } finally {
-                        if (!ok && AdbAutoRecover.isEnabled(app) && AdbAutoRecover.isReady(app)) {
+                        if (!ok && WifiAdbGate.canSchedule(app) && AdbAutoRecover.isReady(app)) {
                             AdbAutoRecover.scheduleWhenWifiConnected(app);
                         }
                         try { pr.finish(); } catch (Throwable ignored) { }

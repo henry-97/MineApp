@@ -229,11 +229,16 @@ public class KeepAliveService extends Service {
     private void keepPerfMode() {
         try {
             android.content.SharedPreferences sp = getSharedPreferences("app", 0);
-            if (!sp.getBoolean("perfWanted", false)) return;
+            if(!AdbService.supportsModes()){
+                if(sp.contains("perfWanted")||sp.contains("perf_keep")||sp.contains("perfPaused"))
+                    sp.edit().remove("perfWanted").remove("perf_keep").remove("perfPaused").remove("perfReverts").apply();
+                return;
+            }
+            if(!sp.getBoolean("perfWanted",false))return;
             if (sp.getBoolean("perfPaused", false)) return;   // 已暂停，等用户重新打开
             if (lowBattery()) return;
             if (service == null) return;
-            if (service.perfOn()) return;                     // 还开着，什么都不做
+            if (!service.needsPerfRestore()) return;
 
             // 到这里说明「用户要开、但系统把它关了」—— 记一次
             long now = System.currentTimeMillis();
@@ -266,7 +271,7 @@ public class KeepAliveService extends Service {
                 sb.append(t);
             }
             sp.edit().putString("perfReverts", sb.toString()).apply();
-            service.setPerf(true);
+            service.restorePerf();
         } catch (Throwable ignored) { }
     }
 
@@ -279,14 +284,6 @@ public class KeepAliveService extends Service {
         String text;
         String title = appLabel();
         try {
-            // 性能模式的写回只在全量刷新时做：每 3 秒写一次 settings 太浪费
-            if (full) {
-                SharedPreferences sp = getSharedPreferences("app", MODE_PRIVATE);
-                if (sp.getBoolean("perf_keep", false)) {
-                    service.setPerf(true);
-                }
-            }
-
             JSONObject s = new JSONObject(service.summaryJson(full));
             // 内存每次都会带上（full 与否都有）。这一份同时喂给通知栏和主界面 ——
             // 前端不轮询，由这里主动推过去，一条命令的结果两处共用。

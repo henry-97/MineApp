@@ -63,14 +63,10 @@ final class AdbAutoRecover {
     private static final int MAX_HIST_LINES = 24;
     private static final int JOB_ID = 55551;
     private static final long AUTO_COOLDOWN_MS = 8000L;
-    /** 自动探测触发系统授权框后 60 秒内不再重复自动弹窗，避免 onResume 刷新形成弹窗循环 */
-    private static final long UNTRUSTED_AUTO_COOLDOWN_MS = 60000L;
     /** 手动点「立即恢复」触发系统授权框时，等待用户点击「允许」的最长时间 */
     private static final long MANUAL_ALLOW_WAIT_MS = 25000L;
     /** 自动触发系统授权框后，后台轻量监听用户点「允许」的最长时间（覆盖重启后延迟解锁再点允许） */
     private static final long WATCH_ALLOW_MS = 90000L;
-    /** 仅在本应用主动写入 adb_wifi_enabled=1 后的极短窗口内允许校验已信任 BSSID 并自动放行 */
-    private static final long AUTO_CONFIRM_WINDOW_MS = 10000L;
     /** 触发过系统弹窗后 10 分钟内若无线通道成功升级 5555，自动回收残留的 adb_wifi_enabled=1 */
     private static final long PROMPT_CLEANUP_WINDOW_MS = 10 * 60_000L;
 
@@ -87,7 +83,6 @@ final class AdbAutoRecover {
     private static volatile boolean hostResumed = false;
     private static volatile long lastHostResumeAt = 0L;
     private static volatile long lastAutoAttemptAt = 0L;
-    private static volatile long lastUntrustedAutoAt = 0L;
     private static volatile long lastPromptedAt = 0L;
     private static volatile long lastPermGrantTryAt = 0L;
     private static volatile long lastTrustSyncAt = 0L;
@@ -123,7 +118,7 @@ final class AdbAutoRecover {
         if (hasAndroid1112TrustBug()) {
             return "Android 11/12 系统原生 Bug 会导致重启后清空 WLAN 信任记录，请在系统弹窗点「允许」完成恢复";
         }
-        return "当前 WLAN 尚未勾选「始终允许无线调试」或系统拦截了开启";
+        return "系统未保持无线调试开启。请核对网络并在系统弹窗中确认，弹窗已关闭时可手动重试。";
     }
 
     static boolean isEnabled(Context ctx) {
@@ -594,6 +589,8 @@ final class AdbAutoRecover {
             ContentResolver cr = ctx.getContentResolver();
             o.put("adb_enabled", Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, -1));
             o.put("adb_wifi_enabled", Settings.Global.getInt(cr, "adb_wifi_enabled", -1));
+            o.put("auto_wifi_held",WifiAdbGate.held(ctx));
+            o.put("recovery_build",BuildCfg.APP_VERSION_CODE);
             o.put("adb_auth_timeout_ms",
                     Settings.Global.getLong(cr, "adb_allowed_connection_time", -1L));
             Set<String> localTrusted = getTrustedBssids(ctx);
@@ -635,6 +632,7 @@ final class AdbAutoRecover {
     static void scheduleWhenWifiConnected(Context ctx) {
         if (!supported() || ctx == null) return;
         Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        if(!WifiAdbGate.canSchedule(app))return;
         try {
             JobScheduler js = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null) return;
@@ -684,22 +682,12 @@ final class AdbAutoRecover {
         }
         if (!force && !isEnabled(app)) return false;
 
-        long now = System.currentTimeMillis();
-        if (!force) {
-            if (now - lastAutoAttemptAt < AUTO_COOLDOWN_MS) {
-                return false;
-            }
-            if (lastUntrustedAutoAt > 0L && now - lastUntrustedAutoAt < UNTRUSTED_AUTO_COOLDOWN_MS) {
-                return false;
-            }
-        } else {
-            lastUntrustedAutoAt = 0L;
-        }
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(!force && lastAutoAttemptAt>0 && now-lastAutoAttemptAt<AUTO_COOLDOWN_MS)return false;
         if (!RUNNING.compareAndSet(false, true)) {
             Log.i(TAG, "已有自动恢复流程正在进行，跳过重复触发 (" + reason + ")");
             return false;
         }
-        WATCH_GEN.incrementAndGet();
         lastAutoAttemptAt = now;
         try {
             AdbService svc = AdbService.shared(app, new AdbClient.Log() {
@@ -718,7 +706,7 @@ final class AdbAutoRecover {
             if (live != null) {
                 svc.attachLiveTcp(app, targetPort, live, keepChannel);
                 cancelScheduled(app);
-                lastUntrustedAutoAt = 0L;
+                WATCH_GEN.incrementAndGet();
                 recordState(app, "ok", "");
                 Log.i(TAG, "[" + reason + "] 本地 tcpip:" + targetPort + " 已就绪，无需拉起无线调试");
                 Bridge.notifyRecovered();
@@ -744,16 +732,37 @@ final class AdbAutoRecover {
             }
 
             ContentResolver cr = app.getContentResolver();
-            int prevAdb = 0;
-            int prevWifiAdb = 0;
-            try {
-                prevAdb = Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0);
-                prevWifiAdb = Settings.Global.getInt(cr, "adb_wifi_enabled", 0);
-            } catch (Throwable ignored) { }
-
-            boolean fromDialogAllow = "dialog-allow".equals(reason);
+            int prevAdb;
+            int prevWifiAdb;
+            try{
+                prevAdb=Settings.Global.getInt(cr,Settings.Global.ADB_ENABLED,0);
+                prevWifiAdb=Settings.Global.getInt(cr,"adb_wifi_enabled",-1);
+            }catch(RuntimeException ex){
+                recordState(app,"write_blocked","无法读取调试开关，请检查系统设置");
+                return false;
+            }
+            boolean fromDialogAllow="dialog-allow".equals(reason);
+            boolean manual=force && "manual".equals(reason);
+            // Reuse a listener that Android already enabled. Never reopen it from the watcher.
+            if(fromDialogAllow && (prevWifiAdb!=1||!isEnabled(app)))return false;
+            if(prevWifiAdb!=1 && !manual && WifiAdbGate.held(app))return false;
+            if(prevWifiAdb==0 && "boot".equals(reason)){
+                sleepQuiet(1500);
+                if(!AdbService.isWifiConnected(app)){
+                    recordState(app,"waiting_wifi","等待连接 WLAN");
+                    scheduleWhenWifiConnected(app);
+                    return false;
+                }
+                try{prevWifiAdb=Settings.Global.getInt(cr,"adb_wifi_enabled",-1);}
+                catch(RuntimeException ex){prevWifiAdb=-1;}
+            }
+            if(prevWifiAdb!=1&&prevWifiAdb!=0){
+                recordState(app,"write_blocked","无法读取无线调试开关");
+                return false;
+            }
+            if(!manual&&!isEnabled(app))return false;
             boolean closeWifiAfter = fromDialogAllow || (prevWifiAdb == 1 && wasRecentlyPrompted());
-            boolean turnedWifiAdbOn = fromDialogAllow;
+            boolean turnedWifiAdbOn = false;
             boolean usedWireless = false;
             boolean ok = false;
             try {
@@ -761,32 +770,24 @@ final class AdbAutoRecover {
                 //    AOSP AdbService.stopAdbd() 在 !mIsAdbUsbEnabled && !mIsAdbWifiEnabled 时会直接
                 //    ctl.stop adbd。若不先把 adb_enabled 置 1，最后把 adb_wifi_enabled 还原为 0 时
                 //    会把刚拉起的 5555 一起掐死！
-                if (prevAdb != 1) {
-                    Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1);
+                if(prevWifiAdb==0){
+                    if(!WifiAdbGate.claim(app,manual))return false;
+                    WATCH_GEN.incrementAndGet();
+                }
+                if (prevAdb != 1 && !Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1)) {
+                    recordState(app,"write_blocked","系统拒绝开启调试");
+                    return false;
                 }
                 if (prevWifiAdb != 1) {
-                    if ("boot".equals(reason)) {
-                        // 开机瞬间 Wi-Fi 可能刚连上、BSSID 或无障碍绑定尚未就绪：先温和等 1.5s，
-                        // 若用户已启用无障碍但刚开机尚未完成绑定，再额外等最多 2.5s。
-                        sleepQuiet(1500);
-                        if (A11yService.configured(app) && !A11yService.ready()) {
-                            long waitA11yEnd = System.currentTimeMillis() + 2500L;
-                            while (!A11yService.ready() && System.currentTimeMillis() < waitA11yEnd) {
-                                sleepQuiet(250);
-                            }
-                        }
-                        if (!AdbService.isWifiConnected(app)) {
-                            recordState(app, "waiting_wifi", "等待连接 WLAN");
-                            appendHistory(app, reason, "waiting_wifi", "boot settle lost wifi");
-                            if (isEnabled(app)) scheduleWhenWifiConnected(app);
-                            return false;
-                        }
-                    }
                     int pauseBefore = HOST_PAUSE_SEQ.get();
                     int resumeBefore = HOST_RESUME_SEQ.get();
                     long writeAt = System.currentTimeMillis();
                     Log.i(TAG, "[" + reason + "] 临时打开 adb_wifi_enabled=1");
-                    Settings.Global.putInt(cr, "adb_wifi_enabled", 1);
+                    if(!Settings.Global.putInt(cr,"adb_wifi_enabled",1)){
+                        recordState(app,"write_blocked","系统拒绝开启无线调试");
+                        appendHistory(app,reason,"write_blocked","build="+BuildCfg.APP_VERSION_CODE);
+                        return false;
+                    }
                     turnedWifiAdbOn = true;
 
                     // 等待系统处理 MSG_ADBDWIFI_ENABLE；若立即弹回 0，通常是系统弹出了「允许通过此网络进行调试」
@@ -795,19 +796,17 @@ final class AdbAutoRecover {
                         lastPromptedAt = System.currentTimeMillis();
                     }
                     if (!stayedOn) {
-                        if (force) {
-                            // 用户手动点击「立即恢复」：不再写第二次避免叠弹窗，等待用户（或延迟出现的弹窗自动放行）点「允许」
+                        if (manual) {
+                            // Only the user can approve the OS network prompt.
                             Log.i(TAG, "[" + reason + "] adb_wifi_enabled 被系统弹回 0，等待用户确认系统无线调试弹窗");
                             stayedOn = waitForUserAllow(app, cr, MANUAL_ALLOW_WAIT_MS,
                                     pauseBefore, resumeBefore, writeAt, reason);
                         } else {
                             // 后台自动触发（boot/job/conn）：不阻塞主锁，启动后台轻量监听，用户点「允许」后自动续接
                             turnedWifiAdbOn = false;
-                            lastUntrustedAutoAt = System.currentTimeMillis();
                             recordState(app, "untrusted_wifi", untrustedMsg());
                             appendHistory(app, reason, "untrusted_wifi",
-                                    "prevW=" + prevWifiAdb + " a11y=" + (A11yService.ready() ? 1 : 0)
-                                    + " trusted=" + getTrustedBssids(app).size());
+                                    "build="+BuildCfg.APP_VERSION_CODE+" requested=1 held=1");
                             Log.w(TAG, "[" + reason + "] adb_wifi_enabled 被系统弹回 0（需信任当前 WLAN 或确认弹窗），启动后台监听");
                             watchDialogApprovalAsync(app, writeAt);
                             return false;
@@ -851,7 +850,7 @@ final class AdbAutoRecover {
                 ok = AdbService.promoteWirelessToTcpip(app, keepChannel, freshPort);
                 if (ok) {
                     cancelScheduled(app);
-                    lastUntrustedAutoAt = 0L;
+                    WATCH_GEN.incrementAndGet();
                     lastPromptedAt = 0L;
                     recordState(app, "ok", "");
                     appendHistory(app, reason, "ok", "tls=" + freshPort + "->tcp=" + targetPort);
@@ -873,7 +872,7 @@ final class AdbAutoRecover {
                 Log.w(TAG, "[" + reason + "] 自动恢复异常: " + t);
                 return false;
             } finally {
-                if (turnedWifiAdbOn || (closeWifiAfter && ok)) {
+                if (turnedWifiAdbOn || fromDialogAllow || (closeWifiAfter && ok)) {
                     try {
                         // 再次确认 adb_enabled=1，防止关掉无线调试时触发 stopAdbd() 误杀 5555
                         if (Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0) != 1) {
@@ -961,7 +960,7 @@ final class AdbAutoRecover {
 
     /**
      * 自动探测（boot/job/conn）触发了系统无线调试确认框后，后台轻量监听最多 90 秒：
-     *  - 前 10 秒若系统弹窗延迟出现且命中本地已信任 BSSID，仍可单次无障碍自动放行；
+     *  - 仅读取系统开关，用户自行决定是否授权；
      *  - 一旦用户在系统弹窗点了「允许」（adb_wifi_enabled 变 1），立刻接续完成 tcpip:5555 升级并关闭无线调试。
      */
     private static void watchDialogApprovalAsync(final Context app, final long writeAt) {
@@ -975,7 +974,8 @@ final class AdbAutoRecover {
                 while (System.currentTimeMillis() < end) {
                     long elapsed = System.currentTimeMillis() - started;
                     sleepQuiet(elapsed < 15000L ? 350 : 1000);
-                if (!isEnabled(app)||WATCH_GEN.get()!=gen||RUNNING.get())return;
+                    if(!isEnabled(app)||WATCH_GEN.get()!=gen)return;
+                    if(RUNNING.get())continue;
                     if (!AdbService.isWifiConnected(app)) return;
                     int v = 0;
                     try {

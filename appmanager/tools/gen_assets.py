@@ -36,7 +36,8 @@ SHIM = r"""
       var id = ++seq;
       var timeout = /^(optimize|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method) ? 600000 : 120000;
       var task = pending[id] = {resolve:resolve,reject:reject};
-      if (/^(optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
+      if (method==='perf'||(method==='tune'&&/^(powerState$|(perf|save|balanced)=)/.test(arg))) timeout=30000;
+      if (/^(perf|tune|opensetting|optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
         task.timer = setTimeout(function(){
         delete pending[id]; reject(new Error(method+" timeout"));
       }, timeout);
