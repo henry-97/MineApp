@@ -45,8 +45,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="410"
-    android:versionName="7.1.7">
+    android:versionCode="411"
+    android:versionName="7.1.8">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
 

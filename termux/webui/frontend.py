@@ -1548,7 +1548,7 @@ var I18N = {
     secIcon: '应用图标', iconExpand: '展开', iconCollapse: '折叠', loading: '读取中…',
     secAgo: ' 秒前', minAgo: ' 分钟前', locating: '正在寻找应用（碰屏幕可停止）',
     locFound: '已找到 {n}', locNotFound: '没找到 {n}',
-    idxTitle: '初始化应用查找', idxStart: '开始', idxRunning: '遍历中…',
+    idxTitle: '初始化应用查找', idxStart: '开始', idxRunning: '处理中…',
     a11yKeep: '保持无障碍', a11yKeepOn: '已开启：有 ADB 时自动维持无障碍权限', a11yKeepOff: '已关闭：需要无障碍时将每次提醒授权',
     idxA11yManualTitle: '需要无障碍权限',
     idxA11yManualBody: '你已关闭「保持无障碍」，本应用不会自动开启无障碍服务。可点击下方按钮通过当前 ADB 单次授权，或前往系统设置手动开启。',
@@ -1581,10 +1581,12 @@ var I18N = {
     idxHintNone: '还没有建立应用索引 —— 查找应用会很慢。<b>点此构建</b>',
     idxHintOff: '不再提示',
     safeHintNone: '尚未下载完整应用识别规则（约 1.7 MB）—— 仅内置核心红线。<b>去下载</b>',
-    idxUnsupported: '检测到应用查找暂不支持本系统，建议反馈 issue，以便持续更新',
+    idxReadFailed: '没有读到可用的桌面图标。请回到桌面确认有图标，或开启 MineApp 无障碍服务后重试。',
+    idxDisconnected: '当前调试通道未连接。请开启 MineApp 无障碍服务，或先连接管理通道再使用经典查找。',
+    idxProbeFailed: '暂时无法确认模拟操作权限。请检查调试连接，或使用无障碍服务。',
     idxBridgeErr: '接口未注册：{m}（应用装的是旧版或构建异常，请反馈 issue）',
     idxA11yTitle: '无障碍没能自动开启',
-    idxA11yBody: '有调试通道时本应用会自己把无障碍服务绑上，无需手动操作。这一次没成功，通常是三条通道（ADB / 无线 ADB / Root）都还没接通——请先在设置页把通道连上，再回来重试；也可以先走经典方式（模拟操作 + 截图解析），速度会慢不少。',
+    idxA11yBody: '请在系统设置中开启 MineApp 无障碍服务，或使用下方可用的授权方式。',
     idxClassic: '经典查找',
     idxOpenA11y: '去开启无障碍',
     idxClassicOff: '经典查找不可用：当前系统不允许模拟点击',
@@ -1978,7 +1980,7 @@ var I18N = {
     secIcon: 'App icon', iconExpand: 'More', iconCollapse: 'Less', loading: 'Loading…',
     secAgo: 's ago', minAgo: 'm ago', locating: 'Looking for app (tap to stop)',
     locFound: 'Found {n}', locNotFound: 'Not found: {n}',
-    idxTitle: 'App lookup index', idxStart: 'Start', idxRunning: 'Scanning…',
+    idxTitle: 'App lookup index', idxStart: 'Start', idxRunning: 'Working…',
     a11yKeep: 'Keep A11y', a11yKeepOn: 'Enabled: auto-maintain Accessibility when ADB is active', a11yKeepOff: 'Disabled: prompt for Accessibility each time when needed',
     idxA11yManualTitle: 'Accessibility permission needed',
     idxA11yManualBody: '"Keep A11y" is off, so this app will not enable Accessibility automatically. Tap below to grant once via ADB, or enable it manually in Settings.',
@@ -2011,10 +2013,12 @@ var I18N = {
     idxHintNone: 'No app index yet — lookups will be slow. <b>Tap to build</b>',
     idxHintOff: 'Don\'t show again',
     safeHintNone: 'Full app safety rules (~1.7 MB) not downloaded — built-in redlines only. <b>Download</b>',
-    idxUnsupported: 'App lookup is not supported on this launcher yet — please open an issue so we can add it',
+    idxReadFailed: 'No home screen icons were readable. Check that your home screen has icons or enable MineApp Accessibility and try again.',
+    idxDisconnected: 'The debug channel is disconnected. Enable MineApp Accessibility or connect a management channel before using classic mode.',
+    idxProbeFailed: 'Input access could not be verified. Check the connection or use Accessibility.',
     idxBridgeErr: 'Bridge method not exposed: {m} (stale or broken build — please open an issue)',
     idxA11yTitle: 'Accessibility could not be auto-enabled',
-    idxA11yBody: 'The app binds the accessibility service itself whenever a debug channel is available — no manual step. This attempt failed, which usually means none of the channels (ADB / wireless ADB / Root) is connected yet. Connect one in Settings and retry, or use the classic path (synthetic input + dump parsing), which is much slower.',
+    idxA11yBody: 'Turn on MineApp Accessibility in Settings or use an available option below.',
     idxClassic: 'Classic mode',
     idxOpenA11y: 'Enable accessibility',
     idxClassicOff: 'Classic mode unavailable: this system blocks synthetic input',
@@ -5321,10 +5325,10 @@ function applyData(d){
   // 名字只能回落到包名。列表一到就补渲染一次，避免「历史里全是包名」的错觉。
   var his = document.getElementById('history');
   if (his && his.classList.contains('show')){ renderHistory(hisCache); updateBkCount(); }
-  if (apps.length) idxReady = !!apps[0].idx_ready;
+  idxReady = !!(apps.length && apps[0].idx_ready && d.idx_at>0);
   idxPartial = !!(d && d.idx_partial);
   adbPort = (d && d.adb_tcp_port) || 5555;
-  idxAt = (d && d.idx_at) || 0;
+  idxAt = idxReady ? d.idx_at : 0;
   try { localStorage.setItem('idxAt', String(idxAt)); } catch (e) {}
   updateIdxAt();
   updateIdxHint();
@@ -5333,7 +5337,7 @@ function applyData(d){
   //    回收，WebView 重建后 window.__idxDone 根本不存在，注入静默失败，
   //    结果就是「只回到了 App，停在列表页」。这里按「服务器端 idx_at」
   //    判断，页面重载也能补上（idxAck 记住已提示过的那个时间点）。
-  if (idxAt > 0 && Date.now() - idxAt < 5 * 60 * 1000){
+  if (!d.cached && !idxPartial && idxAt > 0 && Date.now() - idxAt < 5 * 60 * 1000){
     var ack = 0;
     try { ack = parseInt(localStorage.getItem('idxAck') || '0', 10) || 0; } catch (e) {}
     if (ack !== idxAt){
@@ -5874,7 +5878,7 @@ var idxPartial = false;
 /* adbd 的 TCP 端口。默认 5555；只有用户在引导弹窗里主动改过才会变，
    旧用户完全感知不到这个功能的存在 */
 var adbPort = 5555;
-var idxAt = parseInt(localStorage.getItem('idxAt') || '0', 10) || 0;
+var idxAt = 0, idxNotified = 0;
 var LOC_TTL = 2 * 60 * 1000;
 var LOC_FORCE = 15000;
 /* 索引多久算过期。桌面经常变（装应用、拖图标、开关文件夹），
@@ -5959,22 +5963,19 @@ document.getElementById('list').addEventListener('click', function(e){
   doLocate(pkg, label, force, c, now);
 });
 
-/* 索引刚跑完：立刻把「上次完成」更新成现在，并刷新列表拿到新的 idx_ready。
-   遍历是在后台跑的，App 回来时前端并不知道已经完成 —— 所以 Java 那边跑完会
-   回到 App 并调用 window.__idxDone()，这里就是那个入口。 */
-function markIdxDone(){
-  idxAt = Date.now();
-  try { localStorage.setItem('idxAt', String(idxAt)); } catch (e) {}
-  idxReady = true;
-  idxPartial = false;
-  updateIdxAt();
-  updateIdxHint();
-  load(true);
-  // 回到设置页：让用户直接看到「上次完成：刚刚」和新的索引状态
+/* Only an acknowledged native save can mark a scan complete. */
+function markIdxDone(at,count){
+  if (!(at>0 && count>0)) return false;
+  if (at<=idxNotified || at<idxAt) return true;
+  idxNotified=idxAt=at;
+  try { localStorage.setItem('idxAt',String(at));localStorage.setItem('idxAck',String(at)); } catch(e){}
+  idxReady=true;idxPartial=false;
+  updateIdxAt();updateIdxHint();
   openSettings();
-  setTimeout(updateIdxAt, 300);
+  load(true);
+  return true;
 }
-window.__idxDone = markIdxDone;
+window.__idxDone=markIdxDone;
 
 /* 显示索引的年龄：「上次完成：3 天前」 */
 function updateIdxAt(){
@@ -6912,17 +6913,17 @@ console.log('tune-ready');
 var idxRunning = false;
 
 /* 无障碍未开启时的授权引导：有 ADB 时可一键「用 ADB 授权无障碍」，同时提供「打开应用信息（允许受限设置）」直达入口。 */
-function askA11yChoice(canClassic, onClassic, canAdbGrant, onGranted){
+function askA11yChoice(canClassic, onClassic, canAdbGrant, onGranted, probeUnknown){
   var m = document.getElementById('modal');
   var keepChk = document.getElementById('a11yKeepChk');
   var manualMode = keepChk && !keepChk.checked;
   var hasAdb = !!canAdbGrant;
   document.getElementById('modal-msg').innerHTML =
-      '<div class="info-title">' + T(manualMode ? 'idxA11yManualTitle' : 'idxA11yTitle') + '</div>'
-    + '<div class="info-note">' + T(manualMode ? 'idxA11yManualBody' : 'idxA11yBody') + '</div>'
+      '<div class="info-title">' + (hasAdb ? T(manualMode ? 'idxA11yManualTitle' : 'idxA11yTitle') : ot('选择查找方式','Choose how to find apps')) + '</div>'
+    + '<div class="info-note">' + T(!hasAdb ? 'idxDisconnected' : manualMode ? 'idxA11yManualBody' : 'idxA11yBody') + '</div>'
     + '<div class="info-note">' + T('a11yRestrictedTip') + '</div>'
-    + ((onClassic && !canClassic) ? '<div class="info-note" style="color:var(--red)">'
-                      + T('idxClassicOff') + '</div>' : '')
+    + ((hasAdb && onClassic && !canClassic) ? '<div class="info-note" style="color:var(--red)">'
+                      + T(probeUnknown?'idxProbeFailed':'idxClassicOff') + '</div>' : '')
     + '<div class="banner-actions" style="margin-top:12px">'
     +   (hasAdb ? '<button class="banner-act primary" id="modal-a11y-adb">' + T('a11yGrantAdb') + '</button>' : '')
     +   '<button class="banner-act pc" id="modal-a11y-info">' + T('a11yOpenAppInfo') + '</button>'
@@ -6995,7 +6996,6 @@ function runBuild(classic){
   var btn = document.getElementById('idxBtn');
   btn.disabled = true;
   btn.textContent = T('idxRunning');
-  toast(T('idxRunning'));
   fetch('/api/buildindex', {method:'POST', headers:{'Content-Type':'application/json'},
                             body: JSON.stringify({classic: classic ? 1 : 0})})
     .then(function(r){ return r.json(); })
@@ -7009,8 +7009,9 @@ function runBuild(classic){
         return;
       }
       if (d && d.needA11y){
-        idxClientLog('need_a11y', 'canClassic=' + (d.canClassic !== false) + ' adbOk=' + !!d.adbOk);
-        askA11yChoice(d.canClassic !== false, function(){ runBuild(true); }, !!d.adbOk, function(){ runBuild(false); });
+        var allowed = d.adbOk===true && d.canClassic===true;
+        idxClientLog('need_a11y', 'canClassic=' + allowed + ' adbOk=' + !!d.adbOk);
+        askA11yChoice(allowed, function(){ runBuild(true); }, !!d.adbOk, function(){ runBuild(false); }, d.probeUnknown);
         return;
       }
       if (d && d.needInject){
@@ -7018,18 +7019,14 @@ function runBuild(classic){
         hintInjectBlocked();
         return;
       }
-      if (d && d.unsupported){
-        idxClientLog('unsupported', JSON.stringify(d));
-        // 这台设备的桌面不支持 → 引导条再挂着也没意义，直接自动隐藏
-        // （不等用户点「不再提示」，否则每次打开都提醒一次「点此构建」，点完还是失败）
-        localStorage.setItem('idxHintOff', '1');
-        updateIdxHint();
-        // 用模态而不是 toast：Java 侧的 backToApp 是异步的，toast 在后台渲染，
-        // 用户回到前台时早已过期（实测两轮都抓不到）。模态会一直挂着，不怕错过。
-        setTimeout(function(){
-          askInfo('<div class="info-title">' + T('idxUnsupported') + '</div>'
-                  + '<div class="info-note">github.com/henry-97/MineApp/issues</div>');
-        }, 1200);
+      if(d && !d.ok && d.reason==='channel'){
+        idxClientLog('channel_lost','');
+        askA11yChoice(false,null,false,null);
+        return;
+      }
+      if(d && !d.ok && (d.unsupported||d.reason==='empty'||d.reason==='unreadable')){
+        idxClientLog('unreadable',d.reason||'');
+        toast(T('idxReadFailed'),5500);
         return;
       }
       if (!d || !d.ok){
@@ -7038,7 +7035,9 @@ function runBuild(classic){
         return;
       }
       if (d.paused) idxClientLog('paused', d.reason || '');
-      if (d.done) markIdxDone();
+      if (d.done && !markIdxDone(Number(d.idx_at),Number(d.count))){
+        toast(T('idxReadFailed'),5500);return;
+      }
       toast(d.done ? T2('idxDone', {n: d.count}) : T('idxPaused'));
     })
     .catch(function(e){

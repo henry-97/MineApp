@@ -4149,7 +4149,8 @@ public class AdbService {
                 while (it.hasNext()) keys.add(it.next());
             }
             locIndexKeys = keys;
-        } catch (Throwable ignored) { }
+            if(keys.isEmpty()){locIndexReady=false;locIndexAt=0L;}
+        } catch (Throwable ignored) {locIndexReady=false;locIndexAt=0L;}
 
         final long id=++snapshotNumber;
         final java.util.concurrent.FutureTask<Meter> pending=beginMeter();
