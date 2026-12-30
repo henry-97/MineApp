@@ -927,13 +927,11 @@ public class AdbService {
                     }
                     if ("0".equals(ShizukuShell.run("settings get global adb_wifi_enabled",3000).trim())) {
                         turnedWifiAdbOn=false;
-                        WifiAdbGate.result(app,true);
                         return false;
                     }
                 }
                 boolean ok = promoteWirelessToTcpip(app, true);
                 if (ok) {
-                    if(turnedWifiAdbOn)WifiAdbGate.result(app,false);
                     Log.i(TAG, "Shizuku(shell) 已借无线配对密钥静默升级持久 tcpip:" + targetPort
                             + "，Shizuku 退出后仍可保活");
                     return true;
@@ -3291,7 +3289,6 @@ public class AdbService {
             o.put("boot_recover_perm", AdbAutoRecover.hasWriteSecureSettings(appCtx));
             o.put("boot_recover_ready", AdbAutoRecover.isReady(appCtx));
             o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
-            o.put("boot_recover_quiet", WifiAdbGate.quiet(appCtx));
             o.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             o.put("boot_recover_connected", isLive());
             o.put("recovery", AdbAutoRecover.health(appCtx,this,false));
@@ -4486,7 +4483,6 @@ public class AdbService {
             out.put("wifi_connected", isWifiConnected(appCtx));
             out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
             out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
-            out.put("boot_recover_quiet", WifiAdbGate.quiet(appCtx));
             out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));
@@ -4546,7 +4542,6 @@ public class AdbService {
             out.put("wifi_connected", isWifiConnected(appCtx));
             out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
             out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
-            out.put("boot_recover_quiet", WifiAdbGate.quiet(appCtx));
             out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
             out.put("a11y_ready", A11yService.ready());
             out.put("a11y_enabled", A11yService.configured(appCtx));

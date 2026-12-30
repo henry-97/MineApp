@@ -50,7 +50,7 @@ public class AdbRecoverJobService extends JobService {
                 String state=AdbAutoRecover.lastStatus(app);
                 if(success||attempt>=3||!AdbAutoRecover.isEnabled(app))return;
                 if("no_pair".equals(state)||"write_blocked".equals(state)||
-                        "no_perm".equals(state)||"untrusted_wifi".equals(state))return;
+                        "no_perm".equals(state))return;
                 AdbAutoRecover.scheduleRetry(app,attempt+1,"waiting_wifi".equals(state));
             }});
         }},"adb-recover-job");

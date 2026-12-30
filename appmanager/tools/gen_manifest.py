@@ -45,8 +45,8 @@ HEAD = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="455"
-    android:versionName="7.2.8">
+    android:versionCode="457"
+    android:versionName="7.2.9">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
 
@@ -106,6 +106,9 @@ __SHIZUKU_APP_BLOCK__
             android:authorities="__LOG_AUTHORITY__"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <provider android:name="com.henry.appmanager.BootPeer"
+            android:authorities="__BOOT_AUTHORITY__" android:exported="true" />
 
         <!-- 12 个桌面入口：名称 × 图标，同一时间只启用一个 -->
 '''
@@ -201,6 +204,7 @@ def main():
     body = body.replace("__SHIZUKU_AUTHORITY__", pkg + ".shizuku")
     body = body.replace("__RELAY_AUTHORITY__", pkg + ".relay")
     body = body.replace("__LOG_AUTHORITY__", pkg + ".logs")
+    body = body.replace("__BOOT_AUTHORITY__", pkg + ".bootgate")
     body = body.replace(
         "__CLEARTEXT__",
         'android:usesCleartextTraffic="true"' if os.environ.get(

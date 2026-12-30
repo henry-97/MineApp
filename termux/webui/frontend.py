@@ -5274,12 +5274,6 @@ function updateBanner(d){
     title = T('bannerLegacy');
     hint = T('bannerLegacyHint');
     pairAfterA11y = false;
-  } else if (bootRecReady && d.boot_recover_quiet && wifiConnected){
-    title = policyText('本地 ADB 未连接','Local ADB offline');
-    hint = policyText('仅静默重连。需要管理应用时，可在可信 WLAN 上手动恢复。','Silent retries only. Restore on trusted Wi-Fi when needed.');
-    primary = T('bannerRecoverNow');
-    primaryMode = 'recover';
-    pairAfterA11y = false;
   } else if (bootRecReady && !wifiConnected){
     title = T('bannerRecoverTitle');
     hint = T2('bannerRecoverWifiHint', {p: adbPort});
@@ -6704,13 +6698,10 @@ function bootSetting(key){
   function choice(c,e,body,items){
     showChoice(tx(c,e),body,items.concat([option('取消','Cancel',null)]));
   }
-  function guide(){showGuide();}
   function pairNow(){
-    if(bootPoll){toast(T('tBusy'));return;}
-    askConfirm(tx('即将前往系统无线调试。请自行确认网络授权，配对仅属于当前版本。','Open Android wireless debugging? Confirm network trust yourself.'),function(){
-      document.getElementById('tune').classList.remove('show');
-      startPairing();
-    });
+    if(bootPoll||bootBusy||bootActing||document.hidden)return;
+    document.getElementById('tune').classList.remove('show');
+    startPairing();
   }
   function requestLocal(){
     if(bootActing||document.hidden)return;
@@ -6734,12 +6725,9 @@ function bootSetting(key){
     }).catch(function(){bootActing=false;bootResult=T('connFail');paintBoot();});
   }
   function local(){
-    var opts=[];
-    if(s.paired&&s.hasPerm&&s.wifiConnected)opts.push(option('恢复本机 ADB','Restore local ADB',restoreLocal));
-    opts.push(option('请求 ADB 授权','Request ADB approval',requestLocal));
-    opts.push(option('无线配对','Pair wirelessly',pairNow));
-    opts.push(option('电脑连接指南','Connect with a computer',guide));
-    choice('连接本机 ADB','Connect local ADB',tx('若已开启本机调试端口，可请求一次授权。只确认由你发起的系统提示。尚未建立通道时，可选无线配对或电脑连接。','Request approval once if the local port is active. Review the system prompt. Otherwise pair wirelessly or use a computer.'),opts);
+    if(s.recovering||s.checking||s.pairActive)return;
+    if(s.paired&&s.wifiConnected&&(s.hasPerm||s.wireless)){restoreLocal();return;}
+    requestLocal();
   }
   function manual(reason){
     var offline=reason==="offline";
@@ -6779,18 +6767,21 @@ function bootSetting(key){
   if(key==='wifi'){open('wifi');return;}
   if(key==='local'){local();return;}
   if(key==='pair'){
-    if(bootPoll){toast(T('tBusy'));return;}
-    if(s.hasFile&&s.wireless&&s.phase!=='revoked'){
-      choice('验证无线配对','Verify wireless pairing',tx('可先用现有配对验证连接，无需重复配对。','Check the existing pairing before pairing again.'),[
-       option('重新检测','Check',function(){bootQuery('check');}),option('重新配对','Pair again',pairNow)]);
-    }else pairNow();
+    if(bootPoll||s.recovering||s.pairActive||s.checking)return;
+    if(!s.hasFile||s.phase==='revoked'||s.phase==='pair_failed'&&!s.paired){pairNow();return;}
+    if(!s.wifiConnected){open('wifi');return;}
+    if(s.paired&&!s.connected&&(s.hasPerm||s.wireless)){restoreLocal();return;}
+    if(s.wireless){
+      bootQuery('check').then(function(result){
+        if(!result||document.hidden||!document.getElementById('tune').classList.contains('show'))return;
+        if(result.probe==='verified'&&!result.connected)restoreLocal();
+        else if(result.phase==='revoked')pairNow();
+      });
+    }else if(s.paired&&s.connected){bootQuery('state');}
+    else pairNow();
     return;
   }
-  if(key==='wireless'){
-    choice('无线调试','Wireless debugging',tx('在开发者选项中找到「无线调试」，按系统提示确认可信网络。已连接本机 ADB 时，平时可以保持关闭。','Find Wireless debugging in Developer options and review the network prompt. It can stay off when local ADB is connected.'),[
-      option('前往设置','Open settings',function(){open('wireless');}),option('连接 WLAN','Wi-Fi settings',function(){open('wifi');})]);
-    return;
-  }
+  if(key==='wireless'){open('wireless');return;}
   if(key==='dev'){
     choice('开发者选项','Developer options',tx('若找不到开发者选项，请在「关于手机」中连续点按版本号 7 次。部分机型的入口在「软件信息」内。','If Developer options is hidden, open About phone and tap Build number seven times. Some phones place it under Software information.'),[
       option('开发者选项','Developer options',function(){open('dev');}),option('关于手机','About phone',function(){open('about');})]);
@@ -6805,7 +6796,6 @@ function recoveryWord(key){
     permission:['调试已连接 · 权限未就绪','Connected · permission missing'],pair_failed:['本次配对未完成','Pairing incomplete'],
     no_perm:['缺少设置写入权限','Settings permission missing'],waiting_wifi:['等待 WLAN','Waiting for Wi-Fi'],
     manager_ok:['管理通道查询通过','Manager verified'],
-    quiet:['静默重连未接通','Silent retry offline'],
     no_pair:['尚未配对','Not paired'],untrusted_wifi:['无线调试未保持开启','Wireless debugging did not stay on'],
     wireless_off:['无线调试已关闭，无法在线复验','Wireless debugging off'],
     write_blocked:['上次系统拒绝写入','Last write was blocked'],ok:['恢复成功','Recovered'],
@@ -6819,7 +6809,6 @@ function bootState(s){
   if(s.dev===false&&!s.paired)return policyText('已开启 · 请核对开发者选项','On · check developer options');
   if(!s.paired)return s.hasFile?policyText('已开启 · 配对待复核','On · verify pairing'):policyText('已开启 · 等待配对','On · pair first');
   if(!s.hasPerm)return policyText('已开启 · 等待权限','On · permission required');
-  if(s.quiet)return s.connected?policyText('仅静默恢复 · 已连接','Silent only · connected'):policyText('仅静默恢复 · 未连接','Silent only · offline');
   if(!s.wifiConnected&&!s.connected)return recoveryWord('waiting_wifi');
   if(s.phase==='retry'||s.phase==='mdns_timeout'||s.phase==='pair_failed')return policyText('已开启 · 连接待核实','On · verify connection');
   if(!s.connected&&s.status==='untrusted_wifi')return recoveryWord('untrusted_wifi');
@@ -6849,11 +6838,8 @@ function bootPanel(s){
    +'</div><div class="br-note">'+tx('最近无线验证 · ','Last wireless check · ')+escHtml(seen)
    +'<br>'+tx('上次恢复 · ','Last recovery · ')+escHtml(recoveryWord(s.status))+(s.lastAt?' · '+new Date(s.lastAt).toLocaleString():'')
    +(s.phase?'<br>'+tx('配对进度 · ','Pairing · ')+escHtml(recoveryWord(s.hasPerm&&s.phase==='permission'?'complete':s.phase)):'')
-   +'</div><div class="br-head"><label for="brQuiet">'+tx('仅静默恢复','Silent recovery only')+'</label>'
-   +'<label class="switch"><input id="brQuiet" type="checkbox" '+(s.quiet?'checked ':'')+((!s.enabled||bootBusy||bootActing)?'disabled':'')+'><span class="slider"></span></label></div>'
-   +'<div class="br-note">'+(s.quiet?tx('只连接已开启的通道，不主动打开无线调试。可在首页手动恢复。','Reuse active channels without turning on wireless debugging. Retry from Home.'):tx('若系统多次关闭无线调试，将自动改为仅静默恢复。','Repeated wireless debugging rejections switch recovery to silent only.'))
    +'</div><div class="br-actions"><button class="edit" id="brCheck">'+tx('重新检测','Check')+'</button>'
-   +'<button class="edit" id="brPair">'+tx('无线配对','Pair')+'</button><button class="edit" id="brCopy">'+tx('复制摘要','Copy')+'</button>'
+   +'<button class="edit" id="brPair">'+(s.paired&&!s.connected?tx('恢复连接','Reconnect'):s.paired?tx('重新配对','Pair again'):tx('无线配对','Pair'))+'</button><button class="edit" id="brCopy">'+tx('复制摘要','Copy')+'</button>'
    +'<button class="edit" id="tuneRebootBtn">'+T('rebootBtn')+'</button></div>'
    +'<div role="status" id="brResult">'+escHtml(bootResult)+'</div></div></div>';
 }
@@ -6881,10 +6867,6 @@ function bootQuery(action){
     if(action==='check')bootResult=recoveryWord(s.probe);
     if(s.hasPerm&&s.phase==='permission')s.phase='complete';
     if(action==='on'||action==='off')bootResult=s.enabled===(action==='on')?bootState(s):policyText('开关未保存','Not saved');
-    if(action==='quiet'||action==='auto'){
-      bootResult=s.quiet===(action==='quiet')?bootState(s):policyText('开关未保存','Not saved');
-      load(true,true);
-    }
     if(bootPoll && !s.pairActive && ['complete','permission','verified','retry','mdns_timeout','pair_failed','revoked'].indexOf(s.phase)>=0){
       clearInterval(bootPoll);bootPoll=0;bootResult=recoveryWord(s.phase);
       renderChan();
@@ -6895,6 +6877,7 @@ function bootQuery(action){
     }
     paintBoot();
     if(bootPendingRefresh)bootQuery('state');
+    return s;
   }).catch(function(){bootBusy=false;bootResult=policyText('未取得状态，请重新检测','Retry check');paintBoot();});
 }
 function watchPair(){
@@ -6919,13 +6902,14 @@ function wireBoot(d){
     };
   }
   var ck=document.getElementById('brCheck'),pair=document.getElementById('brPair'),copy=document.getElementById('brCopy');
-  var quiet=document.getElementById('brQuiet');
-  if(quiet)quiet.onchange=function(e){
-    if(!e.isTrusted||document.hidden||bootBusy||bootActing){paintBoot();return;}
-    bootQuery(this.checked?'quiet':'auto');
-  };
   if(ck)ck.onclick=function(){bootQuery('check');};
-  if(pair)pair.onclick=function(e){if(e.isTrusted&&!bootPoll)bootSetting('pair');};
+  if(pair)pair.onclick=function(e){
+    if(!e.isTrusted||bootPoll||bootBusy||bootActing||document.hidden)return;
+    if(d.recovery&&d.recovery.paired&&d.recovery.connected){
+      document.getElementById('tune').classList.remove('show');
+      startPairing();
+    }else bootSetting('pair');
+  };
   if(copy)copy.onclick=function(e){
     if(!e.isTrusted||document.hidden)return;
     fetch('/api/bootcopy',{method:'POST'}).then(function(r){return r.json();}).then(function(r){

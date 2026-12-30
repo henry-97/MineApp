@@ -677,11 +677,22 @@ public final class AppOpsPower {
             JSONObject privacy=svc.policy().privacy(pkg);
             o.put("policy",audit);
             Map<String, OpState> parsed = parseAppOpsOutput(raw);
+            java.util.List<String> declared=null;
+            try{
+                String[] names=ctx.getPackageManager().getPackageInfo(pkg,PackageManager.GET_PERMISSIONS).requestedPermissions;
+                declared=names==null?Collections.<String>emptyList():java.util.Arrays.asList(names);
+            }catch(Exception unavailable){ /* Preserve audit rows if the manifest is unavailable. */ }
             PkgSafety.ensureLoaded(ctx);
             JSONArray arr = new JSONArray();
             for (OpDef def : CURATED_OPS) {
                 OpState st = parsed.get(def.op);
-                // 隐私审计项若从未被记录且为默认，仍返回给前端（前端可折叠或清晰展示“无近期记录”）
+                // Some ROMs report an ignored UID mode for every unrequested permission.
+                // Keep actual history and controls, omit inapplicable runtime permissions.
+                if(declared!=null&&("CAMERA".equals(def.op)||"RECORD_AUDIO".equals(def.op)||def.op.endsWith("_LOCATION"))
+                        &&(st==null||st.accessAgo.isEmpty()&&st.rejectAgo.isEmpty())){
+                    String perm=def.op.endsWith("_LOCATION")?"ACCESS_"+def.op:def.op;
+                    if(!declared.contains("android.permission."+perm))continue;
+                }
                 JSONObject item = new JSONObject();
                 item.put("op", def.op);
                 item.put("group", def.group);

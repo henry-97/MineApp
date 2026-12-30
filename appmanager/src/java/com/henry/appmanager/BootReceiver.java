@@ -57,13 +57,13 @@ public class BootReceiver extends BroadcastReceiver {
         if(!eligible(app))return;
         int id=count(app);
         if(id>=0)app.getSharedPreferences("app",0).edit().putInt(LAST,id).apply();
-        if(AdbAutoRecover.busyForBoot())return;
+        if(AdbAutoRecover.busyForBoot()){if(boot)AdbAutoRecover.scheduleProbe(app);return;}
         final PendingResult pending=goAsync();
         final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
         final java.util.concurrent.atomic.AtomicBoolean ended=new java.util.concurrent.atomic.AtomicBoolean();
         final Runnable fallback=new Runnable(){public void run(){
             if(!ended.compareAndSet(false,true))return;
-            try{if(boot)AdbAutoRecover.scheduleBoot(app);}finally{pending.finish();}
+            try{if(boot)AdbAutoRecover.scheduleBoot(app);else AdbAutoRecover.scheduleProbe(app);}finally{pending.finish();}
         }};
         // Do not hold a boot broadcast while adbd or the key store is slow.
         handler.postDelayed(fallback,1800L);

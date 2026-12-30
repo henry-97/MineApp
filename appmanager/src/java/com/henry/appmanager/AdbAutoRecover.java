@@ -778,11 +778,7 @@ final class AdbAutoRecover {
             boolean manual=force && "manual".equals(reason);
             // Reuse a listener that Android already enabled. Never reopen it from the watcher.
             if(fromDialogAllow && (prevWifiAdb!=1||!isEnabled(app)))return false;
-            if(prevWifiAdb!=1 && !manual && WifiAdbGate.held(app)){
-                if(WifiAdbGate.quiet(app)&&!"quiet".equals(lastStatus(app)))
-                    recordState(app,"quiet","仅静默恢复，尚未发现已开启的调试通道");
-                return false;
-            }
+            if(prevWifiAdb!=1 && !manual && WifiAdbGate.held(app))return false;
             long network=0;
             if(!force){
                 if(!job){scheduleProbe(app);return false;}
@@ -821,7 +817,10 @@ final class AdbAutoRecover {
                         recordState(app,"waiting_wifi","WLAN 切换中");
                         return false;
                     }
-                    if(!WifiAdbGate.claim(app,manual))return false;
+                    if(!WifiAdbGate.claim(app,manual)){
+                        appendHistory(app,reason,"deferred","automatic wireless request already used or unavailable");
+                        return false;
+                    }
                     WATCH_GEN.incrementAndGet();
                 }
                 if (prevWifiAdb==0 && prevAdb != 1 && !Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1)) {
@@ -854,7 +853,6 @@ final class AdbAutoRecover {
                         } else {
                             // 后台自动触发（boot/job/conn）：不阻塞主锁，启动后台轻量监听，用户点「允许」后自动续接
                             turnedWifiAdbOn = false;
-                            WifiAdbGate.result(app,true);
                             recordState(app, "untrusted_wifi", untrustedMsg());
                             appendHistory(app, reason, "untrusted_wifi",
                                     "build="+BuildCfg.APP_VERSION_CODE+" requested=1 held=1");
@@ -867,6 +865,7 @@ final class AdbAutoRecover {
                         turnedWifiAdbOn = false;
                         recordState(app, "untrusted_wifi", untrustedMsg());
                         appendHistory(app, reason, "untrusted_wifi", "manual_wait_expired");
+                        if(isEnabled(app))watchDialogApprovalAsync(app,writeAt);
                         Log.w(TAG, "[" + reason + "] 未等到系统无线调试授权通过（用户取消或系统拦截）");
                         return false;
                     }
@@ -891,10 +890,22 @@ final class AdbAutoRecover {
                     String msg = Build.VERSION.SDK_INT >= 37
                             ? "未发现无线调试端口（可能仍在等待系统网络授权弹窗）"
                             : "未发现无线调试端口";
-                    recordState(app, "mdns_timeout", msg);
-                    appendHistory(app, reason, "mdns_timeout", "prevW=" + prevWifiAdb);
-                    Log.w(TAG, "[" + reason + "] 已开无线调试但未发现 _adb-tls-connect 端口");
-                    return false;
+                    // Some ROMs keep the toggle up while prompting. Do not close
+                    // the listener prematurely, or reopen it to trigger another prompt.
+                    if(turnedWifiAdbOn&&isEnabled(app)&&Settings.Global.getInt(cr,"adb_wifi_enabled",0)==1){
+                        for(int retry=0;retry<3&&freshPort<AdbService.PORT_MIN&&isEnabled(app)
+                                &&AdbService.isWifiConnected(app)&&!Thread.currentThread().isInterrupted()
+                                &&Settings.Global.getInt(cr,"adb_wifi_enabled",0)==1;retry++){
+                            sleepQuiet(500);
+                            freshPort=svc.discoverFreshWirelessPort(3000);
+                        }
+                    }
+                    if(freshPort<AdbService.PORT_MIN){
+                        recordState(app, "mdns_timeout", msg);
+                        appendHistory(app, reason, "mdns_timeout", "prevW=" + prevWifiAdb);
+                        Log.w(TAG, "[" + reason + "] 已开无线调试但未发现 _adb-tls-connect 端口");
+                        return false;
+                    }
                 }
 
                 Log.i(TAG, "[" + reason + "] 发现无线端口 " + freshPort + "，正在下发 tcpip:" + targetPort);
@@ -935,7 +946,6 @@ final class AdbAutoRecover {
                 appendHistory(app,reason,"promote_failed","post_query_failed");
                 return false;
             }
-            if(turnedWifiAdbOn&&!manual)WifiAdbGate.result(app,false);
             if(!job)cancelScheduled(app);
             WATCH_GEN.incrementAndGet();
             lastPromptedAt=0L;
@@ -1062,7 +1072,10 @@ final class AdbAutoRecover {
                     } catch (Throwable ignored) { }
                     if (v == 1) {
                         Log.i(TAG, "[watch] 检测到用户已在系统弹窗允许无线调试，自动续接恢复 tcpip");
-                        recoverBlocking(app, "dialog-allow", true);
+                        if(recoverBlocking(app,"dialog-allow",true))return;
+                        // A new listener may not be advertised yet. Retry the existing
+                        // transport only. Never open wireless debugging from this watcher.
+                        if(WATCH_GEN.get()==gen && isEnabled(app))scheduleProbe(app);
                         return;
                     }
                 }
@@ -1109,7 +1122,6 @@ final class AdbAutoRecover {
             o.put("ok", true);
             o.put("supported", sup);
             o.put("enabled", en);
-            o.put("quiet",WifiAdbGate.quiet(ctx));
             o.put("paired", paired);
             o.put("hasPerm", perm);
             o.put("grantResult",perm?"granted":grantResult);

@@ -11,31 +11,14 @@ import android.provider.Settings;
  */
 final class WifiAdbGate {
     private static final String KEY="wirelessAdbRequestedBoot409";
-    // 0 = normal, 1 = one rejected boot, 2 = passive recovery only.
-    private static final String BACKOFF="wirelessAdbBackoff415";
     private static int reserved=-1;
 
-    // Legacy failures were observed before the WLAN was checked for stability.
-    // Keep existing saved settings but never disable recovery from stale logs.
-    private static int backoff(Context ctx,SharedPreferences sp){
-        return sp.getInt(BACKOFF,0);
-    }
-    static synchronized boolean quiet(Context ctx){
-        try{return backoff(ctx,ctx.getSharedPreferences("app",0))>=2;}
-        catch(RuntimeException ex){return true;}
-    }
-    static synchronized boolean setQuiet(Context ctx,boolean quiet){
-        try{return ctx.getSharedPreferences("app",0).edit().putInt(BACKOFF,quiet?2:0).commit();}
-        catch(RuntimeException ex){return false;}
-    }
-    // Called once per automatic switch write, before appending this attempt
-    // to the legacy log. A manual success says nothing about the next boot.
-    static synchronized void result(Context ctx,boolean rejected){
-        try{
-            SharedPreferences sp=ctx.getSharedPreferences("app",0);
-            int count=backoff(ctx,sp);
-            if(count<2)sp.edit().putInt(BACKOFF,rejected?count+1:0).commit();
-        }catch(RuntimeException ignored){}
+    static void migrate(SharedPreferences sp){
+        boolean stale="quiet".equals(sp.getString("adb_recover_status",""));
+        if(!stale&&!sp.contains("wirelessAdbBackoff415"))return;
+        SharedPreferences.Editor ed=sp.edit().remove("wirelessAdbBackoff415");
+        if(stale)ed.remove("adb_recover_status").remove("adb_recover_msg").remove("adb_recover_at");
+        ed.apply();
     }
 
     private static int boot(Context ctx){
@@ -43,16 +26,18 @@ final class WifiAdbGate {
         catch(RuntimeException e){return -1;}
     }
 
-    static synchronized boolean held(Context ctx){
-        if(quiet(ctx))return true;
+    static boolean persisted(Context ctx){
         int id=boot(ctx);
-        if(id<0||id==reserved)return true;
+        if(id<0)return true;
         try{return ctx.getSharedPreferences("app",0).getInt(KEY,-1)==id;}
         catch(RuntimeException e){return true;}
     }
+    static synchronized boolean held(Context ctx){
+        return reserved==boot(ctx)||persisted(ctx);
+    }
 
     static synchronized boolean claim(Context ctx,boolean manual){
-        if(!manual&&(!AdbAutoRecover.isEnabled(ctx)||quiet(ctx)))return false;
+        if(!manual&&!AdbAutoRecover.isEnabled(ctx))return false;
         int id=boot(ctx);
         if(id<0)return manual;
         if(reserved==id)return manual;
@@ -60,7 +45,7 @@ final class WifiAdbGate {
             SharedPreferences sp=ctx.getSharedPreferences("app",0);
             if(sp.getInt(KEY,-1)==id){reserved=id;return manual;}
             // Persist first so death between the write and the dialog cannot cause a retry.
-            boolean saved=sp.edit().putInt(KEY,id).commit();
+            boolean saved=BootPeer.reserve(ctx,sp,KEY,id,manual);
             if(saved||manual)reserved=id;
             return saved||manual;
         }catch(RuntimeException e){return manual;}

@@ -378,11 +378,10 @@ public class Bridge {
                 if("on".equals(action)||"off".equals(action)){
                     boolean on="on".equals(action);
                     AdbAutoRecover.setEnabled(ctx,on);
-                    if(on&&AdbAutoRecover.hasPairKey(ctx)&&service.isLive())
-                        AdbAutoRecover.ensurePermission(ctx,service);
-                }else if("quiet".equals(action)||"auto".equals(action)){
-                    if(!FOREGROUND||!WifiAdbGate.setQuiet(ctx,"quiet".equals(action)))
-                        return "{\"ok\":false}";
+                    if(on&&AdbAutoRecover.hasPairKey(ctx)){
+                        if(service.isLive())AdbAutoRecover.ensurePermission(ctx,service);
+                        else AdbAutoRecover.scheduleProbe(ctx);
+                    }
                 }
                 return AdbAutoRecover.health(ctx,service,"check".equals(action)).toString();
             }
@@ -396,7 +395,7 @@ public class Bridge {
                 android.content.Context c=web.getContext();
                 JSONObject o=AdbAutoRecover.health(c,service,false);
                 JSONObject safe=new JSONObject();
-                for(String key:new String[]{"edition","version","sdk","dev","enabled","quiet","paired","hasPerm","connected","wifiConnected","wireless","ready","phase","status","grantResult","grantExit","usbDebug"}){
+                for(String key:new String[]{"edition","version","sdk","dev","enabled","paired","hasPerm","connected","wifiConnected","wireless","ready","phase","status","grantResult","grantExit","usbDebug"}){
                     Object val=o.opt(key);
                     if(val instanceof Boolean||val instanceof Number||
                             val instanceof String&&val.toString().matches("[a-zA-Z0-9_.-]{0,40}"))safe.put(key,val);
