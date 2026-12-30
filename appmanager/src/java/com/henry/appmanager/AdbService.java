@@ -1102,84 +1102,9 @@ public class AdbService {
         return tlsMode;
     }
 
-    /**
-     * 临时还原已归档应用（用于「建标」创建的桌面快捷方式）：
-     *   - 单次 shell 探测禁用 / 未安装 / 暂停三种状态，兼容复合状态逐层解除；
-     *   - 系统应用通过 L2 uninstall / L3 Binder 卸载归档 → cmd package install-existing，
-     *     按记录返回 "binder" 或 "uninstall"（L3 退台直达 Binder，省掉必败的 L2 尝试）；
-     *   - 已通过 disable-user 归档 → pm enable，返回 "disable"；
-     *   - 通过 cmd package suspend --user 0 暂停归档 → cmd package unsuspend，返回 "suspend"；
-     *   - 本身已处于启用状态 → 返回 "already_active"；
-     *   - 调试通道未连接或执行失败 → 返回 null。
-     */
     String wakeTempArchived(String pkg) {
-        if (pkg == null || pkg.isEmpty() || !pkg.matches("[a-zA-Z0-9._]+")) return null;
-        if (!"ok".equals(state())) return null;
-        try {
-            String probe = sh("pm list packages -d --user 0 " + pkg
-                    + " ; echo ===ACTIVE=== ; pm list packages --user 0 " + pkg
-                    + " ; echo ===USER0=== ; dumpsys package " + pkg + " | grep 'User 0:'");
-            boolean isDisabled = false;
-            boolean isActive = false;
-            boolean isSuspended = false;
-            int section = 0; // 0=disabled, 1=active, 2=user0
-            String want = "package:" + pkg;
-            if (probe != null) {
-                for (String raw : probe.split("\n")) {
-                    String line = raw.trim();
-                    if ("===ACTIVE===".equals(line)) { section = 1; continue; }
-                    if ("===USER0===".equals(line)) { section = 2; continue; }
-                    if (section == 0 && want.equals(line)) {
-                        isDisabled = true;
-                    } else if (section == 1 && want.equals(line)) {
-                        isActive = true;
-                    } else if (section == 2 && line.contains("User 0:") && line.contains("suspended=true")) {
-                        isSuspended = true;
-                    }
-                }
-            }
-            if (isActive && !isDisabled && !isSuspended) {
-                if(!finishArchiveRestore(pkg))return null;
-                return "already_active";
-            }
-
-            String primaryMode = null;
-            if (!isActive) {
-                String r = sh("cmd package install-existing " + pkg).toLowerCase(java.util.Locale.ROOT);
-                if (!r.contains("installed for user") && !r.contains("success")) {
-                    // Android 7.x（API 24–25）尚未把 install-existing 迁入 cmd package，回退 pm install-existing
-                    r = sh("pm install-existing " + pkg).toLowerCase(java.util.Locale.ROOT);
-                }
-                if (!r.contains("installed for user") && !r.contains("success")) {
-                    return null;
-                }
-                if(!finishArchiveRestore(pkg))return null;
-                String tier = getArchiveTier(pkg);
-                primaryMode = ArchiveShortcut.MODE_BINDER.equals(tier)
-                        ? ArchiveShortcut.MODE_BINDER : ArchiveShortcut.MODE_UNINSTALL;
-                // install-existing 后复查是否仍残留禁用或暂停态（复合状态兜底）
-                if (!isDisabled && isPkgDisabledForUser0(pkg)) isDisabled = true;
-                if (!isSuspended && isPkgSuspendedForUser0(pkg)) isSuspended = true;
-            }
-            if (isDisabled) {
-                String r = sh("pm enable " + pkg).toLowerCase(java.util.Locale.ROOT);
-                if (!r.contains("enabled") && !r.contains("success")) {
-                    return null;
-                }
-                if (primaryMode == null) primaryMode = ArchiveShortcut.MODE_DISABLE;
-            }
-            if (isSuspended) {
-                String r = sh("cmd package unsuspend --user 0 " + pkg).toLowerCase(java.util.Locale.ROOT);
-                if (!r.contains("new suspended state: false") && isPkgSuspendedForUser0(pkg)) {
-                    return null;
-                }
-                if (primaryMode == null) primaryMode = ArchiveShortcut.MODE_SUSPEND;
-            }
-            return primaryMode != null ? primaryMode : "already_active";
-        } catch (Throwable t) {
-            Log.w(TAG, "临时还原失败 " + pkg + ": " + t);
-            return null;
-        }
+        if (!"ok".equals(state()))return null;
+        return restoreOne(pkg,null,true);
     }
 
     /** 按原归档方式重新归档（供退台自动归档调用，自动支持 L1→L2→L3→L4 跨系统升级）。 */
@@ -2314,9 +2239,7 @@ public class AdbService {
      * 被 disable-user 归档的应用（数据保留）。
      *
      * 说明：`pm list packages -d` 也会列出系统出厂就禁用的应用（如 devicelockcontroller）。
-     * 曾尝试用 `dumpsys package <pkg> | grep -m1 'enabled=3'` 精确区分，但 grep -m1
-     * 提前退出会让上游 dumpsys 收到 SIGPIPE 并卡死（实测挂住整条链路），
-     * 故放弃该方案，接受这一处误报 —— 代价仅为列表里多显示一个系统组件。
+     * 列表再核对当前用户的 enabled setting，不能把所有停用项当成用户归档。
      */
     private Set<String> getDisabled() throws Exception {
         // 必须复用带结束标记校验的 pkgs()，不能再直接 shR 裸命令。
@@ -2412,11 +2335,14 @@ public class AdbService {
      * 若本机读取异常，或发现本应用记录的 L4 暂停包在本机读不到但 shell 实际为 suspended=true
      * （部分 ROM 对普通进程隐藏 FLAG_SUSPENDED），自动切换到 shell 权威读取并自愈。
      */
-    private Set<String> getSuspended() {
+    private Set<String> getSuspended(int expected) {
+        return getSuspended(expected,null);
+    }
+    private Set<String> getSuspended(int expected,Set<String> disabled) {
         if (localSuspendUnreliable) {
             return getSuspendedShell();
         }
-        Set<String> local = getSuspendedLocal();
+        Set<String> local = getSuspendedLocal(expected,disabled);
         if (local == null) {
             return getSuspendedShell();
         }
@@ -2440,16 +2366,19 @@ public class AdbService {
         return local;
     }
 
-    private Set<String> getSuspendedLocal() {
+    private Set<String> getSuspendedLocal(int expected,Set<String> disabled) {
         if (appCtx == null) return null;
         try {
             android.content.pm.PackageManager pm = appCtx.getPackageManager();
             if (pm == null) return null;
             List<android.content.pm.ApplicationInfo> list = pm.getInstalledApplications(
                     android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS);
+            // A filtered PackageManager view cannot rule out third-party suspensions.
+            if(list==null||list.size()<expected)return null;
             Set<String> out = new HashSet<String>();
             if (list != null) {
                 for (android.content.pm.ApplicationInfo ai : list) {
+                    if(disabled!=null&&ai!=null&&!ai.enabled)disabled.add(ai.packageName);
                     if (ai != null && ai.packageName != null
                             && (ai.flags & android.content.pm.ApplicationInfo.FLAG_SUSPENDED) != 0) {
                         out.add(ai.packageName);
@@ -2482,47 +2411,6 @@ public class AdbService {
             Log.w(TAG, "shell 读取暂停应用失败: " + t);
         }
         return out;
-    }
-
-    /** 精确复核单个包在 user 0 是否仍处于已安装状态（精确行匹配，避免子串误伤）。 */
-    private boolean isPkgInstalledForUser0(String pkg) {
-        try {
-            String out = shR("pm list packages --user 0 " + pkg);
-            if (out != null) {
-                String want = "package:" + pkg;
-                for (String raw : out.split("\n")) {
-                    if (want.equals(raw.trim())) return true;
-                }
-                return false;
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "复核包安装状态失败 " + pkg + ": " + t);
-        }
-        return true;
-    }
-
-    /** 复核单个包在 user 0 是否已禁用（优先本机 PackageManager，极快；失败退回 pm list -d）。 */
-    private boolean isPkgDisabledForUser0(String pkg) {
-        if (appCtx != null) {
-            try {
-                int st = appCtx.getPackageManager().getApplicationEnabledSetting(pkg);
-                if (st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                        || st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
-                        || st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
-                    return true;
-                }
-            } catch (Throwable ignored) { }
-        }
-        try {
-            String out = shR("pm list packages -d --user 0 " + pkg);
-            if (out != null) {
-                String want = "package:" + pkg;
-                for (String raw : out.split("\n")) {
-                    if (want.equals(raw.trim())) return true;
-                }
-            }
-        } catch (Throwable ignored) { }
-        return false;
     }
 
     /** 精确复核单个包在 user 0 是否处于 suspended=true（shell 权威判定，不依赖本地 PM 缓存）。 */
@@ -3109,14 +2997,15 @@ public class AdbService {
             }else{
             // 归档包含三种状态：disable-user、uninstall/Binder 卸载当前用户、suspend 暂停归档；
             // 通过桌面快捷方式临时唤醒的应用仍保持归档计数与标志。
-            Set<String> archived = new HashSet<String>(getDisabled());
+            Set<String> archived = new HashSet<String>();
+            for(String p:getDisabled())if(disabledMode(p)==3)archived.add(p);
             Set<String> active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
             Set<String> all = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-u", "--user", "0");
             if (all.isEmpty()) all = active;
             for (String p : all) {
                 if (!active.contains(p)) archived.add(p);
             }
-            archived.addAll(getSuspended());
+            archived.addAll(getSuspended(active.size()));
             archived.addAll(ArchiveShortcut.tempAwakePackages(appCtx));
             o.put("archived", archived.size());
             o.put("restricted",policy().index().found.size());
@@ -4475,8 +4364,8 @@ public class AdbService {
         final java.util.concurrent.FutureTask<Meter> pending=beginMeter();
 
         List<Set<String>> group=packageGroups();
-        Set<String> active=group.get(0),all=group.get(1),system=group.get(2),disabled=group.get(3);
-        Set<String> suspended = getSuspended();
+        Set<String> active=group.get(0),all=group.get(1),system=group.get(2),disabled=new HashSet<>(group.get(3));
+        Set<String> suspended = getSuspended(active.size(),disabled);
         long pkgMs = android.os.SystemClock.elapsedRealtime();
         long r0 = android.os.SystemClock.elapsedRealtime();
         RestrictionPolicy.Index policies=policy().index();
@@ -4506,6 +4395,7 @@ public class AdbService {
         String selfPkg = appCtx == null ? null : appCtx.getPackageName();
 
         Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
+        int disabledOnly=0,conflicts=0;
         PkgSafety.ensureLoaded(appCtx);
         long rulesAt=clock();
 
@@ -4524,10 +4414,10 @@ public class AdbService {
                 // 以及 suspend --user 0 暂停归档（可 unsuspend 恢复，数据保留）；
                 // 通过桌面快捷方式临时唤醒的应用仍保持归档标志。
                 boolean isSuspended = suspended.contains(pkg);
-                boolean isFrozen = disabled.contains(pkg) || !active.contains(pkg)
-                        || isSuspended || tempAwake.contains(pkg);
-                a.put("frozen", isFrozen);
-                if (isSuspended) a.put("suspended", true);
+                int mode=disabled.contains(pkg)?disabledMode(pkg):0;
+                boolean isFrozen=archiveFlags(a,!active.contains(pkg),isSuspended,mode,tempAwake.contains(pkg));
+                if(mode==-2)conflicts++;
+                if(a.has("disabledOnly"))disabledOnly++;
                 a.put("system", system.contains(pkg));
                 if(restrictionHints.containsKey(pkg))a.put("restrictionGuard",restrictionHints.get(pkg));
                 if(restrictionHints.containsKey(pkg)&&RestrictionPolicy.packageCandidate(pkg))
@@ -4575,7 +4465,7 @@ public class AdbService {
         int frozen = 0, restrictedCount = 0;
         for (JSONObject a : apps) {
             arr.put(a);
-            if (a.optBoolean("frozen")) frozen++;
+            if (a.optBoolean("frozen")&&!a.has("disabledOnly")) frozen++;
             if (a.optBoolean("restricted")) restrictedCount++;
         }
 
@@ -4624,7 +4514,9 @@ public class AdbService {
         String timing="base ready id="+id+" apps="+apps.size()+" ms="+first+" wait="+waitMs+
             " packages="+(pkgMs-startMs)+" policy="+(r1-r0)+" metadata="+(mappedAt-r1)+
             " rules="+(rulesAt-mappedAt)+" rows="+(first+startMs-rulesAt)+
-            " hits="+namePlan.hits+" missing="+namePlan.pending()+" archived="+uninstalledSys.size()+
+            " hits="+namePlan.hits+" missing="+namePlan.pending()+" missingLabels="+uninstalledSys.size()+
+            " archived="+frozen+" disabledOnly="+disabledOnly+" disabledRaw="+group.get(3).size()+
+            " activeOverride="+conflicts+" suspended="+suspended.size()+" temp="+tempAwake.size()+
             " pmRows="+verCache.size()+" launcherRows="+(shortcutableSet==null?0:shortcutableSet.size());
         opDiag(timing);Log.i(TAG,timing);
         return out.toString();
@@ -4687,7 +4579,7 @@ public class AdbService {
         try {
             Set<String> disabledNow = getDisabled();
             Set<String> activeNow = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
-            Set<String> suspendedNow = getSuspended();
+            Set<String> suspendedNow = getSuspended(activeNow.size());
             for (String p : items) {
                 boolean isDisabled = disabledNow != null && disabledNow.contains(p);
                 boolean isActive = activeNow != null && activeNow.contains(p);
@@ -4756,26 +4648,6 @@ public class AdbService {
             return out.toString();
         }
 
-        // Restore uses bulk snapshots. Archive always verifies the live package before each tier.
-        Set<String> active = null, disabled = null, suspended = null;
-        if ("unfreeze".equals(action)) {
-            try {
-                active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
-            } catch (Exception e) {
-                Log.w(TAG, "读取已安装列表失败，将逐包复核: " + e);
-            }
-            try {
-                disabled = getDisabled();
-            } catch (Exception e) {
-                Log.w(TAG, "读取已禁用列表失败，将逐包复核: " + e);
-            }
-            try {
-                suspended = getSuspended();
-            } catch (Exception e) {
-                Log.w(TAG, "读取已暂停列表失败，将逐包复核: " + e);
-            }
-        }
-
         Map<String, Boolean> verdicts = new java.util.LinkedHashMap<String, Boolean>();
         if (("freeze".equals(action) || "unfreeze".equals(action)) && !items.isEmpty()) {
             Log.i(TAG, "归档批量 action=" + action + " n=" + items.size());
@@ -4787,7 +4659,7 @@ public class AdbService {
                 JSONObject r=packageOnly.contains(p)?policy().manualPackage(p):policy().change(p,"unrestrict".equals(action),resetAllowed.contains(p));
                 done=r.optBoolean("ok");
                 try{results.put(p,r);}catch(Exception ignored){}
-            } else done = doOne(p, action, active, disabled, suspended);
+            } else done = doOne(p, action, results);
             verdicts.put(p, Boolean.valueOf(done));
             if (done) {
                 ok++;
@@ -4848,6 +4720,7 @@ public class AdbService {
         String c1 = "pm disable-user --user 0 " + p;
         ShellDiag d1 = shDiag(c1, 30000, false);
         boolean ok1=archiveListed(p,"-d");
+        if(ok1 && logSteps)logEnabledMode("freeze",p);
         if(!ok1&&!archiveListed(p,"-e"))throw new IOException("Indeterminate disable result");
         if (logSteps) logArchiveCmd("freeze", p, "disable-user", c1, d1, ok1);
         if (ok1) {
@@ -4922,97 +4795,184 @@ public class AdbService {
         return ok4;
     }
 
-    private boolean doOne(String p, String action, Set<String> active, Set<String> disabled,
-                          Set<String> suspended) {
-        try {
-            if ("freeze".equals(action)) {
-                return freezeOne(p,null,true);
-            }
-            if ("unfreeze".equals(action)) {
-                // 用户显式点「还原」：无论是否处于临时唤醒窗口，都清掉临时唤醒记录与倒计时
-                ArchiveShortcut.clearTempAwake(appCtx, p);
-                // 注意：对「已卸载当前用户」的应用，pm enable 会返回
-                // "new state: enabled" 却并不真正恢复 —— 必须按状态选命令；
-                // 若批前快照偶发失败为 null，逐包走权威探针，绝不误判成 already-active；
-                // 同时兼容复合状态（如既禁用又暂停），逐项还原。
-                boolean wasDisabled = disabled != null ? disabled.contains(p) : isPkgDisabledForUser0(p);
-                boolean wasUninstalled = active != null ? !active.contains(p) : !isPkgInstalledForUser0(p);
-                boolean wasSuspended = suspended != null ? suspended.contains(p) : isPkgSuspendedForUser0(p);
-                if (!wasDisabled && !wasUninstalled && !wasSuspended) {
-                    // 兜底复核单包权威状态，防止批前缓存滞后或本机 PM 未暴露 FLAG_SUSPENDED
-                    wasUninstalled = !isPkgInstalledForUser0(p);
-                    if (!wasUninstalled) {
-                        wasDisabled = isPkgDisabledForUser0(p);
-                        wasSuspended = isPkgSuspendedForUser0(p);
-                    }
-                }
-                if (!wasDisabled && !wasUninstalled && !wasSuspended) {
-                    if(!finishArchiveRestore(p))return false;
-                    clearArchiveTier(p);
-                    logArchiveResult("unfreeze", p, true, "already-active");
-                    return true;
-                }
-                boolean allOk = true;
-                StringBuilder path = new StringBuilder();
-                if (wasUninstalled) {
-                    String cmd = "cmd package install-existing " + p;
-                    ShellDiag d = shDiag(cmd, 30000, false);
-                    String r = d.combined.toLowerCase(java.util.Locale.ROOT);
-                    boolean ok = (d.exitCode <= 0) && !hasPmError(r)
-                            && (r.contains("installed for user") || r.contains("success"));
-                    if (!ok && android.os.Build.VERSION.SDK_INT < 26) {
-                        // Android 7.x 回退 pm install-existing
-                        String cmdFb = "pm install-existing " + p;
-                        ShellDiag dFb = shDiag(cmdFb, 30000, false);
-                        String rFb = dFb.combined.toLowerCase(java.util.Locale.ROOT);
-                        ok = (dFb.exitCode <= 0) && !hasPmError(rFb)
-                                && (rFb.contains("installed for user") || rFb.contains("success"));
-                        cmd = cmdFb;
-                        d = dFb;
-                    }
-                    logArchiveCmd("unfreeze", p, "install-existing", cmd, d, ok);
-                    allOk = allOk && ok;
-                    path.append(ok ? "install-existing" : "install-existing-failed");
-                    // install-existing 成功后复查是否仍残留禁用/暂停态
-                    if (ok) {
-                        if (!wasDisabled && isPkgDisabledForUser0(p)) wasDisabled = true;
-                        if (!wasSuspended && isPkgSuspendedForUser0(p)) wasSuspended = true;
-                    }
-                }
-                if (wasDisabled) {
-                    String cmd = "pm enable " + p;
-                    ShellDiag d = shDiag(cmd, 30000, false);
-                    String r = d.combined.toLowerCase(java.util.Locale.ROOT);
-                    boolean ok = (d.exitCode <= 0) && !hasPmError(r)
-                            && (r.contains("enabled") || r.contains("success"));
-                    logArchiveCmd("unfreeze", p, "enable", cmd, d, ok);
-                    allOk = allOk && ok;
-                    if (path.length() > 0) path.append('+');
-                    path.append(ok ? "pm-enable" : "pm-enable-failed");
-                }
-                if (wasSuspended) {
-                    String cmd = "cmd package unsuspend --user 0 " + p;
-                    ShellDiag d = shDiag(cmd, 30000, false);
-                    String r = d.combined.toLowerCase(java.util.Locale.ROOT);
-                    boolean ok = (d.exitCode <= 0) && !hasPmError(r)
-                            && r.contains("new suspended state: false");
-                    if (!ok && !hasPmError(r)) ok = !isPkgSuspendedForUser0(p);
-                    logArchiveCmd("unfreeze", p, "unsuspend-user0", cmd, d, ok);
-                    allOk = allOk && ok;
-                    if (path.length() > 0) path.append('+');
-                    path.append(ok ? "unsuspend-user0" : "unsuspend-user0-failed");
-                }
-                if(allOk && wasUninstalled && !isPkgInstalledForUser0(p))allOk=false;
-                if(allOk)allOk=finishArchiveRestore(p);
-                if (allOk) clearArchiveTier(p);
-                logArchiveResult("unfreeze", p, allOk, path.toString());
-                return allOk;
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "操作失败 " + p + ": " + e);
-        }
-        return false;
+    // A package can be disabled by another edition or by the system. The
+    // selected channel must authorize the operation. Never retry a write as root.
+    private void logEnabledMode(String action,String pkg){
+        int mode=-1;
+        try{
+            mode=appCtx.getPackageManager().getApplicationEnabledSetting(pkg);
+        }catch(Exception ignored){}
+        opDiag("archive state action="+action+" pkg="+pkg+" mode="+mode+" channel="+currentChannelName());
     }
+
+    // -d includes manifest defaults, automatic disable and disabled-until-used.
+    // Only discard an older -d row if both live owner reads confirm enabled.
+    private int disabledMode(String p){
+        try{
+            if(android.os.Process.myUid()/100000!=0)return -1;
+            android.content.pm.PackageManager pm=appCtx.getPackageManager();
+            int mode=pm.getApplicationEnabledSetting(p);
+            if(mode==0||mode==1)return pm.getApplicationInfo(p,0).enabled?-2:-1;
+            return mode;
+        }catch(Exception ignored){return -1;}
+    }
+
+    private static boolean archiveFlags(JSONObject row,boolean missing,boolean suspended,int mode,boolean temp)throws Exception{
+        boolean disabled=mode==-1||mode>=2;
+        boolean frozen=missing||suspended||disabled||temp;
+        row.put("frozen",frozen);
+        if(suspended)row.put("suspended",true);
+        else if(!missing&&disabled&&mode!=3)row.put("disabledOnly",mode==4?4:2);
+        else if(!missing&&!disabled&&temp)row.put("awake",true);
+        return frozen;
+    }
+
+    // No transport, global stats or inventory scan for ordinary change broadcasts.
+    String changedArchiveRows(String[] names){
+        if(localSuspendUnreliable||android.os.Process.myUid()/100000!=0)return "null";
+        try{
+            android.content.pm.PackageManager pm=appCtx.getPackageManager();
+            Set<String> awake=ArchiveShortcut.tempAwakePackages(appCtx);
+            JSONArray rows=new JSONArray();
+            for(String p:names){
+                android.content.pm.ApplicationInfo info=pm.getApplicationInfo(p,0);
+                JSONObject row=new JSONObject().put("pkg",p);
+                archiveFlags(row,false,(info.flags&android.content.pm.ApplicationInfo.FLAG_SUSPENDED)!=0,
+                        info.enabled?0:disabledMode(p),awake.contains(p));
+                rows.put(row);
+            }
+            Log.d(TAG,"archive delta rows="+rows.length());
+            return rows.toString();
+        }catch(Exception unavailable){return "null";}
+    }
+
+    private RestoreState ownerState(String pkg)throws Exception{
+        String raw=archiveRead("dumpsys package "+pkg+
+                " | grep -E '^[[:space:]]*(Package \\[|User [0-9]+:|suspendingPackage=)'");
+        return RestoreState.parse(pkg,raw);
+    }
+
+    private String restoreChannel()throws IOException{
+        if(appCtx==null || android.os.Process.myUid()/100000!=0)throw new IOException("owner only");
+        String requested=appCtx.getSharedPreferences("app",0).getString("execChannel","adb");
+        String route=currentChannelName();
+        if("shizuku".equals(requested)!= "shizuku".equals(route) ||
+           "root".equals(requested)!= "root".equals(route))throw new IOException("channel unavailable");
+        return route;
+    }
+
+    private ShellDiag restoreCommand(String route,String cmd)throws Exception{
+        if(!route.equals(restoreChannel()))throw new IOException("channel changed");
+        return shDiag(cmd,30000,false);
+    }
+
+    private void enableForOwner(String pkg,String route)throws Exception{
+        if(!route.equals(restoreChannel()))throw new IOException("channel changed");
+        String via="shizuku-binder";
+        String result="shizuku".equals(route)?ShizukuShell.restoreEnabled(pkg):BinderRestore.UNAVAILABLE;
+        String apk=resolveSelfApkPath();
+        if(BinderRestore.UNAVAILABLE.equals(result) && apk!=null && !"root".equals(route)){
+            via="local-binder";
+            String cmd="CLASSPATH='"+apk+"' /system/bin/app_process /system/bin "
+                    +BinderRestore.class.getName()+" "+pkg;
+            String raw=restoreCommand(route,cmd).combined.trim();
+            result=BinderRestore.UNKNOWN;
+            for(String line:raw.split("\n")){
+                String value=line.trim();
+                if(value.startsWith("MR_"))result=value;
+            }
+        }
+        // CLI compatibility only if no Binder setter was called. A denial or timeout
+        // must not cause a second write, another channel or a permission request.
+        if(BinderRestore.UNAVAILABLE.equals(result)){
+            via="pm";
+            String cmd="pm enable --user 0 "+pkg;
+            ShellDiag d=restoreCommand(route,cmd);
+            result=hasPmError(d.combined.toLowerCase(java.util.Locale.ROOT))?"pm-error":"pm-returned";
+        }
+        String line="restore pkg="+pkg+" via="+via+" "+logClip(result,100);
+        opDiag(line);Log.i(TAG,line);
+    }
+
+    private void restoreStep(String p,String route,String step,String cmd)throws Exception{
+        ShellDiag d=restoreCommand(route,cmd);
+        opDiag("restore pkg="+p+" step="+step+" channel="+route+" rc="+d.exitCode);
+    }
+
+    private String blockedRestore(String p,String why,JSONObject results)throws Exception{
+        if(results!=null)results.put(p,new JSONObject().put("openSettings",true).put("reason",why));
+        logArchiveResult("unfreeze",p,false,why);
+        return null;
+    }
+
+    // Both editions read fresh state even when no local archive journal exists.
+    // A shortcut may only undo a state it can put back on leaving the app.
+    private synchronized String restoreOne(String p,JSONObject results,boolean temporary){
+        if(!RestrictionPolicy.packageCandidate(p))return null;
+        String step="probe";
+        try{
+            String route=restoreChannel();
+            RestoreState s=ownerState(p);
+            opDiag("restore pkg="+p+" channel="+route+" user=0 "+s);
+            if(s.otherSuspender)return blockedRestore(p,"manager",results);
+            if(temporary && (s.hidden || s.mode==2 || s.mode==4 ||
+                    (s.suspended && (!s.installed||s.mode>=2))))return null;
+            if(!temporary)ArchiveShortcut.clearTempAwake(appCtx,p);
+            String mode="already_active";
+            if(!s.installed){
+                // A hidden app is installed. Never issue install-existing for a disabled,
+                // hidden, absent or unrelated work-profile app.
+                if(s.hidden||!archiveListed(p,"-u -s"))return blockedRestore(p,"missing",results);
+                step="install-existing";
+                String command=android.os.Build.VERSION.SDK_INT>=26?"cmd package install-existing --user 0 ":"pm install-existing ";
+                restoreStep(p,route,step,command+p);
+                s=ownerState(p);
+                if(!s.installed)return blockedRestore(p,step,results);
+                mode=ArchiveShortcut.MODE_BINDER.equals(getArchiveTier(p))
+                    ?ArchiveShortcut.MODE_BINDER:ArchiveShortcut.MODE_UNINSTALL;
+            }
+            if(s.hidden){
+                if(temporary)return null;
+                step="hidden";
+                restoreStep(p,route,step,"pm unhide --user 0 "+p);
+                s=ownerState(p);
+                if(!s.installed||s.hidden)return blockedRestore(p,step,results);
+                mode="unhide";
+            }
+            if(s.otherSuspender)return blockedRestore(p,"manager",results);
+            if(s.mode>=2 || (s.mode==0 && archiveListed(p,"-d"))){
+                step="enable";
+                enableForOwner(p,route);
+                s=ownerState(p);
+                if(s.mode>=2||!s.installed||s.hidden)return blockedRestore(p,step,results);
+                if("already_active".equals(mode))mode=ArchiveShortcut.MODE_DISABLE;
+            }
+            if(s.suspended){
+                if(s.otherSuspender)return blockedRestore(p,"manager",results);
+                step="suspended";
+                restoreStep(p,route,step,"cmd package unsuspend --user 0 "+p);
+                s=ownerState(p);
+                if("already_active".equals(mode))mode=ArchiveShortcut.MODE_SUSPEND;
+            }
+            step="verify";
+            if(!s.available()||!archiveListed(p,"-e"))return blockedRestore(p,s.suspended?"suspended":step,results);
+            if(!finishArchiveRestore(p))return blockedRestore(p,"baseline",results);
+            if(!temporary)clearArchiveTier(p);
+            logArchiveResult("unfreeze",p,true,mode);
+            return mode;
+        }catch(Exception problem){
+            logArchiveResult("unfreeze",p,false,step+"-unknown-"+problem.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private boolean doOne(String p,String action,JSONObject results){
+        if("unfreeze".equals(action))return restoreOne(p,results,false)!=null;
+        try{return "freeze".equals(action)&&freezeOne(p,null,true);}
+        catch(Exception error){Log.w(TAG,"archive failed "+p,error);return false;}
+    }
+
+
 
     /**
      * 某个应用的进程明细：PID / 子进程名 / 累计 CPU 时间 / 内存 / 优先级。

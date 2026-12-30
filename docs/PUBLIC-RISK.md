@@ -8,14 +8,14 @@ Search by Android package name before restricting or archiving an app. Search ru
 
 ## 下载 | Downloads
 
-2026-12-14 数据快照，共 105,096 个包名。下表中的 GitHub 链接固定到 7.2.5 发布时的文件。
+2026-12-14 数据快照，共 105,096 个包名。下表中的 GitHub 链接固定到 7.2.6 发布时的文件。
 
 | 文件 | 用途 | GitHub |
 |---|---|---|
-| HTML | 离线查询。保存后用浏览器打开 | [Offline search](https://github.com/henry-97/MineApp/releases/download/v7.2.5/MineApp-Public-Risk-20261214.html) |
-| Excel | 通过表头按档位、来源和包名筛选 | [Excel workbook](https://github.com/henry-97/MineApp/releases/download/v7.2.5/MineApp-Public-Risk-20261214.xlsx) |
-| JSON.gz | 二次开发用 UTF-8 原始词典，保留中英文说明 | [Gzip data](https://github.com/henry-97/MineApp/releases/download/v7.2.5/pkg-safety-v2.json.gz) |
-| JSON | 校验值、来源、档位数量和客户端版本要求 | [Metadata](https://github.com/henry-97/MineApp/releases/download/v7.2.5/pkg-safety-meta-v2.json) |
+| HTML | 离线查询。保存后用浏览器打开 | [Offline search](https://github.com/henry-97/MineApp/releases/download/v7.2.6/MineApp-Public-Risk-20261214.html) |
+| Excel | 通过表头按档位、来源和包名筛选 | [Excel workbook](https://github.com/henry-97/MineApp/releases/download/v7.2.6/MineApp-Public-Risk-20261214.xlsx) |
+| JSON.gz | 二次开发用 UTF-8 原始词典，保留中英文说明 | [Gzip data](https://github.com/henry-97/MineApp/releases/download/v7.2.6/pkg-safety-v2.json.gz) |
+| JSON | 校验值、来源、档位数量和客户端版本要求 | [Metadata](https://github.com/henry-97/MineApp/releases/download/v7.2.6/pkg-safety-meta-v2.json) |
 
 [官网原始词典](https://www.mineapp.download/rules/pkg-safety-v2.json.gz)与[官网元数据](https://www.mineapp.download/rules/pkg-safety-meta-v2.json)随发布更新。请配对下载。对压缩文件本身计算 SHA-256，核对元数据中的 `sha256` 后再解压。
 

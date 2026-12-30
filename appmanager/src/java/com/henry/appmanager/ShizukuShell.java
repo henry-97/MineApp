@@ -109,6 +109,21 @@ final class ShizukuShell {
         return enabled && usable();
     }
 
+    static String restoreEnabled(String pkg) {
+        if(!enabled || !granted())return BinderRestore.DENIED;
+        final int uid;
+        final android.os.IBinder wrapped;
+        try {
+            uid=rikka.shizuku.Shizuku.getUid();
+            android.os.IBinder pm=rikka.shizuku.SystemServiceHelper.getSystemService("package");
+            if(pm==null)return BinderRestore.UNAVAILABLE;
+            wrapped=new rikka.shizuku.ShizukuBinderWrapper(pm);
+        } catch(Throwable unavailable) {
+            return BinderRestore.UNAVAILABLE;
+        }
+        return BinderRestore.enable(pkg,wrapped,uid);
+    }
+
     /**
      * 真实性探针：授权登记 \(\ne\) 真能执行。
      *

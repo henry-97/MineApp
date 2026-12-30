@@ -1196,12 +1196,13 @@ var sortMode = (function(){
   return (s === 'mem' || s === 'idle' || s === 'power' || s === 'cpu' || s === 'wake') ? s : 'default';
 })();
 var grpOpen = (function(){
-  var f = false, r = false;
+  var f = false, r = false, d=false;
   try {
     f = localStorage.getItem('grpOpen_frozen') === '1';
     r = localStorage.getItem('grpOpen_restricted') === '1';
+    d = localStorage.getItem('grpOpen_disabled') === '1';
   } catch (e) {}
-  return { frozen: f, restricted: r };
+  return { frozen: f, restricted: r, disabled:d };
 })();
 var hasPss = false;
 var memTotal = 0;
@@ -2826,7 +2827,7 @@ function collectBackupLists(){
     if (!a || !a.pkg || seen.has(a.pkg)) continue;
     if(a.pkg==='com.henry.appmanager'||a.pkg==='com.henry.appmanager.multi'||!/^[A-Za-z0-9._]{2,160}$/.test(a.pkg))continue;
     seen.add(a.pkg);
-    if (a.frozen){
+    if (a.frozen&&!a.disabledOnly){
       archived.push(a.pkg);
       if (a.label) labels[a.pkg] = a.label;
     }
@@ -4478,8 +4479,46 @@ function canUndoPolicy(a){
 function openPolicySettings(pkg){
   if(!HAS_BRIDGE)return;
   return fetch('/api/policysettings',{method:'POST',body:JSON.stringify({pkg:pkg})})
-    .then(function(r){return r.json();}).then(function(d){if(!d||!d.ok)throw Error('settings');})
-    .catch(function(){toast(policyText('请在系统设置中打开该应用详情','Open app info in Android settings'),3000);});
+    .then(function(r){return r.json();}).then(function(d){if(!d||!d.ok)throw Error('settings');return true;})
+    .catch(function(){toast(policyText('请在系统设置中打开该应用详情','Open app info in Android settings'),3000);return false;});
+}
+var restoreReturn=false,restoreCheck=0;
+function restoreHelp(d){
+  var blocked=d.fail.filter(function(p){return d.results&&d.results[p]&&d.results[p].openSettings;});
+  if(!blocked.length)return;
+  var tx=policyText;
+  showAlert(tx('部分应用未还原','Restore incomplete'),
+    tx('可在应用详情中查看能否启用。若由其他工具或管理员控制，请由原工具或管理员解除。返回后自动刷新。',
+       'Check app settings for Enable. If another tool or administrator controls the app, ask them to release it. The list refreshes on return.'));
+  var panel=document.createElement('div');
+  panel.className='choice-btns';panel.id='restoreHelp';
+  blocked.forEach(function(pkg){
+    var b=document.createElement('button');
+    b.className='choice-btn';b.dataset.pkg=pkg;b.style.wordBreak='break-word';
+    var why=d.results[pkg].reason;
+    var label={hidden:tx('仍隐藏','Hidden'),manager:tx('其他管理方暂停','Managed suspension'),
+      suspended:tx('仍暂停','Suspended'),enable:tx('仍停用','Disabled'),
+      missing:tx('未找到可还原的系统包','No system copy'),baseline:tx('原设置未恢复','Original settings pending')};
+    b.textContent=appLabelOf(pkg)+' · '+(label[why]||tx('未确认','Unconfirmed'))+' · '+tx('设置','Settings');
+    b.onclick=function(){
+      restoreReturn=true;
+      openPolicySettings(pkg).then(function(ok){if(!ok)restoreReturn=false;});
+    };
+    panel.appendChild(b);
+  });
+  document.getElementById('alertBody').appendChild(panel);
+}
+function checkRestoreHelp(d,rev){
+  if(!restoreCheck||rev<restoreCheck||!d.adb_ok||d.cached)return;
+  restoreCheck=0;
+  var panel=document.getElementById('restoreHelp');
+  if(!panel||!document.getElementById('alert').classList.contains('show'))return;
+  var restored=new Set(d.apps.filter(function(a){return a.frozen===false&&!a.suspended;}).map(function(a){return a.pkg;}));
+  Array.prototype.slice.call(panel.children).forEach(function(b){
+    if(restored.has(b.dataset.pkg)){keep.delete(b.dataset.pkg);panel.removeChild(b);}
+  });
+  saveKeep();
+  if(!panel.children.length)document.getElementById('alert').classList.remove('show');
 }
 function policySummary(d,failed,undo){
   var unknown=0,notChanged=0,protectedCount=0;
@@ -4511,6 +4550,9 @@ function checkedBatch(d,pkgs,policy){
   }));
 }
 function stateTag(a){
+  if(a.unverified)return '<span class="tag">'+policyText('上次记录','Cached')+'</span>';
+  if(a.frozen&&a.awake)return '<span class="tag w">'+policyText('临时唤醒','Awake')+'</span>';
+  if(a.frozen&&a.disabledOnly)return '<span class="tag w">'+(a.disabledOnly===4?policyText('按需启用','On demand'):policyText('已停用','Disabled'))+'</span>';
   return a.frozen ? '<span class="tag f">' + T(a.suspended ? 'tagSuspended' : 'tagArchived') + '</span>'
       : a.policy ? policyRow(a) : (a.restricted ? '<span class="tag w">' + T('tagRestricted') + '</span>'
       : '<span class="tag">' + T('tagNormal') + '</span>');
@@ -4671,7 +4713,7 @@ var resetListPics=(function(){
 function grpHdrHtml(g){
   var isF = g._grp === 'frozen';
   var tagCls = isF ? 'tag f' : 'tag w';
-  var title = T(isF ? 'tagArchived' : 'tagRestricted');
+  var title = g._grp==='disabled'?policyText('已停用','Disabled'):T(isF ? 'tagArchived' : 'tagRestricted');
   var selHtml = g.sel > 0 ? '<span class="grp-sel">' + T2('grpSel', {n: g.sel}) + '</span>' : '';
   return '<li class="grp-hdr ' + (isF ? 'grp-frozen' : 'grp-restricted') + (g.open ? ' open' : '')
        + '" data-grp="' + g._grp + '" role="button" aria-expanded="' + (g.open ? 'true' : 'false') + '">'
@@ -4702,11 +4744,14 @@ function render(){
   });
   if (sortMode === 'default' && !q){
     // 默认排序下将「已归档」与「已限制」分别折叠；展开/折叠状态持久记住，刷新列表不重置
-    var gF = [], gR = [], gN = [];
-    var selF = 0, selR = 0;
+    var gF = [], gR = [], gN = [], gD=[];
+    var selF = 0, selR = 0, selD=0;
     for (var i = 0; i < filtered.length; i++){
       var a = filtered[i];
-      if (a.frozen){
+      if(a.frozen&&a.disabledOnly){
+        gD.push(a);
+        if(keep.has(a.pkg))selD++;
+      }else if (a.frozen){
         gF.push(a);
         if (keep.has(a.pkg)) selF++;
       } else if (a.restricted){
@@ -4722,6 +4767,10 @@ function render(){
       if (grpOpen.frozen){
         for (var j = 0; j < gF.length; j++) shownList.push(gF[j]);
       }
+    }
+    if(gD.length){
+      shownList.push({_grp:'disabled',count:gD.length,sel:selD,open:!!grpOpen.disabled});
+      if(grpOpen.disabled)shownList=shownList.concat(gD);
     }
     if (gR.length){
       shownList.push({_grp: 'restricted', count: gR.length, sel: selR, open: !!grpOpen.restricted});
@@ -5206,7 +5255,7 @@ function updateActions(){
     var a = sel[i];
     if (a.frozen||a.archiveProtected||a.safe==='u') canArchive = false;
     if (!a.frozen) canRelease = false;
-    if (a.frozen && a.has_icon) anyHasIcon = true;
+    if (a.frozen && !a.disabledOnly && a.has_icon) anyHasIcon = true;
     if (a.frozen || a.restricted || (HAS_BRIDGE && a.managed)) canRestrict = false;
     if (!canUndoPolicy(a)) canUnrestrict = false;
   }
@@ -5489,6 +5538,7 @@ function fillNames(d,rev,epoch){
     .then(function(r){return r.json();}).then(accept).catch(function(){ /* retain package names */ });
 }
 function applyBrief(d,rev,epoch){
+  checkRestoreHelp(d,rev);
   if(!d.adb_ok||!d.snapshot){applyData(d);return;}
   resetListPics();
   var prev=new Map();
@@ -5548,6 +5598,7 @@ function applyData(d){
     // 断线/错误载荷不代表“没有应用”：保留上次有效列表与归档/限制计数，
     // 只显示连接提示，避免一次瞬时失败把已经加载好的列表清空。
     if (!apps.length && d && d.apps) apps = d.apps;
+    apps.forEach(function(a){a.unverified=true;});
     updateStat();
     render();
     return;
@@ -5617,9 +5668,9 @@ function saveCache(d){
   if (policyWrites || !d || d.adb_ok === false || !Array.isArray(d.apps)) return;
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
-      t:Date.now(),sampleAt:d.sampleAt||0,apps:d.apps||[],with_pss:!!d.with_pss,
+      t:Date.now(),archiveStates:1,sampleAt:d.sampleAt||0,apps:d.apps||[],with_pss:!!d.with_pss,
       mem_total: d.mem_total, mem_pct: d.mem_pct, mem_avail: d.mem_avail,
-      battery: d.battery || null, frozen: d.frozen || 0,
+      battery: d.battery || null, frozen: d.apps===apps?lastFrozen:d.frozen||0,
       restricted_count: d.restricted_count || 0, perf: d.perf,
       // 🔴 索引状态必须一起缓存：漏了这两个字段，走缓存渲染时
       //    「上次完成」和索引引导条都会消失（实测「打断索引后看不到引导条」）
@@ -5638,12 +5689,13 @@ function restoreCache(allowStale){
     if (!d || !d.t) return 0;
     var fresh = (Date.now() - d.t) <= CACHE_TTL;
     if (!fresh && !allowStale) return 0;
-    if(!Array.isArray(d.apps))return 0;
+    if(!Array.isArray(d.apps)||!d.archiveStates)return 0;
     if(!fresh||!d.sampleAt||Date.now()-d.sampleAt>CACHE_TTL){
       d.apps.forEach(function(a){a.procs=a.pss=a.cpu_ms=a.power_w=a.wakeups=0;a.active=false;});
       d.with_pss=false;
     }
     d.cached=true;
+    if(HAS_BRIDGE)d.apps.forEach(function(a){a.unverified=true;});
     if(HAS_BRIDGE)adbOk=false;
     applyData(d);
     return fresh ? 1 : 2;
@@ -5682,9 +5734,41 @@ function spinFinish(){ if (spinOn) spinStop = true; }
 
 /* WebView 可见和 Activity 恢复常相隔 500ms。配对中由终态负责刷新。 */
 var lastLoadAt = 0;
+var changedPackages=false;
+window.__packagesChanged=function(rows){
+  // The native list and row reads share a serial queue. An earlier row patch
+  // will be superseded by the full read, never schedule a second full read.
+  if(Array.isArray(rows)&&loadBusy&&!adbOk)return;
+  if(Array.isArray(rows)&&adbOk&&!policyWrites&&!busy&&!document.hidden){
+    var map=new Map(),dirty=false;
+    rows.forEach(function(row){map.set(row.pkg,row);});
+    apps.forEach(function(a){
+      var r=map.get(a.pkg);
+      if(!r)return;
+      if(a.frozen===r.frozen&&!!a.suspended===!!r.suspended&&!!a.awake===!!r.awake&&
+          (a.disabledOnly||0)===(r.disabledOnly||0))return;
+      a.frozen=r.frozen;a.suspended=!!r.suspended;a.awake=!!r.awake;a.disabledOnly=r.disabledOnly||0;
+      a.launcher=!r.frozen&&a.has_icon;
+      dirty=true;
+    });
+    if(dirty){
+      lastFrozen=apps.filter(function(a){return a.frozen&&!a.disabledOnly;}).length;
+      render();updateStat();
+      if(document.getElementById('history').classList.contains('show'))updateBkCount();
+      try{localStorage.removeItem(CACHE_KEY);}catch(e){}
+    }
+    return;
+  }
+  changedPackages=true;
+  if(!document.hidden&&!pairStarting&&!chanSwitch&&!policyWrites&&!busy)load(true,true);
+};
 window.__onHostResume=function(){
+  if(!document.hidden&&restoreReturn){
+    restoreReturn=false;restoreCheck=listGeneration+1;load(true,true);return;
+  }
   if (document.hidden || pairStarting || chanSwitch) return;
   if (bootPoll){bootQuery('state');return;}
+  if(changedPackages&&!policyWrites&&!busy){load(true,true);return;}
   if (loadBusy || policyWrites || Date.now()-lastLoadAt<1200)return;
   // 通道不可用（横幅亮着）时不走 15 秒节流：用户很可能刚去 Shizuku App 或
   // 系统弹窗里点了允许，切回来必须立刻核对一次，否则要等 15 秒或手动刷新。
@@ -5728,6 +5812,7 @@ function load(force, mustRefresh){
     loadRetryTimer = null;
   }
   var rev=++listGeneration;
+  changedPackages=false;
   clearInterval(statTimer);statsBusy=false;loadBusy=true;
   loadStartedAt = Date.now();
   lastLoadAt = loadStartedAt;
@@ -5794,7 +5879,7 @@ document.getElementById('list').addEventListener('click', function(e){
   var gh = e.target.closest('.grp-hdr');
   if (gh){
     var g = gh.getAttribute('data-grp');
-    if (g === 'frozen' || g === 'restricted'){
+    if (g === 'frozen' || g === 'restricted' || g==='disabled'){
       grpOpen[g] = !grpOpen[g];
       try { localStorage.setItem('grpOpen_' + g, grpOpen[g] ? '1' : '0'); } catch (ex) {}
       render();
@@ -6373,7 +6458,7 @@ document.getElementById('q').addEventListener('input', render);
 document.getElementById('btnFreezeSel').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
   if (this.getAttribute('data-mode') === 'shortcut'){
-    var archivedSel = apps.filter(function(a){ return keep.has(a.pkg) && a.frozen; });
+    var archivedSel = apps.filter(function(a){ return keep.has(a.pkg) && a.frozen && !a.disabledOnly; });
     if (!archivedSel.length){ toast(T('tNoArchived')); return; }
     var withIcon = archivedSel.filter(function(a){ return !!a.has_icon; });
     if (!withIcon.length){ toast(T('tNoIconShortcut')); return; }
@@ -6627,12 +6712,12 @@ function run(url, pkgs, word){
             it.restricted=!!(HAS_BRIDGE && d.results[it.pkg].residual);changed=true;
           }
           else if (url === '/api/freeze'){ it.frozen = true; changed = true; }
-          else if (url === '/api/unfreeze'){ it.frozen = false; it.suspended = false; changed = true; }
+          else if (url === '/api/unfreeze'){ it.frozen = false; it.suspended = false; it.awake=false;it.disabledOnly=0;changed = true; }
         }
         if (changed){
           var fCnt = 0, rCnt = 0;
           for (var k = 0; k < apps.length; k++){
-            if (apps[k].frozen) fCnt++;
+            if (apps[k].frozen&&!apps[k].disabledOnly) fCnt++;
             if (apps[k].restricted) rCnt++;
           }
           lastFrozen = fCnt;
@@ -6650,6 +6735,7 @@ function run(url, pkgs, word){
           openPolicySettings(blocked[0]);
         }
       }else if(failed.length)msg+=T2('tDoneFail',{n:failed.length});
+      if(HAS_BRIDGE&&url==='/api/unfreeze'&&failed.length)restoreHelp(d);
       toast(msg);
       if(policy && HAS_BRIDGE && !failed.length && typeof saveCache==='function' && !loadBusy && !statsBusy){
         saveCache({apps:apps,frozen:lastFrozen,restricted_count:lastRestricted,idx_at:idxAt,idx_partial:idxPartial});
@@ -6694,8 +6780,7 @@ document.getElementById('info').addEventListener('click', function(e){
 
 document.getElementById('btnRefresh').addEventListener('click', function(){
   if (busy) { toast('正在处理，请稍候'); return; }
-  if(statsBusy){toast(policyText('统计正在更新','Metrics in progress'));return;}
-  load(true);
+  load(true,true);
 });
 
 /* 点电池信息看明细 */

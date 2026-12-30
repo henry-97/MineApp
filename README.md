@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.2.5"><img alt="v7.2.5 APKs under 360 KiB" src="https://img.shields.io/badge/v7.2.5%20APKs-%3C360%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.2.6"><img alt="v7.2.6 APKs under 360 KiB" src="https://img.shields.io/badge/v7.2.6%20APKs-%3C360%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1XV2uz7EnK">Video guide (Chinese)</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>Quark Drive (all versions &amp; risk library)</b></a>
 </p>
 
-[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.2.5/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.2.5/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.2.5/pkg-safety-v2.json.gz)
+[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.2.6/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.2.6/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.2.6/pkg-safety-v2.json.gz)
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Small downloads.** In [v7.2.5](https://github.com/henry-97/MineApp/releases/tag/v7.2.5), Classic is **341.4 KiB** and Multi-Channel is **353.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
+> - **Small downloads.** In [v7.2.6](https://github.com/henry-97/MineApp/releases/tag/v7.2.6), Classic is **345.4 KiB** and Multi-Channel is **357.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
 > - **Wireless pairing on Android 11+.** Expand **Auto-recover ADB on reboot** in Performance Tuning to review pairing, permissions and the last recovery. Pair each edition separately.
 > - **Safer restrictions.** Unrestrict restores only verified changes. A refresh never reapplies a background restriction.
+> - **[7.2.6](docs/RELEASE-7.2.6.md)** · Fixed stale archive labels, added cross-edition restore and grouped app state updates.
 > - **[7.2.5](docs/RELEASE-7.2.5.md)** · App icons and a more compact list. Icons are on by default and can be hidden in Settings.
 > - **[7.2.4](docs/RELEASE-7.2.4.md)** · Faster startup, background app names and retained battery calibration across updates.
 > - **[7.2.3](docs/RELEASE-7.2.3.md)** · Fixed wireless ADB status, improved pairing and reconnection, and simplified archive prompts.
@@ -113,7 +114,7 @@ The refresh button updates the list and shows separate timings for the list and 
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **341.4 KiB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **345.4 KiB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -253,8 +254,8 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.2.5.apk` | Wireless or local ADB, **341.4 KiB** | Most users, including those without root or Shizuku |
-| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.2.5-multi.apk` | All Classic features plus optional Shizuku and root support, **353.4 KiB** | Users who already use Shizuku or root |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.2.6.apk` | Wireless or local ADB, **345.4 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.2.6-multi.apk` | All Classic features plus optional Shizuku and root support, **357.4 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).

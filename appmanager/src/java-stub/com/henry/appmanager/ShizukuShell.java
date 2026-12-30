@@ -44,6 +44,8 @@ final class ShizukuShell {
         return false;
     }
 
+    static String restoreEnabled(String pkg) { return BinderRestore.UNAVAILABLE; }
+
     static String run(String cmd, int timeoutMs) throws Exception {
         throw new UnsupportedOperationException("classic build: shizuku channel disabled");
     }

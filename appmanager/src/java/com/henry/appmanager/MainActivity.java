@@ -42,6 +42,20 @@ public class MainActivity extends Activity {
     boolean bootSettingsOpened;
     /** 监听应用装卸更新：列表里的 versionCode 和 AOT 状态都会变，需要重拉 */
     private android.content.BroadcastReceiver pkgReceiver;
+    private boolean packagesDirty;
+    private final java.util.Set<String> changedRows=new java.util.HashSet<>();
+    private final Runnable refreshPackages=new Runnable(){
+        public void run(){
+            if(web==null || bridge==null || !Bridge.FOREGROUND)return;
+            if(packagesDirty){
+                packagesDirty=false;
+                web.evaluateJavascript("window.__packagesChanged && window.__packagesChanged()",null);
+            }else if(!changedRows.isEmpty()){
+                bridge.refreshRows(changedRows.toArray(new String[0]));
+            }
+            changedRows.clear();
+        }
+    };
     private AdbService service;
     private Bridge bridge;
     /** Android 13+ 系统返回手势回调（兼容 targetSdk=35 预测性返回，不退出 App 而是逐层收起弹层） */
@@ -241,25 +255,43 @@ public class MainActivity extends Activity {
         // 否则用户切回来看到的还是旧状态，得手动点刷新才纠正。
         pkgReceiver = new android.content.BroadcastReceiver() {
             @Override public void onReceive(android.content.Context c, Intent i) {
-                if(service!=null)service.invalidatePackage(i.getData()==null?null:i.getData().getSchemeSpecificPart());
+                String pkg=i.getData()==null?null:i.getData().getSchemeSpecificPart();
+                if(Intent.ACTION_PACKAGE_CHANGED.equals(i.getAction())){
+                    String[] parts=i.getStringArrayExtra(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST);
+                    if(parts!=null&&parts.length>0&&!java.util.Arrays.asList(parts).contains(pkg))return;
+                    if(pkg!=null)changedRows.add(pkg);
+                }else if(Intent.ACTION_PACKAGES_SUSPENDED.equals(i.getAction()) ||
+                         Intent.ACTION_PACKAGES_UNSUSPENDED.equals(i.getAction())){
+                    String[] names=i.getStringArrayExtra(Intent.EXTRA_CHANGED_PACKAGE_LIST);
+                    if(names==null||names.length==0)packagesDirty=true;
+                    else java.util.Collections.addAll(changedRows,names);
+                }else{
+                    packagesDirty=true;
+                    if(service!=null)service.invalidatePackage(pkg);
+                }
                 if (web == null) return;
-                web.post(new Runnable() {
-                    @Override public void run() {
-                        web.evaluateJavascript("(typeof load === 'function') && load(true)", null);
-                    }
-                });
+                if(changedRows.size()>48)packagesDirty=true;
+                if(packagesDirty)changedRows.clear();
+                web.removeCallbacks(refreshPackages);
+                if(Bridge.FOREGROUND)web.postDelayed(refreshPackages,400);
             }
         };
         android.content.IntentFilter f = new android.content.IntentFilter();
         f.addAction(Intent.ACTION_PACKAGE_REPLACED);
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
         f.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        f.addAction(Intent.ACTION_PACKAGE_CHANGED);
         f.addDataScheme("package");
+        android.content.IntentFilter bulk=new android.content.IntentFilter();
+        bulk.addAction(Intent.ACTION_PACKAGES_SUSPENDED);
+        bulk.addAction(Intent.ACTION_PACKAGES_UNSUSPENDED);
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(pkgReceiver, f, android.content.Context.RECEIVER_NOT_EXPORTED);
+                registerReceiver(pkgReceiver, bulk, android.content.Context.RECEIVER_NOT_EXPORTED);
             } else {
                 registerReceiver(pkgReceiver, f);
+                registerReceiver(pkgReceiver, bulk);
             }
         } catch (Exception ignored) { }
 
@@ -589,6 +621,7 @@ public class MainActivity extends Activity {
         // 配对完成后从 Settings 返回时，页面可能仍是旧的“调试未连接”状态。
         // 这里主动拉一次列表；onCreate 初次启动时 web/bridge 尚未准备好，判空跳过。
         if (web != null && bridge != null) {
+            if(packagesDirty||!changedRows.isEmpty())refreshPackages.run();
             web.postDelayed(new Runnable() {
                 @Override public void run() {
                     if (web != null && Bridge.FOREGROUND) {
@@ -618,6 +651,7 @@ public class MainActivity extends Activity {
             backCallback = null;
         }
         if (pkgReceiver != null) {
+            if(web!=null)web.removeCallbacks(refreshPackages);
             try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) { }
             pkgReceiver = null;
         }

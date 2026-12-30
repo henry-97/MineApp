@@ -234,6 +234,16 @@ public class Bridge {
             if(!diagExec.isShutdown())replyNow(id,JSONObject.quote(data));
         }});
     }
+    // Same serial worker as list(): a late read cannot overwrite a newer list.
+    void refreshRows(final String[] names){
+        worker.execute(new Runnable(){public void run(){
+            final String rows=service.changedArchiveRows(names);
+            main.post(new Runnable(){public void run(){
+                if(!worker.isShutdown())web.evaluateJavascript(
+                    "window.__packagesChanged && window.__packagesChanged("+rows+")",null);
+            }});
+        }});
+    }
     @JavascriptInterface
     public void list(int id,String arg){
         dispatch(id, new Task(){public String run(){return service.listJson(false);}});
@@ -4813,7 +4823,7 @@ public class Bridge {
                 try{
                     android.content.Context c=web.getContext();
                     if(RestrictionPolicy.valid(pkg)&&!pkg.equals(c.getPackageName())){
-                        c.getPackageManager().getApplicationInfo(pkg,0);
+                        // Android Settings can resolve disabled apps hidden from our package query.
                         android.content.Intent it=new android.content.Intent(
                             android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             android.net.Uri.fromParts("package",pkg,null));
