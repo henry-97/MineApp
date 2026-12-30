@@ -61,14 +61,17 @@ public class Bridge {
         syncChannel();
         // 仅当用户曾使用过无障碍功能（建过桌面索引 / 启用过无障碍）或当前有建标临时唤醒应用时，
         // 才在启动时静默自愈无障碍绑定；从未用过无障碍的用户绝不擅自拉起无障碍服务。
-        new Thread(new Runnable() {
-            @Override public void run() {
-                android.content.Context ctx = web == null ? null : web.getContext();
-                if (A11yService.hasBeenUsed(ctx) || ArchiveShortcut.hasActiveEntries()) {
+        // Let Android rebind first. Do not race initial list reads or explicit pairing.
+        main.postDelayed(new Runnable(){public void run(){
+            if (worker.isShutdown() || A11yService.ready() || AutoPair.busy()) return;
+            worker.execute(new Runnable(){public void run(){
+                android.content.Context ctx=web.getContext();
+                if(!Thread.currentThread().isInterrupted() && !AutoPair.busy() && !A11yService.ready()
+                        && A11yService.isKeepEnabled(ctx)
+                        && (A11yService.hasBeenUsed(ctx) || ArchiveShortcut.hasActiveEntries()))
                     fixA11y(2500);
-                }
-            }
-        }, "a11y-heal").start();
+            }});
+        }},2500);
         // 通知栏那个「停止」按钮按下来时，走广播把两个停止标志立起来。
         // 光靠「前台不是桌面就停」不够：用户只是想滑动桌面看看、或者把图标拖一下，
         // 前台一直是桌面，检测不到，所以必须给一个能按的开关。
@@ -224,6 +227,18 @@ public class Bridge {
     @JavascriptInterface
     public void list(int id,String arg){
         dispatch(id, new Task(){public String run(){return service.listJson(false);}});
+    }
+    @JavascriptInterface
+    public void listnames(final int id,final String token){
+        service.listNames(token,new AdbService.NameReply(){
+            public void accept(final String json,boolean more){
+                if(!more){replyNow(id,json);return;}
+                main.post(new Runnable(){public void run(){
+                    if(!worker.isShutdown())web.evaluateJavascript("window.__nameProgress&&window.__nameProgress("
+                        +id+","+JSONObject.quote(json)+")",null);
+                }});
+            }
+        });
     }
     @JavascriptInterface
     public void liststats(final int id,final String token){

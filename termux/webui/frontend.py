@@ -4978,6 +4978,7 @@ function refreshBatteryReading(){
     }).catch(function(){btn.disabled=false;refreshLivePowerBox();});
 }
 function batteryExplanation(b){
+  if(b.health_source==='previous')return ot('暂时读不到新数据，沿用上次校准结果，最多保留 7 天。','No new reading yet. The last result is kept for up to 7 days.');
   if(b.health_source==='delta')return ot('按三次放电读数的变化估算，样本跨度至少 30 个百分点。结果保留 7 天，仅供参考。','Estimated from three discharge readings spanning at least 30 percentage points. Kept for seven days.');
   if(b.counter_status==='delta_collecting')return ot('已采集 '+b.counter_points+' / 3 个有效读数。继续正常使用，电量再下降约 '+b.counter_gap+' 个百分点后刷新。采样期间请勿充电或重启。','Collected '+b.counter_points+' of 3 readings. Refresh after another '+b.counter_gap+' percentage points of normal discharge without charging or restarting.');
   if(b.counter_status==='delta_inconsistent')return ot('读数变化不一致，已舍弃本组样本。可在下次正常放电时重新采样。','Readings were inconsistent. Try again during the next discharge.');
@@ -5007,6 +5008,7 @@ function showBatteryInfo(){
   kv('Max', b.learned_max, T('battMax'));
   kv('Last', b.learned_last, T('battLast'));
   kv('Min', b.learned_min, T('battMin'));
+  if(b.health_source==='previous')rows+='<div class="info-note">'+ot('上次校准结果','Last saved result')+'</div>';
   if (b.cap_base && b.cap_base !== b.learned_last) kv(T('cellBase'),b.cap_base,T('cellSmooth'));
   if(b.health_source==='full')kv(ot('满充容量','Full charge'),b.full_mah,ot('电池报告','Fuel gauge'));
   if(b.health_source==='counter')kv(ot('推算满充容量','Est. full charge'),b.counter_mah,ot('电荷计数','Charge counter'));
@@ -5371,6 +5373,28 @@ function runStats(d,rev,epoch){
     if(valid())progressLabel(policyText('列表就绪 · 统计未完成','List ready · metrics unavailable'));
   });
 }
+function fillNames(d,rev,epoch){
+  if(!d.pendingNames)return;
+  function accept(result){
+    if(rev!==listGeneration||epoch!==policyEpoch||policyWrites||apps!==d.apps||
+       !result||result.snapshot!==d.snapshot||!result.names)return;
+    var changed=false;
+    d.apps.forEach(function(a){
+      if(!Object.prototype.hasOwnProperty.call(result.names,a.pkg))return;
+      var p=result.names[a.pkg];
+      if(typeof p.label==='string'&&p.label){
+        a.label=p.label; a.in_index=!!p.in_index; changed=true;
+      }
+      if(p.has_icon===true){a.has_icon=true;changed=true;}
+    });
+    if(changed){
+      render();
+      if(!busy)saveCache(d);
+    }
+  }
+  fetch('/api/listnames',{method:'POST',body:JSON.stringify({snapshot:d.snapshot}),onNames:accept})
+    .then(function(r){return r.json();}).then(accept).catch(function(){ /* retain package names */ });
+}
 function applyBrief(d,rev,epoch){
   if(!d.adb_ok||!d.snapshot){applyData(d);return;}
   var prev=new Map();
@@ -5388,6 +5412,7 @@ function applyBrief(d,rev,epoch){
     setTimeout(function(){if(rev===listGeneration&&epoch===policyEpoch&&!policyWrites)saveCache(d);},40);
   });
   runStats(d,rev,epoch);
+  fillNames(d,rev,epoch);
 }
 
 /* 多选一弹窗：buttons = [{label, cb}, ...]，第一个高亮 */

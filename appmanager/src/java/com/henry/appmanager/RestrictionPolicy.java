@@ -91,6 +91,10 @@ final class RestrictionPolicy {
     }
     String identity(String p)throws Exception{return identity(p,false);}
     private String identity(String p,boolean scoped)throws Exception{
+        return identity(p,scoped,null);
+    }
+    // Peer lookups may be shared within one read-only list pass, never across writes.
+    private String identity(String p,boolean scoped,Map<Integer,String[]> peersByUid)throws Exception{
         if(!valid(p)||p.equals(ctx.getPackageName()))throw new IdentityError("identity");
         if(android.os.Process.myUid()/100000!=0)throw new IdentityError("systemScope");
         PackageManager pm=ctx.getPackageManager();
@@ -99,7 +103,11 @@ final class RestrictionPolicy {
         int uid=info.applicationInfo.uid;
         String guard=OptimizationRules.identityGuard(uid,false,false);
         if(!scoped&&!guard.isEmpty())throw new IdentityError(guard);
-        String[] peers=pm.getPackagesForUid(uid);
+        String[] peers=peersByUid==null?null:peersByUid.get(uid);
+        if(peers==null){
+            peers=pm.getPackagesForUid(uid);
+            if(peersByUid!=null && peers!=null)peersByUid.put(uid,peers);
+        }
         if(scoped){
             if(!packageCandidate(p)||uid<0||uid>=100000||peers==null||!Arrays.asList(peers).contains(p))
                 throw new IdentityError("unverifiedIdentity");
@@ -607,12 +615,13 @@ final class RestrictionPolicy {
         for(String p:x.found)x.tags.put(p,x.primary.contains(p)?"external":"partial");
         // A legacy record by itself does not establish an active restriction.
         for(String p:x.old)if(x.found.contains(p))x.tags.put(p,"legacy");
+        Map<Integer,String[]> peersByUid=new HashMap<>();
         for(String p:x.managed){
             String tag="pending";
             try{
                 JSONObject j=entry(p);
                 boolean fg=j.optBoolean("foregroundOnly");
-                if(!identity(p,fg||j.optBoolean("packageOnly")).equals(j.optString("id")))tag="conflict";
+                if(!identity(p,fg||j.optBoolean("packageOnly"),peersByUid).equals(j.optString("id")))tag="conflict";
                 else if(fg)tag="verified".equals(j.optString("phase"))&&fgBlocks.contains(p)?"fg_limited":"pending";
                 else if("conflict".equals(j.optString("phase")))tag="conflict";
                 else if(j.optBoolean("partial")&&"verified".equals(j.optString("phase")))

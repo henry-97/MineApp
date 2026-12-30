@@ -307,7 +307,6 @@ public final class PkgSafety {
         if (downloadedChecked) return;
         synchronized (LOCK) {
             if (downloadedChecked) return;
-            downloadedChecked = true;
             File f = cacheFile(ctx);
             if (f.isFile() && f.length() > 0) {
                 try {
@@ -325,6 +324,8 @@ public final class PkgSafety {
                     downloadedMap = null;
                 }
             }
+            // Publish the ready flag only after the dictionary is visible to the list worker.
+            downloadedChecked = true;
         }
     }
 

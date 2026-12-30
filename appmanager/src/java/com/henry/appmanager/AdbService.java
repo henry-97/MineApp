@@ -2735,6 +2735,8 @@ public class AdbService {
         String old=sp.getString("battWindow419","");
         ChargeWindow w=ChargeWindow.sample(old,boot,design,level,charge,clock(),draining,origin);
         String next=w.save();
+        // A transient unavailable reading during startup is not a new discharge cycle.
+        if("unavailable".equals(w.state)&&draining)next=old;
         long now=System.currentTimeMillis();
         int value=w.result;
         if(!next.equals(old)||value>0){
@@ -2768,7 +2770,7 @@ public class AdbService {
                 android.content.SharedPreferences.Editor ed=prefs.edit().putInt("qDesign",design)
                     .putLong("qStamp",now).putInt("qLevel",level).putInt("qCharge",charge);
                 if(estimate>0)ed.putInt("qEstimate",estimate).putLong("qAt",now);
-                else ed.remove("qEstimate").remove("qAt");
+                else if(!valid)ed.remove("qEstimate").remove("qAt");
                 ed.apply();
                 anchor=level;
             }
@@ -2955,6 +2957,8 @@ public class AdbService {
         String key = typical + "/" + designMah + "/" + scale;
         AppOpsPower.rawLearned = cap[0];
         AppOpsPower.inferredDesign = typical == 0 ? reference : 0;
+        android.content.SharedPreferences history=appCtx==null?null:appCtx.getSharedPreferences("app",0);
+        long now=System.currentTimeMillis();
         // 健康度：Last + EMA 平滑（α=0.3）。
         // 规则：默认只降不升（老化）；唯一例外是「平滑值比基线高 ≥5%」→ 视为换电池/重校准，
         // 重设基线并进入 24h 校准期，允许继续上升直到稳定，之后恢复只降。
@@ -2966,32 +2970,25 @@ public class AdbService {
             boolean plausible = learnedLast <= designMah * 1.10;   // 过滤异常过读
             if (plausible) {
                 try {
-                    android.content.SharedPreferences sp =
-                            appCtx.getSharedPreferences("app", 0);
-                    boolean reuse = BatteryScale.reuse(sp.getString("cap_units", ""), key, typical, scale);
+                    android.content.SharedPreferences sp=history;
+                    String prior=sp.getString("cap_units","");
+                    boolean reuse = BatteryScale.reuse(prior,key,typical,scale)
+                            || BatteryHistory.compatibleScale(prior,designMah,mode)==scale;
                     int smooth = reuse ? sp.getInt("cap_smooth", 0) : 0;
                     int base = reuse ? sp.getInt("cap_base", 0) : 0;
                     long baseMs = reuse ? sp.getLong("cap_base_ms", 0L) : 0L;
                     if (reuse && smooth <= 0 && !sp.contains("cap_units"))
                         smooth = sp.getInt("cap_min", learnedLast);
-                    if (smooth <= 0) smooth = learnedLast;
-                    smooth = (int) Math.round(smooth * 0.7 + learnedLast * 0.3);
-                    if (base <= 0) base = smooth;
-                    long now = System.currentTimeMillis();
-                    boolean calibrating = baseMs > 0 && (now - baseMs) < 24L * 3600L * 1000L;
-                    if (smooth > base * 1.05) {
-                        base = smooth;                 // 升高 ≥5% → 换电池，重设基线
-                        baseMs = now;
-                        calibrating = true;
-                    } else if (calibrating && smooth > base) {
-                        base = smooth;                 // 校准期内允许继续上升
-                    } else if (smooth < base) {
-                        base = smooth;                 // 正常老化：只降
-                    }
-                    sp.edit().putString("cap_units", key).putInt("cap_smooth", smooth).putInt("cap_base", base)
-                            .putLong("cap_base_ms", baseMs).apply();
-                    capSmooth = smooth;
-                    capBase = base;
+                    if(!BatteryHistory.plausible(base,designMah))base=0;
+                    if(!BatteryHistory.plausible(smooth,designMah))smooth=0;
+                    int last=reuse?sp.getInt("cap_last",0):0;
+                    BatteryHistory.Estimate h=new BatteryHistory.Estimate(learnedLast,last,base,smooth,baseMs,now);
+                    if(last!=learnedLast||!key.equals(prior)||h.base!=base||h.smooth!=smooth)
+                        sp.edit().putString("cap_units",key).putInt("cap_last",learnedLast)
+                          .putInt("cap_smooth",h.smooth).putInt("cap_base",h.base)
+                          .putLong("cap_base_ms",h.since).apply();
+                    capSmooth=h.smooth;
+                    capBase=h.base;
                 } catch (Throwable ignored) { }
             }
         }
@@ -3025,6 +3022,31 @@ public class AdbService {
                 healthPct=Math.min(100,BatteryScale.percent(q,designMah));
                 source=offset?"delta":"counter";
                 o.put("counter_mah",q);
+            }
+        }
+        if(history!=null){
+            String saved=history.getString("health_snapshot_v1","");
+            if(healthPct>0 && ("learned".equals(source)||"soh".equals(source)||"full".equals(source))){
+                if(BatteryHistory.needsSave(saved,designMah,mode,healthPct,now))
+                    history.edit().putString("health_snapshot_v1",BatteryHistory.snapshot(designMah,mode,healthPct,now)).apply();
+            }else if(healthPct==0 && learnedLast==0 && full==0){
+                int old=BatteryHistory.previous(saved,designMah,mode,now);
+                if(old==0 && mode!=2 && !estimated && typical==0){
+                    int d=history.getInt(offset?"battDesign419":"qDesign",0);
+                    int n=history.getInt(offset?"battDelta419":"qEstimate",0);
+                    long at=history.getLong(offset?"battAt419":"qAt",0L);
+                    if(d==designMah && BatteryHistory.fresh(now,at) && n>=d*.55 && n<=d*1.05)
+                        old=Math.min(100,BatteryScale.percent(n,d));
+                }
+                // A 7.2.3 baseline has no last-sample timestamp. Import once, never extend on a cache hit.
+                if(saved.isEmpty() && BatteryHistory.compatibleScale(history.getString("cap_units",""),designMah,mode)>0){
+                    int prior=history.getInt("cap_base",0);
+                    if(BatteryHistory.plausible(prior,designMah)){
+                        old=Math.min(100,BatteryScale.percent(prior,designMah));
+                        history.edit().putString("health_snapshot_v1",BatteryHistory.snapshot(designMah,mode,old,now)).apply();
+                    }
+                }
+                if(old>0){healthPct=old;source="previous";}
             }
         }
         o.put("health_source",source).put("gauge_soh",soh).put("raw_full_mah",full);
@@ -3831,10 +3853,11 @@ public class AdbService {
     // ---------- 主接口 ----------
 
     public String listJson(boolean withPss) {
+        long requested=clock();
         String st = state();
         if (!"ok".equals(st)) return errorPayload(st, withPss);
         try {
-            synchronized(listGate){return buildList(false);}
+            synchronized(listGate){return buildList(clock()-requested);}
         } catch (Exception e) {
             Log.w(TAG, "取数失败: " + e);
             return errorPayload("error", withPss);
@@ -3941,6 +3964,10 @@ public class AdbService {
 
     /** 批量探测 pm uninstall --user 0 系统应用的桌面入口与可读 APK 路径（只查差集，开销极小）。 */
     private void probeUninstalledPkgs(Set<String> targets) {
+        probeUninstalledPkgs(targets,null);
+    }
+
+    private void probeUninstalledPkgs(Set<String> targets,NameJob job) {
         if (targets == null || targets.isEmpty()) return;
         List<String> todo = new ArrayList<String>();
         synchronized (uninstalledLauncherCache) {
@@ -3952,14 +3979,15 @@ public class AdbService {
             }
         }
         if (todo.isEmpty()) return;
-        final int step = 20;
+        final int step = job==null?20:5;
         for (int i = 0; i < todo.size(); i += step) {
+            if(job!=null && !job.current())return;
             int end = Math.min(i + step, todo.size());
             StringBuilder cmd = new StringBuilder("for p in");
             for (int j = i; j < end; j++) cmd.append(' ').append(todo.get(j));
             cmd.append("; do d=$(dumpsys package \"$p\" 2>/dev/null); ");
             cmd.append("has=0; case \"$d\" in *android.intent.category.LAUNCHER*) has=1 ;; esac; ");
-            cmd.append("cp=$(printf '%s\\n' \"$d\" | grep 'codePath=' | sed -n '1p'); ");
+            cmd.append("cp=$(echo \"$d\" | sed -n '/codePath=/{p;q;}'); ");
             cmd.append("echo \"${p}|${has}|${cp#*codePath=}\"; done");
             try {
                 String out = shR(cmd.toString());
@@ -3971,8 +3999,10 @@ public class AdbService {
                     int b = line.indexOf('|', a + 1);
                     if (b <= a) continue;
                     String pkg = line.substring(0, a).trim();
+                    if(!targets.contains(pkg) || (job!=null&&!job.current())) continue;
                     boolean has = "1".equals(line.substring(a + 1, b).trim());
                     String codePath = line.substring(b + 1).trim();
+                    if(codePath.isEmpty())continue;
                     String apk = ArchiveShortcut.findApkFile(codePath);
                     synchronized (uninstalledLauncherCache) {
                         uninstalledLauncherCache.put(pkg, has);
@@ -3989,17 +4019,139 @@ public class AdbService {
         }
     }
 
+    // Reuse only the launcher hint and visible name. Recheck APK location and file stamp
+    // on every process start. No restriction, archive state or permission is persisted here.
+    private static String apkStamp(String path,String locale){
+        if(path==null || !path.startsWith("/") || !path.endsWith(".apk"))return null;
+        java.io.File f=new java.io.File(path);
+        long t=f.lastModified(),n=f.length();
+        return t>0 && n>0?locale+"|"+path+"|"+t+"|"+n+"\n":null;
+    }
+    private void archivedHints(Set<String> removed, Map<String,String> labels, String locale){
+        if(removed.isEmpty())return;
+        android.content.SharedPreferences cache=appCtx.getSharedPreferences("archived-names-v1",0);
+        if(!android.os.Build.FINGERPRINT.equals(cache.getString("@build","")))return;
+        try{
+            String raw=shR("pm list packages -f -u --user 0 && echo @END");
+            if(!raw.trim().endsWith("@END"))return;
+            for(String line:raw.split("\n")){
+                line=line.trim();
+                int eq=line.lastIndexOf('=');
+                if(!line.startsWith("package:/")||eq<10)continue;
+                String p=line.substring(eq+1);
+                if(!removed.contains(p))continue;
+                String path=line.substring(8,eq),stamp=apkStamp(path,locale);
+                String saved=cache.getString(p,"");
+                if(stamp==null || !saved.startsWith(stamp) || saved.length()<=stamp.length())continue;
+                char flag=saved.charAt(stamp.length());
+                if(flag!='0'&&flag!='1')continue;
+                synchronized(uninstalledApkCache){uninstalledApkCache.put(p,path);}
+                synchronized(uninstalledLauncherCache){uninstalledLauncherCache.put(p,flag=='1');}
+                String name=saved.substring(stamp.length()+1);
+                if(!name.isEmpty()&&!labels.containsKey(p))labels.put(p,name);
+                removed.remove(p);
+            }
+        }catch(Exception ignored){}
+    }
+
+    // Resource loading must never hold the list or shell lock. Only publish a current result.
+    private DisplayNames namePlan;
+    private volatile NameJob nameJob;
+    private final java.util.concurrent.ExecutorService nameWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final class NameJob {
+        final long id=snapshotNumber,epoch=mappedEpoch;
+        final String locale=lastLocale;
+        final DisplayNames plan=namePlan;
+        final Map<String,String> labels=labelCache;
+        final Set<String> archived;
+        final Set<String> keys=locIndexKeys;
+        final List<String> packages;
+        NameJob(List<String> pkgs,Set<String> removed){packages=pkgs;archived=removed;}
+        boolean current(){
+            boolean ok=id==snapshotNumber && epoch==labelEpoch && locale.equals(DisplayNames.locale(appCtx));
+            if(!ok)Log.i(TAG,"names superseded id="+id+" snapshot="+snapshotNumber+" epoch="+epoch+"/"+labelEpoch);
+            return ok;
+        }
+        String read(boolean extras) throws Exception {
+            if(!current())return "{}";
+            long start=clock();
+            Map<String,String> found=new HashMap<>();
+            android.content.pm.PackageManager pm=appCtx.getPackageManager();
+            if(!extras)for(String pkg:packages){
+                if(snapshotNumber!=id||epoch!=labelEpoch)return "{}";
+                String label=plan.resolve(pkg,pm);
+                if(label!=null)found.put(pkg,label);
+            }
+            long resolveMs=clock()-start;
+            if(!current())return "{}";
+            if(extras)probeUninstalledPkgs(archived,this);
+            android.content.SharedPreferences.Editor editor=extras?
+                appCtx.getSharedPreferences("archived-names-v1",0).edit().putString("@build",android.os.Build.FINGERPRINT):null;
+            JSONObject updates=new JSONObject();
+            for(String pkg:packages){
+                String name=found.get(pkg);
+                boolean removed=extras&&archived.contains(pkg);
+                if(removed && name==null && !labels.containsKey(pkg)){
+                    name=ArchiveShortcut.loadLabelFromApk(appCtx,getUninstalledApkPath(pkg));
+                    if(name!=null)found.put(pkg,name);
+                }
+                if(name==null && !removed)continue;
+                JSONObject item=new JSONObject();
+                if(name!=null)item.put("label",name).put("in_index",keys.contains(name)||keys.contains(pkg));
+                if(removed&&isUninstalledLaunchable(pkg))item.put("has_icon",true);
+                if(removed){
+                    String stamp=apkStamp(getUninstalledApkPath(pkg),locale);
+                    if(stamp!=null)editor.putString(pkg,stamp+(isUninstalledLaunchable(pkg)?"1":"0")+
+                        (name==null?"":name));
+                }
+                updates.put(pkg,item);
+            }
+            synchronized(listGate){
+                if(!current() || nameJob!=this)return "{}";
+                labels.putAll(found);
+                if(extras)editor.apply();else plan.finish();
+                if(extras||archived.isEmpty())nameJob=null;
+            }
+            Log.i(TAG,(extras?"archives":"names")+" id="+id+" resolved="+found.size()+" resources="+resolveMs+" total="+(clock()-start));
+            return new JSONObject().put("snapshot",id).put("names",updates).toString();
+        }
+    }
+    interface NameReply {void accept(String value,boolean more);}
+    void listNames(String token,final NameReply reply){
+        final NameJob job=nameJob;
+        if(job==null || !String.valueOf(job.id).equals(token)){reply.accept("{}",false);return;}
+        nameWorker.execute(new Runnable(){public void run(){
+            String result="{}";
+            try{
+                if(nameJob==job)result=job.read(false);
+                if(nameJob==job && job.current() && !job.archived.isEmpty()){
+                    reply.accept(result,true);
+                    result=job.read(true);
+                }
+            }
+            catch(Exception ex){Log.w(TAG,"name lookup "+ex.getClass().getSimpleName());}
+            reply.accept(result,false);
+        }});
+    }
+
     private Map<String, String> labelMap(int pkgCount) {
         long now=System.currentTimeMillis(),epoch=labelEpoch;
-        String locale=java.util.Locale.getDefault().toString();
+        String locale=DisplayNames.locale(appCtx);
         if(labelCache!=null && labelCacheCount==pkgCount && epoch==mappedEpoch && locale.equals(lastLocale)
-                && now-labelCacheAt<LABEL_TTL){
+                && now>=labelCacheAt && now-labelCacheAt<LABEL_TTL){
             return labelCache;
         }
         Map<String, String> m = new HashMap<String, String>();
         if (appCtx == null) return m;
+        namePlan=new DisplayNames(appCtx);
+        uidLookup=Collections.emptyMap();
+        persistentLookup=Collections.emptySet();
+        verCache.clear();
+        mappedEpoch=epoch;lastLocale=locale;
+        boolean complete=false;
         try {
             android.content.pm.PackageManager pm = appCtx.getPackageManager();
+            Map<String,android.content.pm.ResolveInfo> launchers=new HashMap<>();
 
             // 第 1 轮：合并查询全部带桌面启动图标的应用（含已启用与已归档/禁用/对当前用户卸载），
             // 一次 queryIntentActivities 同时产出桌面名称与 shortcutableSet，
@@ -4017,13 +4169,7 @@ public class AdbService {
                     if (!ArchiveShortcut.isActivityLaunchable(pm, ri.activityInfo)) continue;
                     String pkg = ri.activityInfo.packageName;
                     shortcutable.add(pkg);
-                    if (!m.containsKey(pkg)) {
-                        CharSequence cs = ri.loadLabel(pm);
-                        if (cs != null) {
-                            String nm = cs.toString().trim();
-                            if (!nm.isEmpty() && !nm.equals(pkg)) m.put(pkg, nm);
-                        }
-                    }
+                    if (!launchers.containsKey(pkg))launchers.put(pkg,ri);
                 }
             } catch (Throwable e) {
                 Log.w(TAG, "取桌面启动入口失败: " + e);
@@ -4037,7 +4183,6 @@ public class AdbService {
             Map<String, Long> userVers = new java.util.LinkedHashMap<String, Long>();
             Map<String,Integer> ids=new HashMap<>();
             Set<String> persistent=new HashSet<>();
-            verCache.clear();
             for (android.content.pm.PackageInfo pi : pm.getInstalledPackages(0)) {
                 android.content.pm.ApplicationInfo ai = pi.applicationInfo;
                 if (ai == null) continue;
@@ -4052,19 +4197,13 @@ public class AdbService {
                         userVers.put(ai.packageName, vc);
                     }
                 } catch (Throwable ignored) { }
-                try {
-                    if (m.containsKey(ai.packageName)) continue;
-                    CharSequence cs = ai.loadLabel(pm);
-                    if (cs == null) continue;
-                    String nm = cs.toString().trim();
-                    // 少数应用把 label 写成包名或空串，这种交给兜底逻辑
-                    if (nm.isEmpty() || nm.equals(ai.packageName)) continue;
-                    m.put(ai.packageName, nm);
-                } catch (Throwable ignored) { }
+                Long version=verCache.get(ai.packageName);
+                namePlan.queue(ai.packageName,pi,launchers.remove(ai.packageName),version==null?0L:version,m);
             }
+            for(String p:launchers.keySet())namePlan.queue(p,null,launchers.get(p),0,m);
             uidLookup=ids;
             persistentLookup=persistent;
-            mappedEpoch=epoch;lastLocale=locale;
+            complete=true;
             userVerCache = userVers;
             userVerCacheAt = now;
         } catch (Throwable e) {
@@ -4072,7 +4211,7 @@ public class AdbService {
         }
         labelCache = m;
         labelCacheAt = now;
-        labelCacheCount = pkgCount;
+        labelCacheCount = complete?pkgCount:-1;
         return m;
     }
 
@@ -4306,7 +4445,7 @@ public class AdbService {
         return out.put("ok",true).put("snapshot",id).put("with_pss",memoryOk)
            .put("stats",patches).put("sampleAt",System.currentTimeMillis()).put("cost",end-started).toString();
     }
-    private String buildList(boolean withPss) throws Exception {
+    private String buildList(long waitMs) throws Exception {
         final long startMs = android.os.SystemClock.elapsedRealtime();
         // 🔴 索引信息必须在组装 apps 之前读好：下面每个应用要按 in_index 决定
         //    显不显示定位按钮。放到函数末尾去读的话，这一轮用的永远是上一轮的旧值
@@ -4344,6 +4483,7 @@ public class AdbService {
         Set<String> restricted=policies.found;
         long r1 = android.os.SystemClock.elapsedRealtime();
         Map<String, String> labels = labelMap(all.size());
+        long mappedAt=clock();
         Map<String,String> restrictionHints=RestrictionPolicy.restrictionHints(uidLookup);
 
         // 对 pm uninstall --user 0 的系统应用补查 LAUNCHER 入口与系统 APK 路径（PackageManager 会跳过它们）
@@ -4351,7 +4491,11 @@ public class AdbService {
         for (String p : all) {
             if (!active.contains(p) && !disabled.contains(p)) uninstalledSys.add(p);
         }
-        probeUninstalledPkgs(uninstalledSys);
+        synchronized(uninstalledLauncherCache){
+            for(String p:uninstalledLauncherCache.keySet())
+                if(labels.containsKey(p)||getUninstalledApkPath(p)==null)uninstalledSys.remove(p);
+        }
+        archivedHints(uninstalledSys,labels,lastLocale);
 
 
         List<JSONObject> apps = new ArrayList<JSONObject>();
@@ -4363,6 +4507,7 @@ public class AdbService {
 
         Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
         PkgSafety.ensureLoaded(appCtx);
+        long rulesAt=clock();
 
         for (String pkg : sortedPkgs) {
             if (pkg.equals(selfPkg)) continue;
@@ -4371,10 +4516,6 @@ public class AdbService {
                 Long vc = verCache.get(pkg);
                 if (vc != null) a.put("ver", vc.longValue());
                 String label = labels.get(pkg);
-                if (label == null) {
-                    String fromApk = ArchiveShortcut.loadLabelFromApk(appCtx, getUninstalledApkPath(pkg));
-                    if (fromApk != null && !fromApk.isEmpty()) label = fromApk;
-                }
                 if (label == null) label = AppNames.MAP.containsKey(pkg) ? AppNames.MAP.get(pkg) : pkg;
                 a.put("pkg", pkg);
                 a.put("label", label);
@@ -4474,11 +4615,17 @@ public class AdbService {
         final long first=clock()-startMs;
         out.put("baseMs",first);
         sortedPkgs.remove(selfPkg);
+        nameJob=namePlan.pending()>0||!uninstalledSys.isEmpty()?new NameJob(sortedPkgs,uninstalledSys):null;
+        out.put("pendingNames",nameJob!=null);
         java.util.concurrent.FutureTask<String> task=new java.util.concurrent.FutureTask<>(
             new java.util.concurrent.Callable<String>(){public String call() throws Exception{return metrics(id,startMs,first,pkgMs-startMs,r1-r0,sortedPkgs,pending);}});
         statsTask=task;
         meter.execute(task);
-        String timing="base ready id="+id+" apps="+apps.size()+" ms="+first;
+        String timing="base ready id="+id+" apps="+apps.size()+" ms="+first+" wait="+waitMs+
+            " packages="+(pkgMs-startMs)+" policy="+(r1-r0)+" metadata="+(mappedAt-r1)+
+            " rules="+(rulesAt-mappedAt)+" rows="+(first+startMs-rulesAt)+
+            " hits="+namePlan.hits+" missing="+namePlan.pending()+" archived="+uninstalledSys.size()+
+            " pmRows="+verCache.size()+" launcherRows="+(shortcutableSet==null?0:shortcutableSet.size());
         opDiag(timing);Log.i(TAG,timing);
         return out.toString();
     }
