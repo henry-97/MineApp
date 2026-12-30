@@ -225,6 +225,16 @@ public class Bridge {
 
     private final ExecutorService meterResult=Executors.newSingleThreadExecutor();
     @JavascriptInterface
+    public void listicon(final int id,final String pkg){
+        diagExec.execute(new Runnable(){public void run(){
+            String data="";
+            try{
+                if(FOREGROUND)data=ArchiveShortcut.listIcon(web.getContext().getApplicationContext(),pkg);
+            }catch(Throwable ignored){}
+            if(!diagExec.isShutdown())replyNow(id,JSONObject.quote(data));
+        }});
+    }
+    @JavascriptInterface
     public void list(int id,String arg){
         dispatch(id, new Task(){public String run(){return service.listJson(false);}});
     }

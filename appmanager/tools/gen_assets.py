@@ -43,7 +43,7 @@ SHIM = r"""
       var task = pending[id] = {resolve:resolve,reject:reject};
       if(method==='listnames')task.onNames=onNames;
       if (method==='perf'||(method==='tune'&&/^(powerState$|(perf|save|balanced)=)/.test(arg))) timeout=30000;
-      if (/^(wirelessPair|chanstate|setchan|perf|tune|opensetting|optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|listnames|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
+      if (/^(listicon|wirelessPair|chanstate|setchan|perf|tune|opensetting|optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|listnames|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
         task.timer = setTimeout(function(){
         delete pending[id]; reject(new Error(method+" timeout"));
       }, timeout);
@@ -51,6 +51,7 @@ SHIM = r"""
       catch (e) { clearTimeout(task.timer); delete pending[id]; reject(e); }
     });
   }
+  window.__listIcon=function(pkg){return call('listicon',pkg);};
   var NOARG = {wirelessPair:1,requestapproval:1,bootcopy:1,usage:1,aotsync:1,aotstate:1,chanstate:1,recoveradb:1,rebootdev:1,
     shizukustate:1,shizukuask:1,a11ystate:1,a11ygrant:1,appinfo:1,a11ysettings:1,wifisettings:1,
     refreshstat:1,riskok:1,riskagree:1,historyclear:1,history:1,relaylist:1,pickapk:1,update:1,

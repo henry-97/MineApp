@@ -290,10 +290,21 @@ li.on .chk{background:var(--blue);border-color:var(--blue)}
 .meta{flex:1;min-width:0}
 .row-body{flex:1;min-width:0;display:flex;flex-direction:column}
 .row-top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
-.row-bot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:3px;min-width:0}
+.row-bot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:1px;min-width:0}
 .bot-l{flex:1;min-width:0}
 .name{flex:1;display:flex;align-items:center;gap:7px;font-size:17px;min-width:0}
 .name .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list li[data-pkg]{padding-top:13px;padding-bottom:13px}
+#list .name{font-size:16px;line-height:1.5}
+#list .pkg{margin-top:0;line-height:1.45}
+#list .mem{margin-top:1px}
+#list.pics li[data-pkg]:not(.no-pic) .nm{position:relative;padding-left:calc(1.5em + 2px)}
+#list.pics li[data-pkg]:not(.no-pic) .nm:before{content:"";position:absolute;left:0;top:0;width:1.5em;height:1.5em;
+background:var(--pic,none) right center/contain no-repeat;pointer-events:none}
+#iconSec{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-bottom:12px}
+#iconSec label{display:flex;align-items:center;gap:7px;margin-left:auto;font-size:13px;min-height:30px}
+#iconSec .switch input{display:block;position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:1}
+#iconSec input:focus-visible+.slider{outline:2px solid var(--blue);outline-offset:2px}
 .pkg{font-size:12.5px;color:var(--ink3);font-family:ui-monospace,monospace;white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .mem{position:relative;font-size:12px;color:var(--ink2);margin-top:2px;line-height:1.45}
@@ -825,10 +836,13 @@ html.dark .br-cell .br-wait{color:#f2bb62}
         <button class="seg" data-lang="en" data-t="langEn">English</button>
       </div>
     </div>
-    <div class="sec" id="iconSec" style="display:flex;align-items:center;margin-bottom:12px">
+    <div class="sec" id="iconSec">
       <span data-t="secIcon">应用图标</span>
-      <a href="#" id="iconToggle" style="margin-left:auto;color:#0f6e56;font-size:12px;
+      <a href="#" id="iconToggle" style="color:var(--green);font-size:12px;
          text-decoration:none;cursor:pointer">展开</a>
+      <label><span data-t="listPics">展示列表内应用图标</span><span class="switch">
+        <input type="checkbox" role="switch" id="listPics"><span class="slider"></span>
+      </span></label>
     </div>
     <div class="icon-grid" id="iconGrid"></div>
     <div class="setrow" style="gap:10px">
@@ -1547,7 +1561,7 @@ var I18N = {
     riskLink: '查看完整「使用须知」→',
     riskFoot: '继续使用本软件，即表示自行承担因使用不当造成的风险。',
     riskAgree: '同意并使用', riskQuit: '退出',
-    secIcon: '应用图标', iconExpand: '展开', iconCollapse: '折叠', loading: '读取中…',
+    secIcon: '应用图标', listPics: '展示列表内应用图标', iconExpand: '展开', iconCollapse: '折叠', loading: '读取中…',
     secAgo: ' 秒前', minAgo: ' 分钟前', locating: '正在寻找应用（碰屏幕可停止）',
     locFound: '已找到 {n}', locNotFound: '没找到 {n}',
     idxTitle: '初始化应用查找', idxStart: '开始', idxRunning: '处理中…',
@@ -1979,7 +1993,7 @@ var I18N = {
     riskLink: 'Read the full usage notes →',
     riskFoot: 'Continued use means accepting responsibility for any risk caused by misuse.',
     riskAgree: 'Agree and continue', riskQuit: 'Quit',
-    secIcon: 'App icon', iconExpand: 'More', iconCollapse: 'Less', loading: 'Loading…',
+    secIcon: 'App icon', listPics: 'Show icons in app list', iconExpand: 'More', iconCollapse: 'Less', loading: 'Loading…',
     secAgo: 's ago', minAgo: 'm ago', locating: 'Looking for app (tap to stop)',
     locFound: 'Found {n}', locNotFound: 'Not found: {n}',
     idxTitle: 'App lookup index', idxStart: 'Start', idxRunning: 'Working…',
@@ -4575,6 +4589,85 @@ var shownList = [];
 var renderedCount = 0;
 var CHUNK = 40;
 
+// Only visible rows own an image. Serialize reads and discard stale callbacks after a redraw.
+var resetListPics=(function(){
+  var list=document.getElementById('list'),toggle=document.getElementById('listPics');
+  var cache=new Map(),visible=new Set(),generation=0,pending=false,timer=0;
+  toggle.checked=localStorage.getItem('listPics')!=='0';
+  function paint(row,data){
+    row.classList.toggle('no-pic',!data);
+    if(data)row.style.setProperty('--pic','url(data:image/png;base64,'+data+')');
+    else row.style.removeProperty('--pic');
+  }
+  function pump(){
+    if(!toggle.checked||document.hidden)return;
+    var next;
+    visible.forEach(function(row){
+      if(!list.contains(row)){visible.delete(row);return;}
+      if(row.style.getPropertyValue('--pic')||row.classList.contains('no-pic'))return;
+      var pkg=row.getAttribute('data-pkg');
+      if(cache.has(pkg))paint(row,cache.get(pkg));
+      else if(!next)next=pkg;
+    });
+    if(!next||pending||timer)return;
+    pending=true;
+    var token=generation;
+    window.__listIcon(next).catch(function(){return '';}).then(function(data){
+      pending=false;
+      if(token===generation){
+        if(cache.size>=32)cache.delete(cache.keys().next().value);
+        if(typeof data==='string'&&data)cache.set(next,data);
+        else visible.forEach(function(row){if(row.getAttribute('data-pkg')===next)paint(row,'');});
+      }
+      pump();
+    });
+  }
+  function later(){
+    clearTimeout(timer);
+    timer=setTimeout(function(){timer=0;pump();},75);
+  }
+  var observer=window.IntersectionObserver&&new IntersectionObserver(function(items){
+    items.forEach(function(x){
+      var row=x.target;
+      if(x.intersectionRatio>0&&list.contains(row))visible.add(row);
+      else{visible.delete(row);row.style.removeProperty('--pic');}
+    });
+    pump();
+  },{root:list});
+  function observe(row){
+    if(row.nodeType===1&&row.hasAttribute('data-pkg'))observer.observe(row);
+  }
+  var changes=new MutationObserver(function(records){
+    records.forEach(function(m){
+      Array.prototype.forEach.call(m.removedNodes,function(row){
+        if(row.nodeType===1){observer.unobserve(row);visible.delete(row);}
+      });
+      Array.prototype.forEach.call(m.addedNodes,observe);
+    });
+  });
+  function reset(){
+    generation++;cache.clear();visible.clear();
+    var on=!!(toggle.checked&&observer&&window.__listIcon);
+    list.classList.toggle('pics',on);
+    changes.disconnect();
+    if(observer)observer.disconnect();
+    Array.prototype.forEach.call(list.children,function(row){
+      row.style.removeProperty('--pic');row.classList.remove('no-pic');
+      if(on)observe(row);
+    });
+    list.removeEventListener('scroll',later);
+    if(on){
+      changes.observe(list,{childList:true});
+      list.addEventListener('scroll',later,{passive:true});
+      later();
+    }
+  }
+  toggle.onchange=function(){localStorage.setItem('listPics',this.checked?'1':'0');reset();};
+  document.addEventListener('visibilitychange',pump);
+  reset();
+  return reset;
+})();
+
 function grpHdrHtml(g){
   var isF = g._grp === 'frozen';
   var tagCls = isF ? 'tag f' : 'tag w';
@@ -5397,6 +5490,7 @@ function fillNames(d,rev,epoch){
 }
 function applyBrief(d,rev,epoch){
   if(!d.adb_ok||!d.snapshot){applyData(d);return;}
+  resetListPics();
   var prev=new Map();
   apps.forEach(function(a){prev.set(a.pkg,a);});
   d.apps.forEach(function(a){

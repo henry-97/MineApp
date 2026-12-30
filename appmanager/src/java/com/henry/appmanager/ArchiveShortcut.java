@@ -674,6 +674,40 @@ public final class ArchiveShortcut {
         return Icon.createWithBitmap(bmp);
     }
 
+    /** Display only. Never probe packages through an ADB command for a thumbnail. */
+    static String listIcon(Context ctx, String pkg) {
+        if (!RestrictionPolicy.valid(pkg)) return "";
+        Bitmap bmp = null;
+        try {
+            Drawable d = loadOriginalDrawable(ctx, pkg, findLauncherEntry(ctx, pkg));
+            if (d == null) return "";
+            final int size=72;
+            bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, size, size);
+            d.draw(new Canvas(bmp));
+            // Trim transparent launcher padding without stretching the artwork.
+            int[] pixels=new int[size*size];
+            bmp.getPixels(pixels,0,size,0,0,size,size);
+            int l=size,t=size,r=-1,b=-1;
+            for(int p=0;p<pixels.length;p++){
+                if((pixels[p]>>>24)<12)continue;
+                int x=p%size,y=p/size;
+                l=Math.min(l,x);r=Math.max(r,x);
+                t=Math.min(t,y);b=Math.max(b,y);
+            }
+            if(r<0)return "";
+            Bitmap trimmed=Bitmap.createBitmap(bmp,l,t,r-l+1,b-t+1);
+            if(trimmed!=bmp){bmp.recycle();bmp=trimmed;}
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            if (bmp.compress(Bitmap.CompressFormat.PNG, 100, bytes))
+                return android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (RuntimeException ignored) {
+        } finally {
+            if (bmp != null) bmp.recycle();
+        }
+        return "";
+    }
+
     private static Drawable loadOriginalDrawable(Context ctx, String pkg, ResolveInfo ri) {
         PackageManager pm = ctx.getPackageManager();
         if (ri != null) {
