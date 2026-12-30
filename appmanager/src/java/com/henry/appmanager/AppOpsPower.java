@@ -8,7 +8,6 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.BatteryManager;
 import android.os.Build;
-import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,40 +35,19 @@ import java.util.regex.Pattern;
  */
 public final class AppOpsPower {
 
-    private static final class OpDef {
-        final String op;
-        final String group; // "bg" background | "priv" individual privacy controls
-        final boolean toggle;
-
-        OpDef(String op, String group, boolean toggle) {
-            this.op = op;
-            this.group = group;
-            this.toggle = toggle;
-        }
-    }
-
-    private static final OpDef[] CURATED_OPS = new OpDef[] {
-        new OpDef("RUN_IN_BACKGROUND", "bg", true),
-        new OpDef("RUN_ANY_IN_BACKGROUND", "bg", true),
-        new OpDef("WAKE_LOCK", "bg", true),
-        new OpDef("START_FOREGROUND", "bg", true),
-        new OpDef("SCHEDULE_EXACT_ALARM", "bg", true),
-        new OpDef("COARSE_LOCATION", "priv", true),
-        new OpDef("FINE_LOCATION", "priv", true),
-        new OpDef("READ_CLIPBOARD", "priv", true),
-        new OpDef("CAMERA", "priv", true),
-        new OpDef("RECORD_AUDIO", "priv", true),
-        new OpDef("SYSTEM_ALERT_WINDOW", "priv", true),
-        new OpDef(RestrictionPolicy.SENSOR, "priv", true),
-    };
-
-    private static final Set<String> TOGGLEABLE_OPS = new HashSet<String>();
-    private static final Map<String, OpDef> OP_MAP = new LinkedHashMap<String, OpDef>();
+    // Keep the display order independent of the bit positions used by saved policies.
+    private static final Map<String,String> OP_GROUPS=new LinkedHashMap<>();
+    private static final String TIMELINE_OPS;
     static {
-        for (OpDef d : CURATED_OPS) {
-            OP_MAP.put(d.op, d);
-            if (d.toggle) TOGGLEABLE_OPS.add(d.op);
+        for(int i:new int[]{1,0,3,2,4})OP_GROUPS.put(RestrictionPolicy.OPS[i],"bg");
+        for(String op:RestrictionPolicy.PRIVATE_OPS)OP_GROUPS.put(op,"priv");
+        // The sensor override is a SensorService control, not an AppOps event.
+        StringBuilder expr=new StringBuilder();
+        for(String op:OP_GROUPS.keySet())if(!RestrictionPolicy.SENSOR.equals(op)){
+            if(expr.length()>0)expr.append("||");
+            expr.append("o==\"").append(op).append('"');
         }
+        TIMELINE_OPS=expr.toString();
     }
 
     private static final Pattern SAFE_PKG = Pattern.compile("^[A-Za-z0-9._]{2,160}$");
@@ -225,11 +203,7 @@ public final class AppOpsPower {
             boolean isPlugged = plugged != 0 || charging;
             boolean discharging = !isPlugged && !full;
 
-            boolean screenOn = true;
-            try {
-                PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
-                if (pm != null) screenOn = pm.isInteractive();
-            } catch (Throwable ignored) { }
+            boolean screenOn=DevicePower.interactive(ctx);
 
             int typical = BatteryScale.device();
             int reference = typical > 0 ? typical : inferredDesign;
@@ -300,10 +274,9 @@ public final class AppOpsPower {
     }
 
     /** 把实时功率关键字段附加到既有 getBattery() 对象中（纯本地 API，零额外 shell）。 */
-    public static void attachLivePower(Context ctx, JSONObject batteryObj) {
-        if (ctx == null || batteryObj == null) return;
+    static void attachLivePower(JSONObject batteryObj,JSONObject p) {
+        if(p==null)return;
         try {
-            JSONObject p = readLivePower(ctx);
             batteryObj.put("power_mode", p.optInt("power_mode"));
             if (p.optBoolean("supported")) {
                 batteryObj.put("power_factor", p.optInt("power_factor", 1));
@@ -604,7 +577,7 @@ public final class AppOpsPower {
                 Matcher hm = OP_HEADER.matcher(line);
                 if (hm.find()) {
                     String opName = hm.group(1);
-                    if (!OP_MAP.containsKey(opName)) continue;
+                    if (!OP_GROUPS.containsKey(opName)) continue;
                     OpState st = map.get(opName);
                     if (st == null) {
                         st = new OpState(opName);
@@ -684,25 +657,20 @@ public final class AppOpsPower {
             }catch(Exception unavailable){ /* Preserve audit rows if the manifest is unavailable. */ }
             PkgSafety.ensureLoaded(ctx);
             JSONArray arr = new JSONArray();
-            for (OpDef def : CURATED_OPS) {
-                OpState st = parsed.get(def.op);
-                // Some ROMs report an ignored UID mode for every unrequested permission.
-                // Keep actual history and controls, omit inapplicable runtime permissions.
-                if(declared!=null&&("CAMERA".equals(def.op)||"RECORD_AUDIO".equals(def.op)||def.op.endsWith("_LOCATION"))
-                        &&(st==null||st.accessAgo.isEmpty()&&st.rejectAgo.isEmpty())){
-                    String perm=def.op.endsWith("_LOCATION")?"ACCESS_"+def.op:def.op;
-                    if(!declared.contains("android.permission."+perm))continue;
-                }
-                JSONObject item = new JSONObject();
-                item.put("op", def.op);
-                item.put("group", def.group);
-                boolean bg="bg".equals(def.group);
-                JSONObject access=privacy.optJSONObject(def.op);
-                if(RestrictionPolicy.SENSOR.equals(def.op)&&access==null)continue;
-                item.put("toggle",bg?def.toggle:access!=null&&access.optBoolean("toggle"));
+            for (String op : OP_GROUPS.keySet()) {
+                OpState st=parsed.get(op);
+                String permission=RestrictionPolicy.runtimePermission(op);
+                if(permission!=null&&declared!=null&&!declared.contains(permission)
+                    &&(st==null||st.accessAgo.isEmpty()&&st.rejectAgo.isEmpty()))continue;
+                String group=OP_GROUPS.get(op);
+                JSONObject item=new JSONObject().put("op",op).put("group",group);
+                boolean bg="bg".equals(group);
+                JSONObject access=privacy.optJSONObject(op);
+                if(RestrictionPolicy.SENSOR.equals(op)&&access==null)continue;
+                item.put("toggle",bg||(access!=null&&access.optBoolean("toggle")));
                 if(access!=null&&access.optBoolean("tri"))
                     item.put("tri",true).put("canAllow",access.optBoolean("canAllow"));
-                item.put("mode",bg?audit.optString(def.op,"?"):access!=null?access.optString("mode","?"):st==null?"?":st.mode);
+                item.put("mode",bg?audit.optString(op,"?"):access!=null?access.optString("mode","?"):st==null?"?":st.mode);
                 item.put("access", st == null ? "" : st.accessAgo);
                 item.put("reject", st == null ? "" : st.rejectAgo);
                 item.put("dur", st == null ? "" : st.duration);
@@ -726,12 +694,13 @@ public final class AppOpsPower {
         JSONObject o = new JSONObject();
         try {
             if (pkg == null || !SAFE_PKG.matcher(pkg).matches()
-                    || op == null || !TOGGLEABLE_OPS.contains(op)) {
+                    || op == null || !OP_GROUPS.containsKey(op)) {
                 o.put("ok", false);
                 o.put("msg", "invalid_op");
                 return o.toString();
             }
-            o=svc.policy().individual(pkg,op,choice);
+            try{o=svc.policy().individual(pkg,op,choice);}
+            finally{if("bg".equals(OP_GROUPS.get(op)))svc.managementChanged();}
             o.put("pkg",pkg).put("op",op);
         } catch (Throwable t) {
             try {
@@ -818,11 +787,7 @@ public final class AppOpsPower {
             String cmd = "dumpsys appops 2>/dev/null | awk '"
                     + "/^ +Package /{p=$2; sub(/:$/,\"\",p); op=\"\"; next} "
                     + "/^ +[A-Z0-9_]+ \\(/{o=$1; m=$2; gsub(/[():]/,\"\",m); "
-                    + "if(o==\"WAKE_LOCK\"||o==\"RUN_IN_BACKGROUND\"||o==\"RUN_ANY_IN_BACKGROUND\""
-                    + "||o==\"START_FOREGROUND\"||o==\"SCHEDULE_EXACT_ALARM\""
-                    + "||o==\"COARSE_LOCATION\"||o==\"FINE_LOCATION\""
-                    + "||o==\"READ_CLIPBOARD\"||o==\"CAMERA\""
-                    + "||o==\"RECORD_AUDIO\"||o==\"SYSTEM_ALERT_WINDOW\"){op=o; mode=m} else {op=\"\"} next} "
+                    + "if("+TIMELINE_OPS+"){op=o; mode=m} else {op=\"\"} next} "
                     + "op!=\"\" && /Access:|Reject:/{t=$0; sub(/^[[:space:]]+/,\"\",t); "
                     + "print p \"|\" op \"|\" mode \"|\" t}'";
             String raw = svc.shDiag(cmd, 20000);
@@ -837,7 +802,7 @@ public final class AppOpsPower {
                     String op = parts[1].trim();
                     String mode = parts[2].trim();
                     String ev = parts[3].trim();
-                    if (!SAFE_PKG.matcher(pkg).matches() || !OP_MAP.containsKey(op)) continue;
+                    if (!SAFE_PKG.matcher(pkg).matches() || !OP_GROUPS.containsKey(op)) continue;
                     Matcher m = APPOPS_EV_PAT.matcher(ev);
                     if (!m.find()) continue;
                     boolean rejected = "Reject".equals(m.group(1));

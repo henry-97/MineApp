@@ -376,12 +376,7 @@ public class Bridge {
             public String run() throws Exception{
                 android.content.Context ctx=web.getContext().getApplicationContext();
                 if("on".equals(action)||"off".equals(action)){
-                    boolean on="on".equals(action);
-                    AdbAutoRecover.setEnabled(ctx,on);
-                    if(on&&AdbAutoRecover.hasPairKey(ctx)){
-                        if(service.isLive())AdbAutoRecover.ensurePermission(ctx,service);
-                        else AdbAutoRecover.scheduleProbe(ctx);
-                    }
+                    AdbAutoRecover.configure(ctx,service,"on".equals(action));
                 }
                 return AdbAutoRecover.health(ctx,service,"check".equals(action)).toString();
             }
@@ -950,8 +945,7 @@ public class Bridge {
      * @param wantFolder true=只找文件夹（RelativeLayout），false=只找应用图标（TextView）
      */
     private static int[] findNode(String xml, String label, boolean wantFolder) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
         while (m.find()) {
             String tag = m.group();
             String desc = wantFolder ? nodeAttr(tag, "content-desc") : nodeLabel(tag);
@@ -975,8 +969,7 @@ public class Bridge {
 
     /** 精确匹配失败时的兜底：图标描述可能带角标后缀（「微信, 3 条通知」） */
     private static int[] findNodeLoose(String xml, String label) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
         while (m.find()) {
             String tag = m.group();
             String desc = nodeLabel(tag);
@@ -1027,8 +1020,7 @@ public class Bridge {
 
     private static java.util.List<int[]> findFolders(String xml) {
         java.util.List<int[]> out = new java.util.ArrayList<int[]>();
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
         while (m.find()) {
             String tag = m.group();
             String desc = nodeAttr(tag, "content-desc");
@@ -1134,8 +1126,7 @@ public class Bridge {
 
     private java.util.List<Object[]> findFoldersNamed(String xml) {
         java.util.List<Object[]> out = new java.util.ArrayList<Object[]>();
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
         while (m.find()) {
             String tag = m.group();
             String desc = nodeAttr(tag, "content-desc");
@@ -1188,8 +1179,7 @@ public class Bridge {
      * 返回：{current, total, x1,y1, x2,y2, ...}（每个点一组坐标）
      */
     private static int[] parsePager(String xml) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
         int cur = -1, total = -1;
         java.util.List<int[]> dots = new java.util.ArrayList<int[]>();
         int selectedDot=-1;
@@ -1396,71 +1386,51 @@ public class Bridge {
         }
     }
 
-    /**
-     * 提取底部 Dock 栏上可见的图标名称集合（位于屏幕底部 24% 区域）。
-     * 各大桌面（OriginOS / MIUI / ColorOS / OneUI / AOSP）所有真实桌面页共享同一排 Dock，
-     * 而嵌入式负一屏/智能助理会覆盖整屏并隐藏 Dock，是最稳健的跨 ROM 判别特征。
-     */
-    static java.util.Set<String> extractDockLabels(String xml) {
-        java.util.Set<String> dock = new java.util.HashSet<String>();
-        if (xml == null || xml.isEmpty()) return dock;
-        int wLim = SW > 0 ? Math.max(400, (int) (SW * 0.45f)) : 450;
-        int hLim = SH > 0 ? Math.max(400, (int) (SH * 0.25f)) : 450;
-        int dockTop = SH > 0 ? (int) (SH * 0.80f) : 1920;
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
-        while (m.find()) {
-            String tag = m.group();
-            boolean clickable = "true".equals(nodeAttr(tag, "clickable"));
-            String cls = nodeAttr(tag, "class");
-            boolean isTv = cls != null && cls.endsWith("TextView");
-            if (!clickable && !isTv) continue;
-            String lbl = nodeLabel(tag);
-            if (lbl == null || lbl.isEmpty()) continue;
-            int[] bd = parseBounds(nodeAttr(tag, "bounds"));
-            if (bd == null) continue;
-            if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;
-            int w = bd[2] - bd[0], h = bd[3] - bd[1];
-            if (w <= 0 || h <= 0 || w > wLim || h > hLim) continue;
-            int cy = (bd[1] + bd[3]) / 2;
-            if (cy >= dockTop) {
-                String clean = stripBadge(lbl);
-                if (!clean.isEmpty()) dock.add(clean);
-            }
-        }
-        return dock;
+    private static final java.util.regex.Pattern HOME_NODE=java.util.regex.Pattern.compile("<node\\b[^>]*>");
+    private static int[] visibleBounds(String tag){
+        if("false".equals(nodeAttr(tag,"visible-to-user")))return null;
+        int[] box=parseBounds(nodeAttr(tag,"bounds"));
+        if(box==null||box[2]<=box[0]||box[3]<=box[1])return null;
+        return onScreen(box[0],box[1],box[2],box[3])?box:null;
     }
-
-    /** 统计当前屏（Dock 上方）可见的桌面应用图标数量；提供 installedLabels 时仅计已安装应用。 */
-    static int countVisibleAppIcons(String xml, java.util.Set<String> installedLabels) {
-        if (xml == null || xml.isEmpty()) return 0;
-        int wLim = SW > 0 ? Math.max(400, (int) (SW * 0.45f)) : 450;
-        int hLim = SH > 0 ? Math.max(400, (int) (SH * 0.25f)) : 450;
-        int dockTop = SH > 0 ? (int) (SH * 0.80f) : 1920;
-        java.util.Set<String> found = new java.util.HashSet<String>();
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
-        while (m.find()) {
-            String tag = m.group();
-            String cls = nodeAttr(tag, "class");
-            boolean isTv = cls != null && cls.endsWith("TextView");
-            if(!isTv&&!knownIcon(tag,installedLabels))continue;
-            String lbl = nodeLabel(tag);
-            if (lbl == null || lbl.isEmpty()) continue;
-            int[] bd = parseBounds(nodeAttr(tag, "bounds"));
-            if (bd == null) continue;
-            if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;
-            int w = bd[2] - bd[0], h = bd[3] - bd[1];
-            if (w <= 0 || h <= 0 || w > wLim || h > hLim) continue;
-            int cy = (bd[1] + bd[3]) / 2;
-            if (cy >= dockTop) continue;
-            String clean = stripBadge(lbl);
-            if (clean.isEmpty()) continue;
-            if (installedLabels == null || installedLabels.contains(clean)) {
-                found.add(clean);
+    private static boolean iconSize(int[] box){
+        int width=SW>0?Math.max(400,(int)(SW*.45f)):450;
+        int height=SH>0?Math.max(400,(int)(SH*.25f)):450;
+        return box[2]-box[0]<=width&&box[3]-box[1]<=height;
+    }
+    private static String iconLabel(String tag,java.util.Set<String> known){
+        String name=stripBadge(nodeLabel(tag));
+        if(known!=null&&!known.contains(name)&&knownIcon(tag,known))return stripBadge(nodeAttr(tag,"text"));
+        return name;
+    }
+    // One tree walk for Dock overlap and the number of known apps above it.
+    private static java.util.Set<String> desktopLabels(String xml,java.util.Set<String> installed,
+                                                     java.util.Set<String> dock){
+        java.util.Set<String> icons=new java.util.HashSet<>();
+        int dockTop=SH>0?(int)(SH*.80f):1920;
+        java.util.regex.Matcher m=HOME_NODE.matcher(xml==null?"":xml);
+        while(m.find()){
+            String tag=m.group();
+            int[] box=visibleBounds(tag);
+            if(box==null||!iconSize(box))continue;
+            String cls=nodeAttr(tag,"class");
+            boolean text=cls!=null&&cls.endsWith("TextView");
+            boolean bottom=(box[1]+box[3])/2>=dockTop;
+            if(bottom){
+                if(!text&&!"true".equals(nodeAttr(tag,"clickable")))continue;
+                String name=iconLabel(tag,null);
+                if(!name.isEmpty())dock.add(name);
+            }else if(text||knownIcon(tag,installed)){
+                String name=iconLabel(tag,installed);
+                if(!name.isEmpty()&&(installed==null||installed.contains(name)))icons.add(name);
             }
         }
-        return found.size();
+        return icons;
+    }
+    static java.util.Set<String> extractDockLabels(String xml){
+        java.util.Set<String> dock=new java.util.HashSet<>();
+        desktopLabels(xml,null,dock);
+        return dock;
     }
 
     /**
@@ -1475,9 +1445,9 @@ public class Bridge {
         int homeLen = homeXml == null ? 0 : homeXml.length();
         int curLen = curXml.length();
         boolean shrunk = homeLen > 8000 && curLen < (int) (homeLen * 0.55f);
-        int visibleApps = countVisibleAppIcons(curXml, installedLabels);
+        java.util.Set<String> curDock=new java.util.HashSet<>();
+        int visibleApps=desktopLabels(curXml,installedLabels,curDock).size();
         if (homeDock != null && homeDock.size() >= 2) {
-            java.util.Set<String> curDock = extractDockLabels(curXml);
             int overlap = 0;
             for (String d : homeDock) {
                 if (curDock.contains(d)) overlap++;
@@ -1642,14 +1612,11 @@ public class Bridge {
      */
     static String pageSignature(String xml) {
         if (xml == null || xml.isEmpty()) return "";
-        int wLim = SW > 0 ? Math.max(400, (int) (SW * 0.45f)) : 450;
-        int hLim = SH > 0 ? Math.max(400, (int) (SH * 0.25f)) : 450;
         int fullW = SW > 0 ? (int) (SW * 0.96f) : 1040;
         int fullH = SH > 0 ? (int) (SH * 0.85f) : 2040;
         java.util.TreeSet<String> icons = new java.util.TreeSet<String>();
         java.util.TreeSet<String> widgets = new java.util.TreeSet<String>();
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
         while (m.find()) {
             String tag = m.group();
             boolean clickable = "true".equals(nodeAttr(tag, "clickable"));
@@ -1658,12 +1625,10 @@ public class Bridge {
             if (!clickable && !isTv) continue;
             String lbl = nodeLabel(tag);
             if (lbl == null || lbl.isEmpty()) continue;
-            int[] bd = parseBounds(nodeAttr(tag, "bounds"));
-            if (bd == null) continue;
-            if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;
-            int w = bd[2] - bd[0], h = bd[3] - bd[1];
-            if (w <= 0 || h <= 0) continue;
-            if (w <= wLim && h <= hLim) {
+            int[] bd=visibleBounds(tag);
+            if(bd==null)continue;
+            int w=bd[2]-bd[0],h=bd[3]-bd[1];
+            if(iconSize(bd)){
                 String clean = stripBadge(lbl);
                 if (!clean.isEmpty()) icons.add(clean);
             } else if (w < fullW || h < fullH) {
@@ -2818,23 +2783,15 @@ public class Bridge {
 
     private int indexPage(JSONObject index, String xml, int page, String folder) {
         int n = 0;
-        int wLim = SW > 0 ? Math.max(400, (int) (SW * 0.45f)) : 450;
-        int hLim = SH > 0 ? Math.max(400, (int) (SH * 0.25f)) : 450;
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("<node\\b[^>]*>").matcher(xml);
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
         while (m.find()) {
             String tag = m.group();
             String cls = nodeAttr(tag, "class");
-            if("false".equals(nodeAttr(tag,"visible-to-user")))continue;
             boolean known=knownIcon(tag,indexLabels);
-            boolean standard=cls!=null&&cls.endsWith("TextView");
-            if(!known&&!standard)continue;
-            int[] bd=parseBounds(nodeAttr(tag,"bounds"));
-            if(bd==null||!onScreen(bd[0],bd[1],bd[2],bd[3]))continue;
-            int width=bd[2]-bd[0],height=bd[3]-bd[1];
-            if(width<=0||height<=0||width>wLim||height>hLim)continue;
-            String name=stripBadge(nodeLabel(tag));
-            if(known&&!indexLabels.contains(name))name=stripBadge(nodeAttr(tag,"text"));
+            if(!known&&(cls==null||!cls.endsWith("TextView")))continue;
+            int[] bd=visibleBounds(tag);
+            if(bd==null||!iconSize(bd))continue;
+            String name=iconLabel(tag,indexLabels);
             if(!known&&!"true".equals(nodeAttr(tag,"clickable"))&&
                     stripBadge(nodeAttr(tag,"content-desc")).isEmpty())continue;
             if (name.isEmpty() || index.has(name)) continue;
@@ -3647,33 +3604,8 @@ public class Bridge {
             @Override
             public String run() {
                 try {
-                    // 全量 dump 有 430KB / 4000 行，传回来太重（实测拿不到完整内容）。
-                    // 在设备侧用 grep 保留「包名行」和所有「[status=...] 行」（约 30KB / <1s），
-                    // 既能恢复重装后的全部已 AOT 状态，也能感知 OTA 回退；走重查询连接不与 AOT 编译抢锁。
-                    String out = service.shellSlow(
-                            "dumpsys package dexopt | grep -E '^  \\[|\\[status='", 30000);
-                    if (out == null || out.startsWith("ERR:") || out.indexOf('[') < 0) {
-                        android.util.Log.w("Bridge", "aotsync 未拿到有效输出: "
-                                + (out == null ? "null" : out.substring(0, Math.min(120, out.length()))));
-                        return "{\"__err\":true}";
-                    }
-                    JSONObject map = new JSONObject();
-                    String cur = null;
-                    String[] lines = out.split("\n");
-                    for (int i = 0; i < lines.length; i++) {
-                        String t = lines[i].trim();
-                        // 包名行形如 "[com.tencent.mm]"：方括号包裹、内部无空格
-                        if (t.length() > 2 && t.charAt(0) == '[' && t.charAt(t.length() - 1) == ']'
-                                && t.indexOf(' ') < 0 && t.indexOf('.') > 0) {
-                            cur = t.substring(1, t.length() - 1);
-                        } else if (cur != null && t.contains("status=")) {
-                            int a = t.indexOf("status=") + 7;
-                            int b = t.indexOf(']', a);
-                            String st = b > a ? t.substring(a, b).trim() : "";
-                            if (!st.isEmpty() && !map.has(cur)) map.put(cur, st);   // 只取首个（主 abi）
-                        }
-                    }
-                    return map.toString();
+                    java.util.Map<String,String> states=AotKeeper.queryAllDexoptStatus(service);
+                    return states==null?"{\"__err\":true}":new JSONObject(states).toString();
                 } catch (Throwable e) {
                     android.util.Log.w("Bridge", "aotsync 失败: " + e);
                     return "{\"__err\":true}";
@@ -4330,30 +4262,6 @@ public class Bridge {
         });
     }
 
-    private static String queryDisplayName(android.content.Context ctx, android.net.Uri uri) {
-        String name = null;
-        android.database.Cursor c = null;
-        try {
-            c = ctx.getContentResolver().query(uri,
-                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME},
-                    null, null, null);
-            if (c != null && c.moveToFirst() && !c.isNull(0)) {
-                name = c.getString(0);
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (c != null) try { c.close(); } catch (Throwable ignored) { }
-        }
-        if (name == null || name.trim().isEmpty()) {
-            String seg = uri.getLastPathSegment();
-            if (seg != null) {
-                int slash = Math.max(seg.lastIndexOf('/'), seg.lastIndexOf(':'));
-                name = slash >= 0 ? seg.substring(slash + 1) : seg;
-            }
-        }
-        return name == null ? "" : name.trim();
-    }
-
     private static long queryFileSize(android.content.Context ctx, android.net.Uri uri) {
         android.database.Cursor c = null;
         try {
@@ -4421,7 +4329,7 @@ public class Bridge {
                 emitApkFail("no_context", "", "", "", "", "", 0L);
                 return;
             }
-            displayName = queryDisplayName(ctx, uri);
+            displayName = BackupStore.queryDisplayName(ctx, uri);
             long expectedSize = queryFileSize(ctx, uri);
             if (!isSupportedApkName(displayName)) {
                 emitApkFail("bad_ext", displayName, "", "", "", "", Math.max(0L, expectedSize));
@@ -5022,36 +4930,19 @@ public class Bridge {
     private static JSONObject queryGithubUpdate(boolean multi) throws Exception {
         String text = readHttpText(GITHUB_RELEASES_URL, "application/vnd.github+json", 2 * 1024 * 1024);
         JSONArray arr = new JSONArray(text);
-        JSONObject latest = null;
-        String latestVer = "";
-        for (int i = 0; i < arr.length(); i++) {
-            JSONObject row = arr.optJSONObject(i);
-            if (row == null || row.optBoolean("draft")) continue;
-            if (!multi && row.optBoolean("prerelease")) continue;
-            String ver = verOfTag(row.optString("tag_name", ""));
-            if (ver.isEmpty()) continue;
-            if (latest == null || cmpVer(ver, latestVer) > 0) {
-                latest = row;
-                latestVer = ver;
-            }
+        JSONObject latest=null,asset=null;
+        String latestVer="";
+        for(int i=0;i<arr.length();i++){
+            JSONObject row=arr.optJSONObject(i);
+            if(row==null||row.optBoolean("draft")||(!multi&&row.optBoolean("prerelease")))continue;
+            String ver=verOfTag(row.optString("tag_name",""));
+            if(ver.isEmpty()||cmpVer(ver,latestVer)<=0)continue;
+            JSONObject candidate=editionAsset(row.optJSONArray("assets"),multi);
+            if(candidate!=null){latest=row;latestVer=ver;asset=candidate;}
         }
-        if (latest == null || !hasAssetFor(latest, multi)) return null;
-
-        String apk = "";
-        long size = 0;
-        JSONArray assets = latest.optJSONArray("assets");
-        if (assets != null) {
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject asset = assets.optJSONObject(i);
-                if (asset == null) continue;
-                String name = asset.optString("name", "").toLowerCase(Locale.US);
-                if (!name.endsWith(".apk") || (name.contains("multi") != multi)) continue;
-                apk = asset.optString("browser_download_url", "");
-                size = asset.optLong("size", 0L);
-                break;
-            }
-        }
-        if (apk.isEmpty()) return null;
+        if(asset==null)return null;
+        String apk=asset.optString("browser_download_url","");
+        long size=asset.optLong("size",0L);
         JSONObject out = new JSONObject();
         out.put("found", true);
         out.put("ver", latestVer);
@@ -5071,7 +4962,7 @@ public class Bridge {
                 ? ed.optString("version", root.optString("version", "")).trim()
                 : root.optString("version", "").trim();
         String apk = ed != null ? ed.optString("apk", "").trim() : "";
-        if (ver.isEmpty() || !apk.startsWith(SITE_BASE) || !apk.toLowerCase(Locale.US).endsWith(".apk")) {
+        if (ver.isEmpty() || !apk.startsWith(SITE_BASE) || !editionMatches(apk,multi)) {
             return null;
         }
         JSONObject out = new JSONObject();
@@ -5123,12 +5014,7 @@ public class Bridge {
             public String run() {
                 try {
                     boolean multi = isMulti();
-                    String curVer = "";
-                    try {
-                        curVer = web.getContext().getPackageManager()
-                                .getPackageInfo(web.getContext().getPackageName(), 0).versionName;
-                    } catch (Throwable ignored) { }
-
+                    String curVer=BuildCfg.APP_VERSION;
                     JSONObject github = null;
                     JSONObject site = null;
                     try { github = queryGithubUpdate(multi); } catch (Throwable ignored) { }
@@ -5136,6 +5022,7 @@ public class Bridge {
 
                     String githubVer = github == null ? "" : github.optString("ver", "");
                     String siteVer = site == null ? "" : site.optString("ver", "");
+                    if(github==null&&site==null)return "{\"ok\":false}";
                     boolean githubNewer = github != null && cmpVer(githubVer, curVer) > 0;
                     boolean siteNewer = site != null && cmpVer(siteVer, curVer) > 0;
                     JSONObject chosen = null;
@@ -5148,7 +5035,7 @@ public class Bridge {
                     }
 
                     JSONObject o = new JSONObject();
-                    o.put("ok", true);
+                    o.put("ok", true).put("newer",chosen!=null);
                     if (chosen == null) {
                         o.put("tag", "");
                         o.put("ver", "");
@@ -5169,7 +5056,7 @@ public class Bridge {
                             : "";
                     o.put("tag", "v" + chosenVer);
                     o.put("ver", chosenVer);
-                    o.put("url", githubChosen ? chosen.optString("url", SITE_BASE) : chosen.optString("url", SITE_BASE));
+                    o.put("url", chosen.optString("url", SITE_BASE));
                     o.put("fallback_page", SITE_BASE);
                     o.put("name", chosen.optString("name", "MineApp " + chosenVer));
                     o.put("apk", chosen.optString("apk", ""));
@@ -5199,20 +5086,19 @@ public class Bridge {
         return "";
     }
 
-    /**
-     * 统一 Release 里必须按包名选择资产：经典版不能拿 multi，多通道版
-     * 不能拿经典版。找不到对应资产时宁可显示“已是最新”，也不能装错包。
-     */
-    private static boolean hasAssetFor(JSONObject rel, boolean multi) {
-        org.json.JSONArray assets = rel.optJSONArray("assets");
-        if (assets == null) return false;
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject a = assets.optJSONObject(i);
-            if (a == null) continue;
-            String nm = a.optString("name", "").toLowerCase();
-            if (nm.endsWith(".apk") && (nm.contains("multi") == multi)) return true;
+    static boolean editionMatches(String path,boolean multi){
+        String file=path.substring(path.lastIndexOf('/')+1).toLowerCase(Locale.US);
+        return file.endsWith(".apk")&&file.contains("multi")==multi;
+    }
+
+    private static JSONObject editionAsset(JSONArray assets,boolean multi){
+        if(assets!=null)for(int i=0;i<assets.length();i++){
+            JSONObject asset=assets.optJSONObject(i);
+            if(asset==null||!editionMatches(asset.optString("name",""),multi))continue;
+            String url=asset.optString("browser_download_url","");
+            if(url.startsWith("https://")&&editionMatches(url,multi))return asset;
         }
-        return false;
+        return null;
     }
 
     /**
@@ -5329,15 +5215,13 @@ public class Bridge {
         });
     }
 
-    /** arg: "" 读取白名单；否则把该字符串写回 */
+    /** 空字符串读取。保存请求带旧值和目标值，防止覆盖并发更改。 */
     @JavascriptInterface
     public void millet(final int id, final String arg) {
         dispatch(id, new Task() {
             @Override
             public String run() {
-                return arg.isEmpty()
-                        ? "{\"list\":\"" + service.getMillet().replace("\"", "") + "\"}"
-                        : "{\"list\":\"" + service.setMillet(arg).replace("\"", "") + "\"}";
+                return service.milletJson(arg);
             }
         });
     }
@@ -5791,46 +5675,30 @@ public class Bridge {
         });
     }
 
-    /** arg = JSON {archived:[...], restricted:[...], labels:{...}}：保存备份 JSON 到指定目录。 */
     @JavascriptInterface
-    public void backupsave(final int id, final String arg) {
-        dispatchNet(id, new Task() {
-            @Override
-            public String run() {
-                try {
-                    android.content.Context ctx = web == null ? null : web.getContext();
-                    if (ctx == null) return "{\"ok\":false,\"err\":\"no_context\"}";
-                    JSONObject j = new JSONObject(arg == null ? "{}" : arg);
-                    JSONObject saved = BackupStore.saveBackup(ctx,j);
+    public void backupsave(final int id,final String arg){exportBackup(id,arg,false);}
+    @JavascriptInterface
+    public void backupshare(final int id,final String arg){exportBackup(id,arg,true);}
+
+    private void exportBackup(int id,final String arg,final boolean share){
+        dispatchNet(id,new Task(){
+            @Override public String run(){
+                try{
+                    android.content.Context ctx=web==null?null:web.getContext();
+                    if(ctx==null)return "{\"ok\":false,\"err\":\"no_context\"}";
+                    JSONObject input=new JSONObject(arg==null?"{}":arg);
+                    if(share){
+                        byte[] bytes=(BackupStore.buildBackupPayload(input).toString(2)+"\n").getBytes("UTF-8");
+                        return LogShareProvider.shareBackupJson(ctx,bytes,BackupStore.defaultFileName(),
+                                !"en".equals(input.optString("lang","zh")));
+                    }
+                    JSONObject saved=BackupStore.saveBackup(ctx,input);
                     if(saved.optBoolean("ok"))AdbService.opDiag("backup archived="+saved.optInt("archived_count")
                             +" restricted="+saved.optInt("restricted_count"));
                     return saved.toString();
-                } catch (Throwable t) {
-                    return "{\"ok\":false,\"err\":\"save_fail\",\"msg\":"
-                            + JSONObject.quote(String.valueOf(t.getMessage())) + "}";
-                }
-            }
-        });
-    }
-
-    /** arg = JSON {archived:[...], restricted:[...], labels:{...}, lang:"zh"|"en"}：分享列表备份 JSON。 */
-    @JavascriptInterface
-    public void backupshare(final int id, final String arg) {
-        dispatchNet(id, new Task() {
-            @Override
-            public String run() {
-                try {
-                    android.content.Context ctx = web == null ? null : web.getContext();
-                    if (ctx == null) return "{\"ok\":false,\"err\":\"no_context\"}";
-                    JSONObject j = new JSONObject(arg == null ? "{}" : arg);
-                    boolean zh = !"en".equals(j.optString("lang", "zh"));
-                    JSONObject doc = BackupStore.buildBackupPayload(j);
-                    byte[] bytes = (doc.toString(2) + "\n").getBytes("UTF-8");
-                    return LogShareProvider.shareBackupJson(
-                            ctx, bytes, BackupStore.defaultFileName(), zh);
-                } catch (Throwable t) {
-                    return "{\"ok\":false,\"err\":\"error\",\"msg\":"
-                            + JSONObject.quote(String.valueOf(t.getMessage())) + "}";
+                }catch(Throwable t){
+                    return "{\"ok\":false,\"err\":\""+(share?"error":"save_fail")+"\",\"msg\":"
+                            +JSONObject.quote(String.valueOf(t.getMessage()))+"}";
                 }
             }
         });
@@ -5894,34 +5762,9 @@ public class Bridge {
                         return;
                     }
                     JSONObject j = new JSONObject(arg == null ? "{}" : arg);
-                    java.util.Set<String> rSet = BackupStore.sanitizePkgSet(j.optJSONArray("restricted"));
-                    java.util.Set<String> fSet = BackupStore.sanitizePkgSet(j.optJSONArray("archived"));
-                    JSONArray rArr = new JSONArray();
-                    for (String p : rSet) rArr.put(p);
-                    JSONArray fArr = new JSONArray();
-                    for (String p : fSet) fArr.put(p);
-
-                    int restrictOk = 0, restrictFail = 0;
-                    int freezeOk = 0, freezeFail = 0;
-
-                    if (rArr.length() > 0) {
-                        JSONObject rr = new JSONObject(service.batch(rArr.toString(), "restrict"));
-                        restrictOk = rr.optInt("ok", 0);
-                        JSONArray rf = rr.optJSONArray("fail");
-                        restrictFail = rf == null ? 0 : rf.length();
-                    }
-                    if (fArr.length() > 0) {
-                        JSONObject fr = new JSONObject(service.batch(fArr.toString(), "freeze"));
-                        freezeOk = fr.optInt("ok", 0);
-                        JSONArray ff = fr.optJSONArray("fail");
-                        freezeFail = ff == null ? 0 : ff.length();
-                    }
-
+                    restoreGroup(j,out,"restricted","restrict");
+                    restoreGroup(j,out,"archived","freeze");
                     out.put("ok", true);
-                    out.put("freeze_ok", freezeOk);
-                    out.put("freeze_fail", freezeFail);
-                    out.put("restrict_ok", restrictOk);
-                    out.put("restrict_fail", restrictFail);
                     replyNow(id, out.toString());
                 } catch (Throwable t) {
                     try {
@@ -5935,6 +5778,13 @@ public class Bridge {
                 }
             }
         });
+    }
+
+    private void restoreGroup(JSONObject input,JSONObject out,String group,String action)throws Exception{
+        JSONArray items=new JSONArray(BackupStore.sanitizePkgSet(input.optJSONArray(group)));
+        JSONObject result=items.length()==0?null:new JSONObject(service.batch(items.toString(),action));
+        int done=result==null?0:result.optInt("ok",0);
+        out.put(action+"_ok",done).put(action+"_fail",items.length()-done);
     }
 
     /** 设置页版本号连击三下：导出本应用日志并拉起系统原生文件分享面板（无需 ADB） */

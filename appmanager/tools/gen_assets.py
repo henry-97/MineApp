@@ -81,7 +81,7 @@ SHIM = r"""
     else if (ep === 'battsettings') p = call('battSettings', '');
     else if (ep === 'shortcutkeep') p = call(ep, body.sec == null ? '' : String(body.sec));
     else if (ep === 'tune') p = call(ep, body.k || '');
-    else if (ep === 'millet') p = call(ep, body.csv || '');
+    else if (ep === 'millet') p = call(ep, typeof body.csv==='string'?JSON.stringify(body):'');
     else if (ep === 'name') p = call(ep, body.name || '');
     else if (ep === 'icon') p = call(ep, body.key || '');
     else if (ep === 'kill') p = call(ep, (body.pkg || '') + '|' + (body.pss || 0));

@@ -563,10 +563,12 @@ border-top:0.5px solid var(--line);padding:12px 18px calc(12px + env(safe-area-i
 display:flex;flex-direction:column}
 #list{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 #empty{flex:none}
-#info{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);line-height:1.4}
-#info .i-sel{flex:none}
+#info{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;font-size:13px;color:var(--ink2);line-height:1.4}
+#info .i-sel{display:flex;align-items:center;flex-wrap:wrap}
 #info .i-mem{margin-left:auto;flex:none;color:var(--ink3);text-align:right}
 #info .i-mem b{color:var(--ink2)}
+body.has-sel #info .i-mem{font-size:12px}
+@media(max-width:380px){body.has-sel footer{padding-left:12px;padding-right:12px}}
 #restrictionNote{font-size:13px;line-height:1.45;color:var(--ink2);margin-top:5px}
 #battery{flex:1;line-height:1.4}
 .btns{display:flex;gap:8px;margin-top:10px;max-height:60px;opacity:1;
@@ -575,8 +577,11 @@ transition:max-height .24s cubic-bezier(.22,.8,.28,1),opacity .2s ease,transform
 body.no-info:not(.has-sel) .btns{max-height:0;opacity:0;margin-top:0;
 transform:translateY(16px);pointer-events:none}
 .btns button{flex:1;padding:0 6px;font-size:16px;min-height:36px}
+html:lang(en) .btns button{padding:0 2px;font-size:clamp(12px,3.6vw,16px)}
+html:lang(en) .btns{gap:4px}
 #info b{color:var(--ink);font-weight:600}
-#clearSel{color:#185fa5;margin-left:8px;font-size:12px;text-decoration:underline}
+#info button{background:none;color:var(--blue);margin:-5px 0 -5px 4px;padding:5px 3px;min-height:0;font-size:12px;text-decoration:underline}
+html.dark #info button{color:#8ac3fa}
 .mfoot{flex:none;display:flex;align-items:center;gap:10px;background:var(--card);
 border-top:0.5px solid var(--line);padding:10px 18px calc(10px + env(safe-area-inset-bottom))}
 #milletSel{flex:none;font-size:13px;color:var(--ink2);line-height:1.4}
@@ -1140,6 +1145,7 @@ riskDecide(true);
 <script>
 var apps = [];
 var keep = new Set(JSON.parse(localStorage.getItem('keep') || '[]'));
+var selectedOnly=false, beforeReviewTop=0;
 /* 已由本应用做过 AOT 预编译的包（本地记录；dexopt 全量查询太大，不适合每次刷新跑） */
 var aotDone = new Set(JSON.parse(localStorage.getItem('aot') || '[]'));
 /* 各应用最后一次前台使用时间（毫秒），供「闲置」排序 */
@@ -1239,6 +1245,7 @@ var I18N = {
     infoMem: '内存 <b>{u}/{g}G</b> ({p}%)',
     memSel: '内存 <b>{u}G</b> ({p}%)',
     clearSel: '清空',
+    onlySelected: '仅看选中', showAll: '显示全部',
     picked: '已选',
     tagArchived: '已归档', tagRestricted: '已限制', tagWhite: '白名单', tagSystem: '系统',
     milletNow: '当前名单 {n} 个',
@@ -1665,6 +1672,7 @@ var I18N = {
     infoMem: 'RAM <b>{u}/{g}G</b> ({p}%)',
     memSel: 'RAM <b>{u}G</b> ({p}%)',
     clearSel: 'Clear',
+    onlySelected: 'Selected only', showAll: 'Show all',
     picked: 'Picked',
     tagArchived: 'Archived', tagRestricted: 'Restricted', tagWhite: 'Allowlisted', tagSystem: 'System',
     milletNow: 'currently {n}',
@@ -2869,68 +2877,31 @@ function loadBackupState(){
     .catch(function(){});
 }
 
-function doBackupSave(){
-  if (bkBusy) return;
-  if (!apps.length){ toast(T('bkNeedList')); return; }
-  var cur = collectBackupLists();
-  if (!cur.archived.length && !cur.restricted.length){
-    toast(T('bkEmptyList'));
-    return;
-  }
+function exportBackup(share){
+  if(bkBusy)return;
+  if(!apps.length||!adbOk||policyWrites){toast(T('bkNeedList'));return;}
+  var cur=collectBackupLists();
+  if(!cur.archived.length&&!cur.restricted.length){toast(T('bkEmptyList'));return;}
   setBkBusy(true);
-  renderBkStat('', T('bkSaving'), '');
-  fetch('/api/backupsave', {
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify(cur)
-  }).then(function(r){ return r.json(); })
-    .then(function(d){
-      setBkBusy(false);
-      if (d && d.ok){
-        var msg = T2('bkSaveOk', {a: d.archived_count || 0, r: d.restricted_count || 0});
-        renderBkStat('ok', msg, d.location || d.file || '');
-        toast(msg);
-      } else {
-        var em = T('bkSaveFail');
-        renderBkStat('err', em, (d && d.msg) || '');
-        toast(em);
-      }
-    })
-    .catch(function(){
-      setBkBusy(false);
-      renderBkStat('err', T('bkSaveFail'), '');
-      toast(T('bkSaveFail'));
-    });
-}
-
-function doBackupShare(){
-  if (bkBusy) return;
-  if (!apps.length){ toast(T('bkNeedList')); return; }
-  var cur = collectBackupLists();
-  if (!cur.archived.length && !cur.restricted.length){
-    toast(T('bkEmptyList'));
-    return;
+  if(share){
+    toast(T('bkSharing'),1500);
+    cur.lang=lang()==='en'?'en':'zh';
+  }else renderBkStat('',T('bkSaving'),'');
+  function failed(d){
+    var msg=T(share?'bkShareFail':'bkSaveFail');
+    if(!share)renderBkStat('err',msg,d&&d.msg||'');
+    toast(msg);
   }
-  setBkBusy(true);
-  toast(T('bkSharing'), 1500);
-  cur.lang = lang() === 'en' ? 'en' : 'zh';
-  fetch('/api/backupshare', {
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify(cur)
-  }).then(function(r){ return r.json(); })
-    .then(function(d){
-      setBkBusy(false);
-      if (d && d.ok){
-        toast(T('bkShareOk'));
-      } else {
-        toast(T('bkShareFail'));
-      }
-    })
-    .catch(function(){
-      setBkBusy(false);
-      toast(T('bkShareFail'));
-    });
+  fetch(share?'/api/backupshare':'/api/backupsave',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cur)
+  }).then(function(r){return r.json();}).then(function(d){
+    setBkBusy(false);
+    if(!d||!d.ok){failed(d);return;}
+    if(share){toast(T('bkShareOk'));return;}
+    var msg=T2('bkSaveOk',{a:d.archived_count||0,r:d.restricted_count||0});
+    renderBkStat('ok',msg,d.location||d.file||'');
+    toast(msg);
+  }).catch(function(){setBkBusy(false);failed();});
 }
 
 function doBackupChangeDir(){
@@ -3019,7 +2990,7 @@ window.__onBackupPicked = function(d){
     var a = appByPkg[p];
     if (!a){ ma++; continue; }
     if (a.frozen){ ea++; continue; }
-    if (archiveBlocked(a)){protectedArchive++;continue;}
+    if (!canArchive(a)){protectedArchive++;continue;}
     toFreeze.push(p);
   }
   var toRestrict = [], er = 0, mr = 0;
@@ -3029,7 +3000,7 @@ window.__onBackupPicked = function(d){
     var a2 = appByPkg[p2];
     if (!a2){ mr++; continue; }
     if (a2.restricted){ er++; continue; }
-    if (a2.restrictionGuard||a2.managed||a2.frozen){protectedCount++;continue;}
+    if (!canImportLimit(a2)){protectedCount++;continue;}
     if(observed.has(p2)){extra.push(p2);continue;}
     toRestrict.push(p2);
   }
@@ -3037,7 +3008,7 @@ window.__onBackupPicked = function(d){
   var also=new Set(d.archived_restricted||[]), paired=0;
   toFreeze.forEach(function(pkg){
     var row=appByPkg[pkg];
-    if(!also.has(pkg)||row.restricted||row.managed||row.restrictionGuard)return;
+    if(!also.has(pkg)||!canImportLimit(row))return;
     (observed.has(pkg)?extra:toRestrict).push(pkg);
     paired++;
   });
@@ -3354,7 +3325,7 @@ function applySort(arr, mode){
 /* 白名单置顶：只在 Millet 白名单页用，主界面不参与
    （sort 稳定，非白名单之间保持原顺序） */
 function whiteFirst(arr){
-  arr.sort(function(a, b){ return (b.white ? 1 : 0) - (a.white ? 1 : 0); });
+  arr.sort(function(a,b){return Number(milletSaved.has(b.pkg))-Number(milletSaved.has(a.pkg));});
 }
 
 /* 距上次前台打开的时长：15 s / 5 m / 3 h / 1 d */
@@ -4469,9 +4440,6 @@ function policyDetails(pkg){
     document.getElementById('polOps').onclick=function(){openAppOps(pkg);};
   }).catch(function(){if(id===policyScan)showAlert(appLabelOf(pkg),policyLabel('unknown'));});
 }
-function canUndoPolicy(a){
-  return !a.frozen && (a.restricted || (HAS_BRIDGE && (a.managed || a.policy==='partial')));
-}
 function openPolicySettings(pkg){
   if(!HAS_BRIDGE)return;
   return fetch('/api/policysettings',{method:'POST',body:JSON.stringify({pkg:pkg})})
@@ -4532,8 +4500,7 @@ function syncRowActionBtn(li, pkg, on){
 /* 单行模板 */
 function rowHtml(a){
   var on = keep.has(a.pkg);
-  var cls = 'li' + (a.frozen ? ' frozen' : (a.restricted ? ' restricted' : ''))
-          + (on ? ' on' : '');
+  var cls=rowClass(a,on);
   var aotOn = aotDone.has(aotKey(a));
   var actBtn = rowActionBtnHtml(a, on);
   return '<li class="' + cls + '" data-pkg="' + a.pkg + '" data-icon-ver="' + (+a.ver||0) + '">'
@@ -4687,10 +4654,18 @@ function appendMore(){
   list.insertAdjacentHTML('beforeend', html);
 }
 
-function render(){
+function reviewPosition(on){
+  var q=document.getElementById('q');
+  if(on)beforeReviewTop=q.value?0:document.getElementById('list').scrollTop;
+  selectedOnly=on;
+  q.value='';
+  return on?0:beforeReviewTop;
+}
+function render(top){
+  if(selectedOnly&&!keep.size)top=reviewPosition(false);
   var q = document.getElementById('q').value.trim().toLowerCase();
   var list = document.getElementById('list');
-  if (sortMode === 'default' && !q){
+  if (!selectedOnly && sortMode === 'default' && !q){
     // 默认排序下将「已归档」与「已限制」分别折叠；展开/折叠状态持久记住，刷新列表不重置
     var gF=managedRows.archived,gR=managedRows.restricted,gN=managedRows.other;
     function selected(n,a){return n+(keep.has(a.pkg)?1:0);}
@@ -4710,18 +4685,20 @@ function render(){
     }
     for (var n = 0; n < gN.length; n++) shownList.push(gN[n]);
   } else {
-    shownList = apps.filter(function(a){
-      return !q || a.pkg.toLowerCase().indexOf(q)>=0 || a.label.toLowerCase().indexOf(q)>=0;
+    shownList = selectedOnly?selectedApps():apps.slice();
+    if(q)shownList = shownList.filter(function(a){
+      return a.pkg.toLowerCase().indexOf(q)>=0 || a.label.toLowerCase().indexOf(q)>=0;
     });
     applySort(shownList, sortMode);
   }
 
   // 重绘要保持原来的滚动位置：勾选/取消勾选也会走 render()，
   // 每次都弹回顶部的话，往下翻着选会很崩溃
-  var prevTop = list.scrollTop;
+  var prevTop = typeof top==='number'?top:list.scrollTop;
   renderedCount = 0;
   list.innerHTML = '';
   appendMore();
+  if (prevTop === 0) list.scrollTop=0;
   if (prevTop > 0){
     // 先补铺到足够高，再把滚动位置还原
     var guard = 0;
@@ -4885,7 +4862,7 @@ function openPowerRank(){
           for (var k = 0; k < apps.length; k++){ if (apps[k].pkg === p){ found = true; break; } }
           if (found){
             var q = document.getElementById('q');
-            if (q){ q.value = p; render(); }
+            if (q){ selectedOnly=false; q.value = p; render(0); }
           } else {
             openAppOps(p);
           }
@@ -5166,8 +5143,9 @@ function showBatteryInfo(){
 function updateInfo(){
   var s = T2('infoSel', {n: keep.size, t: apps.length});
   document.getElementById('info').innerHTML =
-      '<span class="i-sel">' + s
-    + (keep.size > 0 ? ' <span id="clearSel">' + T('clearSel') + '</span>' : '')
+      '<span class="i-sel"><span>' + s + '</span>'
+    + (keep.size ? '<button id="clearSel">' + T('clearSel') + '</button>'
+        + '<button id="reviewSel" aria-pressed="'+selectedOnly+'">'+T(selectedOnly?'showAll':'onlySelected')+'</button>' : '')
     + '</span><span class="i-mem" id="infoMem"></span>';
   var lst = document.getElementById('list');
   if (lst) lst.classList.toggle('multi-sel', keep.size > 0);
@@ -5198,8 +5176,18 @@ function updateMemOnly(){
 function archiveBlocked(a){
   return a.archiveProtected||a.safe==='u'||a.safety==='u';
 }
-function canLimit(a){
-  return !a.frozen&&!a.restricted&&!(HAS_BRIDGE&&a.managed);
+function canArchive(a){return !a.unverified&&!a.frozen&&!archiveBlocked(a);}
+function canRestore(a){return !a.unverified&&(a.frozen||a.awake);}
+function canShortcut(a){return !a.unverified&&a.frozen&&!a.disabledOnly&&a.has_icon;}
+function canLimit(a){return !a.unverified&&!a.frozen&&!a.restricted&&!(HAS_BRIDGE&&a.managed);}
+function canUndoPolicy(a){
+  return !a.unverified&&!a.frozen&&(a.restricted||(HAS_BRIDGE&&(a.managed||a.policy==='partial')));
+}
+// Backup import is unattended per package. Only a manual action may try package-only restrictions.
+function canImportLimit(a){return canLimit(a)&&!a.restrictionGuard;}
+function rowClass(a,on){
+  var state=managedGroup(a);
+  return 'li'+(state==='archived'?' frozen':state?' restricted':'')+(on?' on':'');
 }
 function selectedApps(){
   return apps.filter(function(a){return keep.has(a.pkg);});
@@ -5211,35 +5199,18 @@ function updateActions(){
       U = document.getElementById('btnUnrestrict');
   if (!F) return;
   var sel = selectedApps();
-  var n = sel.length;
-  var canArchive = n > 0, canRelease = n > 0, canRestrict = n > 0, canUnrestrict = n > 0;
+  var any=sel.length>0;
+  var shortcut=any&&sel.every(function(a){return a.frozen;});
   var note=document.getElementById('restrictionNote');
   note.hidden=!sel.some(function(a){return canLimit(a)&&archiveBlocked(a);});
   if(!note.hidden)note.textContent=policyText('含受保护组件，不能归档。','Protected apps cannot be archived.');
-  var anyHasIcon = false;
-  for (var i = 0; i < n; i++){
-    var a = sel[i];
-    if (a.frozen||archiveBlocked(a)) canArchive = false;
-    if (!a.frozen&&!a.awake) canRelease = false;
-    if (a.frozen && !a.disabledOnly && a.has_icon) anyHasIcon = true;
-    if (!canLimit(a)) canRestrict = false;
-    if (!canUndoPolicy(a)) canUnrestrict = false;
-  }
-  if (canRelease&&sel.every(function(a){return a.frozen;})){
-    F.textContent = T('pinShortcut');
-    F.setAttribute('data-mode', 'shortcut');
-  } else {
-    F.textContent = T('archive');
-    F.setAttribute('data-mode', 'archive');
-  }
-  if (busy || !adbOk || policyWrites){
-    F.disabled = R.disabled = S.disabled = U.disabled = true;
-    return;
-  }
-  F.disabled = F.getAttribute('data-mode')==='shortcut' ? !anyHasIcon : !canArchive;
-  R.disabled = !canRelease;
-  S.disabled = !canRestrict;
-  U.disabled = !canUnrestrict;
+  F.textContent=T(shortcut?'pinShortcut':'archive');
+  F.setAttribute('data-mode',shortcut?'shortcut':'archive');
+  var blocked=!any||busy||!adbOk||policyWrites>0;
+  F.disabled=blocked||!(shortcut?sel.some(canShortcut):sel.every(canArchive));
+  R.disabled=blocked||!sel.every(canRestore);
+  S.disabled=blocked||!sel.every(canLimit);
+  U.disabled=blocked||!sel.every(canUndoPolicy);
 }
 
 var pairAfterA11y = false;
@@ -5412,10 +5383,11 @@ function progressLabel(text){
   var el=document.getElementById('stat');if(el&&!busy)el.textContent=text;
 }
 function paintSelection(li,pkg){
+  if(selectedOnly)return render();
   var a=apps.find(function(e){return e.pkg===pkg;});
   if(!a||!li)return render();
   li.outerHTML=rowHtml(a);
-  if(sortMode==='default'&&(a.restricted||a.frozen))return render();
+  if(sortMode==='default'&&managedGroup(a))return render();
   updateInfo();updateActions();
 }
 function renderStats(d,stats){
@@ -5957,7 +5929,7 @@ var _chkDrag = {
     for (var i = 0; i < hits.length; i++) hits[i].classList.remove('drag-hit');
     if (wasActive){
       _chkDragSuppressClick = Date.now();
-      saveKeep(); updateInfo(); updateActions();
+      saveKeep(); render();
     }
   }
   lst.addEventListener('touchstart', function(e){
@@ -6415,15 +6387,13 @@ document.getElementById('q').addEventListener('input', render);
 document.getElementById('btnFreezeSel').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
   if (this.getAttribute('data-mode') === 'shortcut'){
-    var archivedSel = apps.filter(function(a){ return keep.has(a.pkg) && a.frozen && !a.disabledOnly; });
-    if (!archivedSel.length){ toast(T('tNoArchived')); return; }
-    var withIcon = archivedSel.filter(function(a){ return !!a.has_icon; });
-    if (!withIcon.length){ toast(T('tNoIconShortcut')); return; }
-    runShortcut(archivedSel.map(function(a){ return a.pkg; }));
+    var targets=selectedApps().filter(canShortcut);
+    if(!targets.length){toast(T('tNoIconShortcut'));return;}
+    runShortcut(targets.map(function(a){return a.pkg;}));
     return;
   }
   var sel=selectedApps();
-  if(!sel.length||sel.some(function(a){return a.frozen||archiveBlocked(a);})){toast(T('tNoArchivable'));return;}
+  if(!sel.length||!sel.every(canArchive)){toast(T('tNoArchivable'));return;}
   confirmSelection(sel,true);
 });
 
@@ -6434,7 +6404,12 @@ function confirmSelection(sel,archive){
   var pkgs=sel.map(function(a){return a.pkg;});
   function prompt(levels){
     checkingSelection=false;
-    if(busy||!pkgs.every(function(p){return keep.has(p);}))return;
+    function stillValid(){
+      var now=selectedApps();
+      return !busy&&!policyWrites&&adbOk&&now.length===pkgs.length&&
+        pkgs.every(function(p){return keep.has(p);})&&now.every(archive?canArchive:canLimit);
+    }
+    if(!stillValid())return;
     var warning=sel.filter(function(a){
       var grade=levels[a.pkg]||a.safe;
       return grade==='u'||a.safe==='u'||(archive&&(grade==='e'||a.safe==='e'));
@@ -6445,7 +6420,7 @@ function confirmSelection(sel,archive){
       if(warning.length>6)names.push(T2('sfWarnMore',{n:warning.length-6}));
       msg+='\n\n'+T(archive?'sfWarnIntro':'sfWarnRestIntro')+'\n'+names.join(', ');
     }
-    askConfirm(msg,function(){run(archive?'/api/freeze':'/api/restrict',pkgs);});
+    askConfirm(msg,function(){if(stillValid())run(archive?'/api/freeze':'/api/restrict',pkgs);});
   }
   if(!HAS_BRIDGE){prompt({});return;}
   checkingSelection=true;
@@ -6519,7 +6494,7 @@ document.getElementById('btnUnrestrict').addEventListener('click', function(){
 
 document.getElementById('btnUnfreeze').addEventListener('click', function(){
   if(busy)return;
-  var sel=selectedApps().filter(function(a){return a.frozen||a.awake;});
+  var sel=selectedApps().filter(canRestore);
   if(sel.length)run('/api/unfreeze',sel.map(function(a){return a.pkg;}));
 });
 
@@ -6588,6 +6563,7 @@ document.querySelectorAll('#sortbar .seg').forEach(function(btn){
 });
 
 document.getElementById('info').addEventListener('click', function(e){
+  if (e.target.id === 'reviewSel') return render(reviewPosition(!selectedOnly));
   if (e.target && e.target.id === 'clearSel') {
     keep.clear();
     saveKeep();
@@ -6853,8 +6829,7 @@ function bootQuery(action){
     if(!s||!s.ok)throw Error('state');
     bootBusy=false;
     if(tuneData){
-      tuneData.recovery=s;tuneData.boot_recover_ready=s.ready;tuneData.boot_recover=s.enabled;
-      tuneData.boot_recover_connected=s.connected;
+      tuneData.recovery=s;
     }
     if(action==='check')bootResult=recoveryWord(s.probe);
     if(s.hasPerm&&s.phase==='permission')s.phase='complete';
@@ -6983,7 +6958,7 @@ function renderTune(){
     h += trowSwitch('freezer', T('tuneFreezer'), T('tuneFreezerSub'), !!d.freezer);
   }
   h += '<div class="trow"><div style="flex:1"><div class="tl">' + T('milletTitle') + '</div>'
-     + '<div class="ts">' + T2('milletSub', {n: (d.millet_count || 0)}) + '</div></div>'
+     + '<div class="ts">' + T2('milletSub', {n: d.millet_list==null?(d.millet_count||0):milletView(d.millet_list).visible.size}) + '</div></div>'
      + '<button class="edit" id="milletOpen">' + T('edit') + '</button></div>';
   h += '<div class="tsect">' + T('rootNote') + '</div>';
   h += trowValue(T('rtName'), 'persist.sys.enable_rtmode', r.rtmode);
@@ -7020,11 +6995,12 @@ function renderTune(){
 function bindReboot(d){
   var rb = document.getElementById('tuneRebootBtn');
   if (rb) rb.onclick = function(){
-    if (d.boot_recover_connected === false){
+    var state=d.recovery||{enabled:d.boot_recover,ready:d.boot_recover_ready,connected:d.boot_recover_connected};
+    if(state.connected===false){
       toast(T('rebootNoAdb'));
       return;
     }
-    var msg = (d.boot_recover !== false && d.boot_recover_ready) ? T('rebootAsk') : T('rebootAskUnready');
+    var msg = (state.enabled!==false&&state.ready) ? T('rebootAsk') : T('rebootAskUnready');
     askConfirm(msg, function(){
       toast(T('rebooting'));
       fetch('/api/rebootdev', {method:'POST'})
@@ -7260,13 +7236,33 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
 /* ---------- Millet 白名单编辑 ---------- */
 var milletSet = new Set();     // 本次勾选的（待保存）
 var milletSaved = new Set();   // 服务端当前白名单，只用于展示胶囊，不再预勾选
-var milletSortMode = 'default';
+var milletSortMode='default',milletEpoch=0,milletRaw='',milletHidden=[];
+function milletView(csv){
+  var listed=new Set(apps.map(function(a){return a.pkg;}));
+  var view={visible:new Set(),hidden:new Set()};
+  csv.split(',').forEach(function(p){
+    p=p.trim();
+    if(p)(listed.has(p)?view.visible:view.hidden).add(p);
+  });
+  return view;
+}
+function acceptMillet(d){
+  if(!d||d.ok===false||typeof d.list!=='string')throw Error('millet');
+  milletRaw=d.list;
+  var view=milletView(milletRaw);
+  milletSaved=view.visible;
+  milletHidden=Array.from(view.hidden);
+  if(tuneData)tuneData.millet_list=milletRaw;
+}
+
 
 function openMillet(){
   // 🔴 先开面板再拉数据。
   // 桥的 worker 是单线程，刷新列表时 /api/list 会独占它几秒 ——
   // 原来这里等 fetch 回来才 show，那几秒里点「白名单」完全没反应，像是卡死。
   // 现在立刻用上一次的数据画出面板，拿到新数据再重绘。
+  var epoch=++milletEpoch;
+  document.getElementById('milletSave').disabled=true;
   document.getElementById('mq').value = '';
   milletSet = new Set();
   document.getElementById('millet').classList.add('show');
@@ -7277,14 +7273,11 @@ function openMillet(){
                         body: JSON.stringify({})})
     .then(function(r){ return r.json(); })
     .then(function(d){
-      if (!d) return;
-      milletSaved = new Set((d.list || '').split(',')
-        .map(function(s){ return s.trim(); }).filter(function(s){ return s.length; }));
-      // 不再预勾选：白名单状态由行内的「白名单」胶囊表达，勾选框只表示「本次要加入」
+      if(epoch!==milletEpoch)return;
+      acceptMillet(d);
+      document.getElementById('milletSave').disabled=false;
       renderMillet();
-      ensureIdle(renderMillet);
-    })
-    .catch(function(){});
+    }).catch(function(){if(epoch===milletEpoch)toast(T('connFail'));});
 }
 
 function renderMillet(){
@@ -7304,11 +7297,10 @@ function renderMillet(){
     var a = arr[i];
     var on = milletSet.has(a.pkg);
     var saved = milletSaved.has(a.pkg);
-    var cls = 'li' + (a.frozen ? ' frozen' : (a.restricted ? ' restricted' : ''))
-            + (on ? ' on' : '');
+    var cls=rowClass(a,on);
     html += '<li class="' + cls + '" data-mpkg="' + a.pkg + '">'
          +  '<span class="chk">' + (on ? '✓' : '') + '</span>'
-         +  '<div class="meta"><div class="name"><span class="nm">' + a.label + '</span>'
+         +  '<div class="meta"><div class="name"><span class="nm">' + escHtml(a.label) + '</span>'
          +    sysTag(a) + '</div>'
          +  '<div class="pkg">' + a.pkg + '</div>' + subline(a, milletSortMode) + '</div>'
          +  '<div class="rt">'
@@ -7382,21 +7374,29 @@ document.getElementById('milletSort').addEventListener('click', function(e){
 });
 
 document.getElementById('milletSave').onclick = function(){
-  var csv = Array.from(milletSet).join(',');
+  var button=this,epoch=milletEpoch;
+  // Entries outside this list cannot be selected or removed here.
+  var requested=Array.from(milletSet).concat(milletHidden);
+  var request={csv:requested.join(', '),expected:milletRaw};
   function doSave(){
-    fetch('/api/millet', {method:'POST', headers:{'Content-Type':'application/json'},
-                          body: JSON.stringify({csv: csv})})
-      .then(function(r){ return r.json(); })
-      .then(function(){
-        toast(T2('tSaved', {n: milletSet.size}));
+    if(button.disabled||epoch!==milletEpoch)return;
+    button.disabled=true;
+    fetch('/api/millet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)})
+      .then(function(r){return r.json();}).then(function(d){
+        if(epoch!==milletEpoch)return;
+        acceptMillet(d);
+        toast(T2('tSaved',{n:milletSaved.size}));
         document.getElementById('millet').classList.remove('show');
-        if (tuneData) tuneData.millet_count = milletSet.size;
-        load(true);   // 主列表要重刷，否则「白名单」胶囊不会更新
+        if(tuneData)renderTune();
+        load(true);
+      }).catch(function(){
+        if(epoch!==milletEpoch)return;
+        button.disabled=false;
+        toast(policyText('未确认保存，请重新打开白名单','Save not verified. Reopen the allowlist.'));
       });
   }
-  // 保存是整体覆盖：勾得比原来少就会删条目，先确认一次，别静默丢配置
-  if (milletSaved.size > milletSet.size){
-    askConfirm(T2('cfmMillet', {a: milletSaved.size, b: milletSet.size}), doSave);
+  if(Array.from(milletSaved).some(function(pkg){return !milletSet.has(pkg);})){
+    askConfirm(T2('cfmMillet',{a:milletSaved.size,b:milletSet.size}),doSave);
     return;
   }
   doSave();
@@ -7418,8 +7418,8 @@ document.getElementById('openTerm').onclick=function(){
   if(HAS_BRIDGE)Bridge.terminal(lang()==='en',document.documentElement.classList.contains('dark'));
 };
 document.getElementById('hisClose').onclick = closeHistory;
-document.getElementById('bkSaveBtn').onclick = doBackupSave;
-document.getElementById('bkShareBtn').onclick = doBackupShare;
+document.getElementById('bkSaveBtn').onclick=function(){exportBackup(false);};
+document.getElementById('bkShareBtn').onclick=function(){exportBackup(true);};
 document.getElementById('bkImportBtn').onclick = doBackupPickImport;
 document.getElementById('bkDirBtn').onclick = doBackupChangeDir;
 document.getElementById('bkDirReset').onclick = doBackupResetDir;
@@ -7789,7 +7789,7 @@ function checkUpdate(silent){
       // 用后端清洗过的 ver：多通道版的 tag 是 multi-v3.9.0，
       // 直接拿 tag 比大小会 parseInt('multi-v3') = NaN → 永远判成「已是最新」
       var latest = String(d.ver || d.tag || '').replace(/^v/i, '');
-      if (cmpVer(latest, curVer()) > 0){
+      if (HAS_BRIDGE ? d.newer===true : cmpVer(latest,curVer())>0){
         updUrl = d.url || '';
         updApk = d.apk || '';                 // 有资产地址就走应用内静默安装
         updSha = d.sha256 || '';
@@ -8093,6 +8093,7 @@ window.__onBack = function(){
   if (st && st.classList.contains('show')){ closeSettings(); return 'handled'; }
   var q = document.getElementById('q');
   if (q && q.value){ q.value = ''; render(); return 'handled'; }
+  if (selectedOnly){ render(reviewPosition(false)); return 'handled'; }
   return 'exit';
 };
 

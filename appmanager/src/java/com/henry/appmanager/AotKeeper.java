@@ -14,7 +14,6 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -79,7 +78,11 @@ final class AotKeeper {
     }
 
     /** 在 App 内手动关闭某应用 AOT：立刻从保持名单与待补队列移除，绝不再自动补编。 */
-    static void onManualAotOff(Context ctx, String pkg) {
+    static void manualState(Context app,String pkg,boolean on){
+        if(on)onManualAotOn(app,pkg);else onManualAotOff(app,pkg);
+    }
+
+    private static void onManualAotOff(Context ctx, String pkg) {
         if (ctx == null || pkg == null || pkg.isEmpty()) return;
         Context app = ctx.getApplicationContext();
         synchronized (LOCK) {
@@ -95,7 +98,7 @@ final class AotKeeper {
     }
 
     /** 在 App 内手动开启某应用 AOT：若「保持 AOT」当前已开启，同步纳入保持名单并记录当前版本号。 */
-    static void onManualAotOn(Context ctx, String pkg) {
+    private static void onManualAotOn(Context ctx, String pkg) {
         if (ctx == null || pkg == null || pkg.isEmpty()) return;
         Context app = ctx.getApplicationContext();
         long ver = currentVersionCode(app, pkg);
@@ -169,39 +172,32 @@ final class AotKeeper {
         }
 
         // 5) 每次只取 1 个待补应用依次补编
-        String pkg = pollOnePending(app);
+        Set<String> candidates;
+        synchronized(LOCK){candidates=readPendingLocked(app);}
+        String pkg=null;
+        long curVer=-1;
+        for(String candidate:candidates){
+            if(svc.confirmedAbsent(candidate))continue;
+            curVer=currentVersionCode(app,candidate);
+            if(curVer>=0){pkg=candidate;break;}
+        }
         if (pkg == null) return;
 
         // 二次确认仍满足开启状态（防止刚被用户关闭）
         if (!s.getBoolean(KEY_KEEP, false) || s.getBoolean(KEY_CANCEL, false)) return;
 
-        long curVer = currentVersionCode(app, pkg);
-        if (curVer < 0) {
-            onManualAotOff(app, pkg);
-            return;
-        }
-
-        if (!AdbService.tryBeginAutoCompile(pkg)) return;
-        boolean ok = false;
-        try {
-            String out = svc.shellLong("cmd package compile -m speed -f " + pkg);
-            ok = out != null && out.indexOf("Success") >= 0;
-            if (!ok) {
-                try {
-                    ok = "speed".equals(svc.aotStatus(pkg));
-                } catch (Throwable ignored) { }
-            }
-        } finally {
-            AdbService.endAutoCompile(pkg);
-            lastCompileAt = System.currentTimeMillis();
-        }
+        org.json.JSONObject result=svc.compileAot(pkg,true,false);
+        if(result.optBoolean("busy"))return;
+        lastCompileAt=System.currentTimeMillis();
+        if(result.optBoolean("lowmem")||result.optBoolean("unknown"))return;
+        boolean ok=result.optBoolean("ok");
 
         synchronized (LOCK) {
             // 若编译期间用户关闭了开关，绝不把旧条目写回名单
             if (!sp(app).getBoolean(KEY_KEEP, false)) return;
             Map<String, Long> verMap = readVerMapLocked(app);
             Set<String> pending = readPendingLocked(app);
-            pending.remove(pkg);
+            if(!pending.remove(pkg))return;
             if (ok) {
                 verMap.put(pkg, curVer);
                 sp(app).edit().remove("aot_fail_" + pkg).apply();
@@ -237,7 +233,7 @@ final class AotKeeper {
         Map<String, Long> baseline = new LinkedHashMap<String, Long>();
         for (Map.Entry<String, Long> e : userVersions.entrySet()) {
             String pkg = e.getKey();
-            if ("speed".equals(dexMap.get(pkg))) {
+            if (DexoptStatus.speed(dexMap.get(pkg))) {
                 baseline.put(pkg, e.getValue());
             }
         }
@@ -274,14 +270,16 @@ final class AotKeeper {
                 long savedVer = e.getValue();
                 long curVer = currentVersionCode(app, pkg);
                 if (curVer < 0) {
-                    // 应用已卸载
-                    toRemove.add(pkg);
-                    pending.remove(pkg);
-                    changed = true;
+                    if(svc.confirmedAbsent(pkg)){
+                        toRemove.add(pkg);
+                        pending.remove(pkg);
+                        changed=true;
+                    }
                     continue;
                 }
                 String st = dexMap.get(pkg);
-                if ("speed".equals(st)) {
+                if (st == null) continue; // Incomplete dumps cannot confirm a reset.
+                if (DexoptStatus.speed(st)) {
                     if (curVer != savedVer) {
                         verMap.put(pkg, curVer);
                         changed = true;
@@ -311,31 +309,9 @@ final class AotKeeper {
     }
 
     /** 一次批量读取全机 dexopt 的主 ABI 编译状态（<1s）；失败返回 null。 */
-    private static Map<String, String> queryAllDexoptStatus(AdbService svc) {
-        try {
-            String out = svc.shellSlow("dumpsys package dexopt | grep -E '^  \\[|\\[status='", 30000);
-            if (out == null || out.startsWith("ERR:") || out.indexOf('[') < 0) return null;
-            Map<String, String> map = new HashMap<String, String>();
-            String cur = null;
-            for (String line : out.split("\n")) {
-                String t = line.trim();
-                if (t.length() > 2 && t.charAt(0) == '[' && t.charAt(t.length() - 1) == ']'
-                        && t.indexOf(' ') < 0 && t.indexOf('.') > 0) {
-                    cur = t.substring(1, t.length() - 1);
-                } else if (cur != null && t.contains("status=")) {
-                    int a = t.indexOf("status=") + 7;
-                    int b = t.indexOf(']', a);
-                    String st = b > a ? t.substring(a, b).trim() : "";
-                    if (!st.isEmpty() && (t.contains("[primary-abi]") || !map.containsKey(cur))) {
-                        map.put(cur, st);
-                    }
-                }
-            }
-            return map;
-        } catch (Throwable t) {
-            Log.w(TAG, "读取全机 dexopt 状态失败: " + t);
-            return null;
-        }
+    static Map<String,String> queryAllDexoptStatus(AdbService svc) {
+        return DexoptStatus.all(svc.shellSlow(
+                "dumpsys package dexopt | grep -E '^  \\[|\\[status='",30000));
     }
 
     private static Map<String, Long> installedUserAppVersions(Context app) {
@@ -345,10 +321,7 @@ final class AotKeeper {
             for (PackageInfo pi : pm.getInstalledPackages(0)) {
                 ApplicationInfo ai = pi.applicationInfo;
                 if (ai == null) continue;
-                boolean isSys = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                boolean isUpdSys = (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
-                if (isSys && !isUpdSys) continue;
-                out.put(pi.packageName, versionCodeOf(pi));
+                if(isUserApp(ai))out.put(pi.packageName,DisplayNames.versionCodeOf(pi));
             }
         } catch (Throwable ignored) { }
         return out;
@@ -357,16 +330,14 @@ final class AotKeeper {
     private static long currentVersionCode(Context app, String pkg) {
         try {
             PackageInfo pi = app.getPackageManager().getPackageInfo(pkg, 0);
-            return pi == null ? -1L : versionCodeOf(pi);
+            return pi == null ? -1L : DisplayNames.versionCodeOf(pi);
         } catch (Throwable ignored) {
             return -1L;
         }
     }
 
-    @SuppressWarnings("deprecation")
-    private static long versionCodeOf(PackageInfo pi) {
-        if (android.os.Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
-        return pi.versionCode;
+    static boolean isUserApp(ApplicationInfo ai){
+        return (ai.flags&ApplicationInfo.FLAG_SYSTEM)==0||(ai.flags&ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0;
     }
 
     private static boolean isChargingAndFull(Context app) {
@@ -384,14 +355,6 @@ final class AotKeeper {
             return charging && full;
         } catch (Throwable ignored) {
             return false;
-        }
-    }
-
-    private static String pollOnePending(Context app) {
-        synchronized (LOCK) {
-            Set<String> pending = readPendingLocked(app);
-            if (pending.isEmpty()) return null;
-            return pending.iterator().next();
         }
     }
 

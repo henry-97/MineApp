@@ -29,7 +29,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -195,7 +194,7 @@ public final class ArchiveShortcut {
         } catch (Throwable ignored) { }
 
         if (on) {
-            if (isInteractive(app)) {
+            if (DevicePower.interactive(app)) {
                 cancelActiveCountdowns(app, "toggle_on");
             }
         } else if (hasActive) {
@@ -317,15 +316,6 @@ public final class ArchiveShortcut {
             }
         } catch (Throwable t) {
             Log.w(TAG, "登记建标归档闹钟失败（保留 Handler/tick 兜底）: " + t);
-        }
-    }
-
-    private static boolean isInteractive(Context app) {
-        try {
-            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
-            return pm == null || pm.isInteractive();
-        } catch (Throwable ignored) {
-            return true;
         }
     }
 
@@ -512,15 +502,20 @@ public final class ArchiveShortcut {
         return null;
     }
 
+    private static android.content.pm.PackageInfo archiveInfo(PackageManager pm,String apkPath){
+        android.content.pm.PackageInfo pi=pm.getPackageArchiveInfo(apkPath,0);
+        if(pi==null||pi.applicationInfo==null)return null;
+        pi.applicationInfo.sourceDir=pi.applicationInfo.publicSourceDir=apkPath;
+        return pi;
+    }
+
     /** 从已对当前用户卸载的系统应用原始 APK 中读取本地化名称。 */
     static String loadLabelFromApk(Context ctx, String apkPath) {
         if (ctx == null || apkPath == null || apkPath.isEmpty()) return null;
         try {
             PackageManager pm = ctx.getPackageManager();
-            android.content.pm.PackageInfo pi = pm.getPackageArchiveInfo(apkPath, 0);
-            if (pi == null || pi.applicationInfo == null) return null;
-            pi.applicationInfo.sourceDir = apkPath;
-            pi.applicationInfo.publicSourceDir = apkPath;
+            android.content.pm.PackageInfo pi=archiveInfo(pm,apkPath);
+            if(pi==null)return null;
             CharSequence cs = pi.applicationInfo.loadLabel(pm);
             if (cs != null) {
                 String s = cs.toString().trim();
@@ -535,10 +530,8 @@ public final class ArchiveShortcut {
         if (ctx == null || apkPath == null || apkPath.isEmpty()) return null;
         try {
             PackageManager pm = ctx.getPackageManager();
-            android.content.pm.PackageInfo pi = pm.getPackageArchiveInfo(apkPath, 0);
-            if (pi == null || pi.applicationInfo == null) return null;
-            pi.applicationInfo.sourceDir = apkPath;
-            pi.applicationInfo.publicSourceDir = apkPath;
+            android.content.pm.PackageInfo pi=archiveInfo(pm,apkPath);
+            if(pi==null)return null;
             return pi.applicationInfo.loadIcon(pm);
         } catch (Throwable ignored) { }
         return null;
@@ -1137,7 +1130,7 @@ public final class ArchiveShortcut {
         A11yService.refreshEventFilter();
         if (!isScreenOnKeepEnabled(app)) {
             ensureWatcherLoopLocked(app);
-        } else if (!isInteractive(app)) {
+        } else if (!DevicePower.interactive(app)) {
             onScreenOff(app);
         }
         Log.i(TAG, "登记临时唤醒监控: " + pkg + " mode=" + normMode
@@ -1166,7 +1159,7 @@ public final class ArchiveShortcut {
             A11yService.refreshEventFilter();
             if (!isScreenOnKeepEnabled(app)) {
                 ensureWatcherLoopLocked(app);
-            } else if (!isInteractive(app)) {
+            } else if (!DevicePower.interactive(app)) {
                 onScreenOff(app);
             }
             Log.i(TAG, "恢复持久化临时唤醒监控数=" + saved.size());
@@ -1347,7 +1340,7 @@ public final class ArchiveShortcut {
 
     private static void checkForegroundState(Context app) {
         if (isScreenOnKeepEnabled(app)) {
-            if (!isInteractive(app)) {
+            if (!DevicePower.interactive(app)) {
                 onScreenOff(app);
                 runDueDeadlinesSync(app, false);
             }
@@ -1424,10 +1417,7 @@ public final class ArchiveShortcut {
     private static boolean consumeCountdownToastPrompt(Context app, String pkg, int sec, String reason) {
         if (app == null || pkg == null || pkg.isEmpty() || sec <= 0) return false;
         if ("screen_off".equals(reason) || "fg=__LOCKED__".equals(reason)) return false;
-        try {
-            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
-            if (pm != null && !pm.isInteractive()) return false;
-        } catch (Throwable ignored) { }
+        if(!DevicePower.interactive(app))return false;
         synchronized (LOCK) {
             try {
                 SharedPreferences sp = app.getApplicationContext().getSharedPreferences(SP_APP, 0);
@@ -1500,7 +1490,7 @@ public final class ArchiveShortcut {
 
         if (isScreenOnKeepEnabled(app)) {
             // 建标亮屏保活开启时：亮屏即继续保活；仅在息屏倒计时真正跑满后才归档
-            if (!fromExpiredScreenOff && isInteractive(app)) {
+            if (!fromExpiredScreenOff && DevicePower.interactive(app)) {
                 synchronized (LOCK) {
                     e.countingDown = false;
                     e.countdownSec = 0;
@@ -1550,7 +1540,7 @@ public final class ArchiveShortcut {
                 WatchEntry cur = ACTIVE.get(e.pkg);
                 if (cur != null) {
                     cur.rearchiveRunnable = null;
-                    if (isScreenOnKeepEnabled(app) && !isInteractive(app) && cur.retryCount < 3) {
+                    if (isScreenOnKeepEnabled(app) && !DevicePower.interactive(app) && cur.retryCount < 3) {
                         cur.retryCount++;
                         cur.countingDown = true;
                         cur.deadlineElapsed = SystemClock.elapsedRealtime() + 30_000L;
@@ -1570,10 +1560,7 @@ public final class ArchiveShortcut {
 
     /** 检测当前顶层前台包名；锁屏/息屏返回 "__LOCKED__"。 */
     private static String detectForegroundPkg(Context app) {
-        try {
-            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
-            if (pm != null && !pm.isInteractive()) return "__LOCKED__";
-        } catch (Throwable ignored) { }
+        if(!DevicePower.interactive(app))return "__LOCKED__";
         try {
             KeyguardManager km = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
             if (km != null && km.isKeyguardLocked()) return "__LOCKED__";

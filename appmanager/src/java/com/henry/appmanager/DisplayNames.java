@@ -32,6 +32,10 @@ final class DisplayNames {
         locale=locale(ctx);
     }
 
+    static long versionCodeOf(PackageInfo pi){
+        return Build.VERSION.SDK_INT>=28?pi.getLongVersionCode():pi.versionCode;
+    }
+
     static String locale(Context ctx) {
         return ctx.getResources().getConfiguration().getLocales().toLanguageTags();
     }

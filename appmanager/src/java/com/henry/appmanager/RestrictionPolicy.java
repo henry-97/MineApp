@@ -628,8 +628,14 @@ final class RestrictionPolicy {
     // Individual privacy controls are independent of background limits and repair.
     // Only a sole owner may change a UID-scoped permission. Never grant permissions.
     static final String SENSOR="SENSOR_ACCESS";
-    private static final List<String> PRIVATE_OPS=Arrays.asList("COARSE_LOCATION","FINE_LOCATION",
-            "READ_CLIPBOARD","CAMERA","RECORD_AUDIO","SYSTEM_ALERT_WINDOW",SENSOR);
+    static final List<String> PRIVATE_OPS=Collections.unmodifiableList(Arrays.asList(
+            "COARSE_LOCATION","FINE_LOCATION","READ_CLIPBOARD","CAMERA","RECORD_AUDIO","SYSTEM_ALERT_WINDOW",SENSOR));
+
+    static String runtimePermission(String op){
+        if("COARSE_LOCATION".equals(op)||"FINE_LOCATION".equals(op))return "android.permission.ACCESS_"+op;
+        if("CAMERA".equals(op)||"RECORD_AUDIO".equals(op))return "android.permission."+op;
+        return null;
+    }
     private String privateId(String p)throws Exception{
         String id=identity(p);
         if(!packageCandidate(p)||ctx.getPackageManager().getPackageInfo(p,0).sharedUserId!=null)
@@ -676,11 +682,9 @@ final class RestrictionPolicy {
         String prefix=id+"|"+(a.uid?"u":"p")+"|";
         if(blocked(a.mode)&&(!"ignore".equals(a.mode)||!saved.startsWith(prefix)))return a;
         a.prior=saved.startsWith(prefix)?saved.substring(prefix.length()):a.mode;
-        boolean overlay="SYSTEM_ALERT_WINDOW".equals(op),clip="READ_CLIPBOARD".equals(op);
-        if(!overlay&&!clip){
-            String perm=op.endsWith("_LOCATION")?"ACCESS_"+op:op;
-            if(ctx.getPackageManager().checkPermission("android.permission."+perm,p)!=PackageManager.PERMISSION_GRANTED)return a;
-        }
+        boolean overlay="SYSTEM_ALERT_WINDOW".equals(op);
+        String perm=runtimePermission(op);
+        if(perm!=null&&ctx.getPackageManager().checkPermission(perm,p)!=PackageManager.PERMISSION_GRANTED)return a;
         a.editable=a.prior.matches("allow|foreground|default");
         a.tri=a.editable&&!overlay&&Build.VERSION.SDK_INT>=29;
         // A foreground-only runtime grant must never be broadened by a restore.

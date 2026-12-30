@@ -258,7 +258,7 @@ public class AdbService {
         optimizerChannel.set(c.getSharedPreferences("app",0).getString("execChannel","adb"));
     }
     void endOptimization(){optimizerChannel.remove();}
-    void managementChanged(){inventory.clear();countsAt=0;}
+    void managementChanged(){inventory.clear();latestTotals=null;}
     private String localCommand(String cmd,int timeout)throws Exception{
         String channel=optimizerChannel.get();
         if(channel==null||!channel.equals(appCtx.getSharedPreferences("app",0).getString("execChannel","adb")))
@@ -1117,7 +1117,7 @@ public class AdbService {
 
     String wakeTempArchived(String pkg) {
         if (!"ok".equals(state()))return null;
-        return restoreOne(pkg,true);
+        try{return restoreOne(pkg,true);}finally{managementChanged();}
     }
 
     /** 按原归档方式重新归档（供退台自动归档调用，自动支持 L1→L2→L3→L4 跨系统升级）。 */
@@ -1128,7 +1128,7 @@ public class AdbService {
         } catch (Throwable t) {
             Log.w(TAG, "自动重归档失败 " + pkg + ": " + t);
             return false;
-        }
+        }finally{managementChanged();}
     }
 
     /** 读取当前顶层焦点的 Activity 包名（抗输入法/音量条/Toast 干扰）；读不到返回 null。 */
@@ -2346,9 +2346,6 @@ public class AdbService {
      * 若本机读取异常，或发现本应用记录的 L4 暂停包在本机读不到但 shell 实际为 suspended=true
      * （部分 ROM 对普通进程隐藏 FLAG_SUSPENDED），自动切换到 shell 权威读取并自愈。
      */
-    private Set<String> getSuspended(int expected) {
-        return getSuspended(expected,null);
-    }
     private Set<String> getSuspended(int expected,Set<String> disabled) {
         if (localSuspendUnreliable) {
             return getSuspendedShell();
@@ -2846,8 +2843,6 @@ public class AdbService {
             o.put("raw_last", cap[0]).put("raw_min", cap[1]).put("raw_max", cap[2]);
             o.put("inferred_2s", typical == 0 && reference > 0);
             o.put("cap_factor", scale).put("cap_mode", mode).put("typical_2s", typical);
-            AppOpsPower.attachLivePower(appCtx, o);
-            batteryDiagnostic = o.toString();
         } catch (Exception ignored) { }
         return o;
     }
@@ -2872,42 +2867,30 @@ public class AdbService {
      * 再跑 4 条 pm / appops。这些数据本来几十秒才变一次，没必要每 3 秒全跑一遍 ——
      * 拆成「3 秒只读 /proc/meminfo、60 秒全量」后，高频路径只剩一条极轻的命令。
      */
-    public String summaryJson(boolean full) {
+    JSONObject summary(boolean full,JSONObject power) {
         JSONObject o = new JSONObject();
         try {
-            if (!full) {
-                putMem(o);
-                return o.toString();
-            }
-            o.put("battery", batterySample());
-            synchronized(listGate){
-            if(countsAt>0 && clock()-countsAt<90000L){
-                o.put("archived",archivedCount).put("restricted",limitedCount);
-            }else{
-            // 归档包含三种状态：disable-user、uninstall/Binder 卸载当前用户、suspend 暂停归档；
-            // Temporary shortcut state is not evidence of an OS restriction.
-            Set<String> archived = new HashSet<String>();
-            for(String p:getDisabled())if(disabledMode(p)!=-2)archived.add(p);
-            Set<String> active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
-            Set<String> all = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-u", "--user", "0");
-            if (all.isEmpty()) all = active;
-            for (String p : all) {
-                if (!active.contains(p)) archived.add(p);
-            }
-            archived.addAll(getSuspended(active.size()));
-            archived.remove(appCtx.getPackageName());
-            Set<String> limited=policy().index().found;
-            limited.retainAll(active);
-            limited.removeAll(archived);
-            limited.remove(appCtx.getPackageName());
-            o.put("archived", archived.size());
-            o.put("restricted",limited.size());
-            }}
             putMem(o);
+            if(full)o.put("battery",batterySample(power));
+            // Lightweight ticks never query packages. Pick up a newer Home result
+            // immediately instead of waiting for the next full notification tick.
+            Totals counts=latestTotals;
+            if(full&&(counts==null||clock()-counts.at>=90000L)){
+                synchronized(listGate){
+                    counts=latestTotals;
+                    if(counts==null||clock()-counts.at>=90000L){
+                        long revision=inventory.generation();
+                        Packages view=new Packages();
+                        counts=view.totals(policy().index().found);
+                        if(revision==inventory.generation())latestTotals=counts;
+                    }
+                }
+            }
+            if(counts!=null)o.put("archived",counts.archived).put("restricted",counts.restricted);
         } catch (Exception e) {
             Log.w(TAG, "summary 失败: " + e);
         }
-        return o.toString();
+        return o;
     }
 
     /** 内存占用：`cat /proc/meminfo` 极轻，是高频刷新唯一要跑的命令。 */
@@ -2930,13 +2913,7 @@ public class AdbService {
     public String aotStatus(String pkg) {
         try {
             String d = shR("dumpsys package " + pkg);
-            int i = d.indexOf("Dexopt state:");
-            if (i < 0) return "";
-            int s = d.indexOf("[status=", i);
-            if (s < 0) return "";
-            int e = d.indexOf(']', s);
-            if (e < 0) return "";
-            return d.substring(s + 8, e).trim();
+            return DexoptStatus.one(d,pkg);
         } catch (Exception e) {
             return "";
         }
@@ -2967,23 +2944,15 @@ public class AdbService {
         return compilingPkg != null;
     }
 
-    /** 供 AotKeeper 夜间自动补编占用编译互斥锁，避免与手动 AOT 并发抢 dex2oat。 */
-    static boolean tryBeginAutoCompile(String pkg) {
-        synchronized (AdbService.class) {
-            if (compilingPkg != null) return false;
-            compilingPkg = pkg;
-            return true;
-        }
+    public String setAot(String pkg,boolean on){
+        return compileAot(pkg,on,true).toString();
     }
 
-    static void endAutoCompile(String pkg) {
-        synchronized (AdbService.class) {
-            if (pkg != null && pkg.equals(compilingPkg)) compilingPkg = null;
-        }
-    }
-
-    public String setAot(String pkg, boolean on) {
-        JSONObject o = new JSONObject();
+    // One lock, one memory guard, one compiler command and one readback policy.
+    // The scheduler owns its pending queue. Only the manual path changes user intent.
+    JSONObject compileAot(String pkg,boolean on,boolean manual){
+        JSONObject o=new JSONObject();
+        if(!RestrictionPolicy.valid(pkg))return o;
         synchronized (AdbService.class) {
             if (compilingPkg != null) {
                 try {
@@ -2992,11 +2961,18 @@ public class AdbService {
                     o.put("pkg", compilingPkg);
                     o.put("msg", "busy: " + compilingPkg);
                 } catch (Exception ignored) { }
-                return o.toString();
+                return o;
             }
             compilingPkg = pkg;
         }
         try {
+            String before=aotStatus(pkg);
+            if(before.isEmpty()&&(!on||!manual))
+                return o.put("ok",false).put("unknown",true);
+            if(!before.isEmpty()&&on==DexoptStatus.speed(before)){
+                if(manual)AotKeeper.manualState(appCtx,pkg,on);
+                return o.put("ok",true).put("aot",on).put("skipped",true).put("status",before);
+            }
             // 全量 speed 编译时 dex2oat 的 RSS 能涨到 2GB 以上。实测抖音极速版编译期间
             // MemFree 掉到 129MB，lmkd 连杀十几个后台进程，最后 dexopt status=FAILED
             // （日志里 dex2oatWallTimeMillis=0，说明不是被时间掐断的）。
@@ -3009,33 +2985,10 @@ public class AdbService {
                     o.put("lowmem", true);
                     o.put("avail_mb", availMb);
                     o.put("need_mb", AOT_NEED_MB);
-                    o.put("msg", "全量编译需要约 " + (AOT_NEED_MB / 1024) + "GB 可用内存，"
+                    o.put("msg", "全量编译需要约 " + AOT_NEED_MB + "MB 可用内存，"
                             + "当前只有 " + availMb + "MB。请先清理后台再试。");
-                    return o.toString();
+                    return o;
                 }
-            }
-            String before = aotStatus(pkg);
-            // 两个方向都要短路，别白跑一次编译：
-            //   开：已经是 speed → 什么都不用做
-            //   关：本来就不是 speed → 也没有「全量编译」可取消
-            // 之前只做了「开」的方向，导致对 speed-profile 的应用点「关」也会跑一次
-            // verify 编译，大应用还容易撞 570 秒超时，表现为「一会成功一会失败」。
-            if (on && "speed".equals(before)) {
-                AotKeeper.onManualAotOn(appCtx, pkg);
-                o.put("ok", true);
-                o.put("aot", true);
-                o.put("skipped", true);
-                o.put("msg", "already speed");
-                return o.toString();
-            }
-            if (!on && !"speed".equals(before)) {
-                AotKeeper.onManualAotOff(appCtx, pkg);
-                o.put("ok", true);
-                o.put("aot", false);
-                o.put("skipped", true);
-                o.put("status", before);
-                o.put("msg", "not speed");
-                return o.toString();
             }
             // 「取消」用 --reset 而不是 -m verify：
             //   -m verify 会强制把产物做成「只校验、不含机器码」，比系统默认还差；
@@ -3050,14 +3003,10 @@ public class AdbService {
             long elapsedMs = System.currentTimeMillis() - t0;
             o.put("elapsed_ms", elapsedMs);
             String after = aotStatus(pkg);
-            boolean ok = on ? "speed".equals(after) : !"speed".equals(after);
-            if (ok) {
-                if (on) AotKeeper.onManualAotOn(appCtx, pkg);
-                else AotKeeper.onManualAotOff(appCtx, pkg);
-            }
-            o.put("ok", ok);
-            o.put("aot", on && ok);
-            o.put("status", after);
+            if(after.isEmpty())return o.put("ok",false).put("unknown",true);
+            boolean ok=on==DexoptStatus.speed(after);
+            if(ok&&manual)AotKeeper.manualState(appCtx,pkg,on);
+            o.put("ok",ok).put("aot",DexoptStatus.speed(after)).put("status",after);
             String msg = r.trim();
             if (!ok) {
                 // dex2oat 对超大应用会直接放弃，命令只回一个 "Failure"，
@@ -3077,11 +3026,11 @@ public class AdbService {
                     }
                 }
             }
-            o.put("msg", ok ? msg : msg);
+            o.put("msg",msg);
         } catch (Exception e) {
             try {
                 o.put("ok", false);
-                o.put("aot", !on);
+                o.put("unknown",true);
                 o.put("msg", String.valueOf(e.getMessage()));
             } catch (Exception ignored) { }
         } finally {
@@ -3089,7 +3038,7 @@ public class AdbService {
                 compilingPkg = null;
             }
         }
-        return o.toString();
+        return o;
     }
 
     // ---------- 单应用清理 ----------
@@ -3262,8 +3211,7 @@ public class AdbService {
      *  - 若为 default / device_default / null（原生 Android 14+ 出厂常默认开启），依次回查
      *    dumpsys activity cao（Android 16+）、dumpsys activity settings（Android 11–15）与 device_config。
      */
-    private boolean readFreezerEnabled() throws Exception {
-        String fz = readLocalFreezerSetting();
+    private boolean readFreezerEnabled(String fz) throws Exception {
         if (fz.isEmpty()) {
             fz = shR("settings get global cached_apps_freezer").trim().toLowerCase();
         }
@@ -3283,15 +3231,7 @@ public class AdbService {
     public String tuningJson() {
         JSONObject o = new JSONObject();
         try {
-            o.put("boot_recover_supported", AdbAutoRecover.supported());
-            o.put("boot_recover", AdbAutoRecover.isEnabled(appCtx));
-            o.put("boot_recover_paired", AdbAutoRecover.hasPairKey(appCtx));
-            o.put("boot_recover_perm", AdbAutoRecover.hasWriteSecureSettings(appCtx));
-            o.put("boot_recover_ready", AdbAutoRecover.isReady(appCtx));
-            o.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
-            o.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
-            o.put("boot_recover_connected", isLive());
-            o.put("recovery", AdbAutoRecover.health(appCtx,this,false));
+            o.put("recovery",AdbAutoRecover.health(appCtx,this,false));
             o.put("shortcut_screen_on_keep", ArchiveShortcut.isScreenOnKeepEnabled(appCtx));
             o.put("shortcut_keep_sec", ArchiveShortcut.getKeepAliveSec(appCtx));
             o.put("screen_off_clean", ScreenOffCleaner.isEnabled(appCtx));
@@ -3307,10 +3247,8 @@ public class AdbService {
             for (String[] t : TUNABLE) {
                 o.put(t[0], truthy(shR("settings get " + t[1] + " " + t[2])));
             }
-            o.put("freezer", freezerSupported && readFreezerEnabled());
-            String millet = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
-            o.put("millet_count", millet.isEmpty() || "null".equals(millet)
-                    ? 0 : millet.split(",").length);
+            o.put("freezer", freezerSupported && readFreezerEnabled(localFz));
+            o.put("millet_list",Millet.format(milletApps()));
             // 这三项不是 getprop 能读到的，得从 SchedBoostService 的 dump 里取
             String sb = shR("dumpsys SchedBoostService | grep -E 'enable_rtmode|templimit'");
             String rtmode = "", tlo = "", thi = "";
@@ -3357,10 +3295,7 @@ public class AdbService {
                 // 否则在默认开启 use_freezer=true 的类原生 ROM 上，写 delete/default 关不掉且开关会回弹。
                 sh("settings put global cached_apps_freezer " + (on ? "enabled" : "disabled"));
             } else if ("boot_recover".equals(key)) {
-                AdbAutoRecover.setEnabled(appCtx, on);
-                if (on && "ok".equals(state())) {
-                    AdbAutoRecover.ensurePermission(appCtx, this);
-                }
+                AdbAutoRecover.configure(appCtx,this,on);
             } else {
                 for (String[] t : TUNABLE) {
                     if (t[0].equals(key)) {
@@ -3375,13 +3310,48 @@ public class AdbService {
         return tuningJson();
     }
 
-    /** Millet 白名单（豁免后台限制的应用），逗号分隔的包名。 */
-    public String getMillet() {
-        try {
-            String v = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
-            return "null".equals(v) ? "" : v;
-        } catch (Exception e) {
-            return "";
+    private String readMillet()throws Exception{
+        return shR("settings get system MILLET_NO_RESTRICT_APP").trim();
+    }
+    private Set<String> milletApps()throws Exception{
+        Set<String> names=Millet.parse(readMillet());
+        names.remove(appCtx.getPackageName());
+        return names;
+    }
+    private final Object milletLock=new Object();
+    // Never repeat an uncertain write. Verify even if the transport lost the reply.
+    private boolean replaceMillet(String raw,Set<String> wanted)throws Exception{
+        String csv=Millet.format(wanted);
+        if(csv.equals(raw))return true;
+        try{shWrite("settings put system MILLET_NO_RESTRICT_APP '"+csv+"'",12000);}
+        catch(Exception e){opDiag("millet write "+e.getClass().getSimpleName());}
+        String actual=readMillet();
+        Set<String> confirmed=Millet.parse(actual);
+        return wanted.equals(confirmed)&&(wanted.isEmpty()||actual.equals(Millet.format(confirmed)));
+    }
+    String milletJson(String arg){
+        synchronized(milletLock){
+            try{
+                JSONObject out=new JSONObject();
+                String raw=readMillet();
+                Set<String> current=Millet.parse(raw);
+                String self=appCtx.getPackageName();
+                boolean preserveSelf=current.remove(self);
+                if(!arg.isEmpty()){
+                    JSONObject request=new JSONObject(arg);
+                    if(!current.equals(Millet.parse(request.getString("expected"))))
+                        return out.put("ok",false).toString();
+                    Set<String> wanted=Millet.parse(request.getString("csv"));
+                    wanted.remove(self);
+                    if(preserveSelf)wanted.add(self);
+                    if(!replaceMillet(raw,wanted))return out.put("ok",false).toString();
+                    wanted.remove(self);
+                    current=wanted;
+                }
+                return out.put("ok",true).put("list",Millet.format(current)).toString();
+            }catch(Exception unavailable){
+                return "{\"ok\":false}";
+            }
         }
     }
 
@@ -3400,31 +3370,13 @@ public class AdbService {
         if (AdbAutoRecover.isEnabled(appCtx)) {
             AdbAutoRecover.ensurePermission(appCtx, this);
         }
-        String self = appCtx.getPackageName();
         try {
-            String cur = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
-            if ("null".equals(cur)) cur = "";
-
-            // 🔴 MIUI 按「逗号 + 空格」拆分这份列表。曾经用 "," 追加，写进去变成
-            //    "...,com.microsoft.office.outlook,com.henry.appmanager" —— 两个包名被当成一个，
-            //    本应用等于没进白名单，系统界面显示「智能限制」。
-            //    而 split(",") 又能把它拆出来，于是「已在名单里」判定为真，永远不自我修复。
-            // 所以这里整表规范化：拆开 → 去空 → 去重 → 用 ", " 重新拼。
-            java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
-            for (String p : cur.split(",")) {
-                String t = p.trim();
-                if (!t.isEmpty()) set.add(t);
+            synchronized(milletLock){
+                String raw=readMillet();
+                Set<String> names=Millet.parse(raw);
+                names.add(appCtx.getPackageName());
+                if(!replaceMillet(raw,names))opDiag("millet self not verified");
             }
-            set.add(self);
-            StringBuilder sb = new StringBuilder();
-            for (String p : set) {
-                if (sb.length() > 0) sb.append(", ");
-                sb.append(p);
-            }
-            String csv = sb.toString();
-            if (csv.equals(cur)) return;        // 已经是规范格式，不重复写
-            sh("settings put system MILLET_NO_RESTRICT_APP '" + csv + "'");
-            Log.i(TAG, "电源管理白名单已规范化并包含本应用");
         } catch (Throwable e) {
             Log.w(TAG, "加入白名单失败: " + e);
         }
@@ -3447,15 +3399,6 @@ public class AdbService {
             Log.w(TAG, "重启设备失败: " + t);
             return false;
         }
-    }
-
-    public String setMillet(String csv) {
-        try {
-            sh("settings put system MILLET_NO_RESTRICT_APP '" + csv + "'");
-        } catch (Exception e) {
-            Log.w(TAG, "setMillet 失败: " + e);
-        }
-        return getMillet();
     }
 
     // ---------- Power modes ----------
@@ -3528,12 +3471,7 @@ public class AdbService {
                 catch(RuntimeException ignored){return -1;}
             }
             public boolean connected(){return controlConnected();}
-            public boolean safe(){
-                android.os.PowerManager pm=(android.os.PowerManager)appCtx.getSystemService(android.content.Context.POWER_SERVICE);
-                android.os.BatteryManager bm=(android.os.BatteryManager)appCtx.getSystemService(android.content.Context.BATTERY_SERVICE);
-                int pct=bm==null?-1:bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                return pct>20 && pct<=100 && pm!=null && (android.os.Build.VERSION.SDK_INT<29 || pm.getCurrentThermalStatus()==0);
-            }
+            public boolean safe(){return DevicePower.canRaisePerformance(appCtx);}
             public String command(String cmd)throws Exception{return shDiag(cmd,4500,false).combined;}
             public void waitForState(int ms)throws Exception{Thread.sleep(ms);}
         });
@@ -3595,7 +3533,7 @@ public class AdbService {
                 modeFields(o,new int[]{-1,-1,-1});
                 return o.put("modeResult","system");
             }
-            if(background&&(!sp.getBoolean("perfWanted",false)||sp.getBoolean("perfPaused",false)))
+            if(background&&(!sp.getBoolean("perfWanted",false)||sp.getBoolean("perfPaused",false)||!needsPerfRestore()))
                 return o.put("modeResult","skipped");
             if(!background)sp.edit().putBoolean("perfWanted",false).remove("perf_keep")
                     .putBoolean("perfPaused",false).remove("perfReverts").apply();
@@ -3633,9 +3571,7 @@ public class AdbService {
         }
     }
     boolean needsPerfRestore(){
-        if(!supportsModes())return false;
-        android.os.PowerManager pm=(android.os.PowerManager)appCtx.getSystemService(android.content.Context.POWER_SERVICE);
-        if(pm!=null&&pm.isPowerSaveMode())return false;
+        if(!supportsModes()||saverActive()!=0||!DevicePower.canRaisePerformance(appCtx))return false;
         return localMode(appCtx,MODE_KEYS[0])==0&&localMode(appCtx,MODE_KEYS[1])==0;
     }
     void restorePerf(){changeMode("perf",true,true);}
@@ -3979,13 +3915,9 @@ public class AdbService {
                 try {
                     ids.put(ai.packageName,ai.uid);
                     if((ai.flags&android.content.pm.ApplicationInfo.FLAG_PERSISTENT)!=0)persistent.add(ai.packageName);
-                    long vc=android.os.Build.VERSION.SDK_INT>=28?pi.getLongVersionCode():pi.versionCode;
+                    long vc=DisplayNames.versionCodeOf(pi);
                     verCache.put(ai.packageName, vc);
-                    boolean isSys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
-                    boolean isUpdSys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
-                    if (!isSys || isUpdSys) {
-                        userVers.put(ai.packageName, vc);
-                    }
+                    if(AotKeeper.isUserApp(ai))userVers.put(ai.packageName,vc);
                 } catch (Throwable ignored) { }
                 Long version=verCache.get(ai.packageName);
                 namePlan.queue(ai.packageName,pi,launchers.remove(ai.packageName),version==null?0L:version,m);
@@ -4037,6 +3969,10 @@ public class AdbService {
         return active;
     }
     boolean fromHome(Set<String> names){return names!=null&&inventory.recent(inventoryRoute(),clock())==names;}
+    boolean confirmedAbsent(String pkg){
+        Set<String> names=inventory.recent(inventoryRoute(),clock());
+        return names!=null&&!names.contains(pkg);
+    }
 
     /** One transport, four independent count/size/exit validations. Old path remains the fallback. */
     private List<Set<String>> packageGroups() throws Exception {
@@ -4068,8 +4004,43 @@ public class AdbService {
 
     private static long clock(){return android.os.SystemClock.elapsedRealtime();}
     private final Object listGate=new Object();
-    private volatile long labelEpoch, mappedEpoch=-1, countsAt;
-    private volatile int archivedCount,limitedCount;
+    private volatile long labelEpoch, mappedEpoch=-1;
+    private volatile Totals latestTotals;
+    private static final class Totals {
+        final int archived,restricted;
+        final long at=clock();
+        Totals(int archived,int restricted){this.archived=archived;this.restricted=restricted;}
+    }
+
+    // A read-only package snapshot. Only buildList may request repair.
+    private final class Packages {
+        final Set<String> active,all,system,disabled,suspended;
+        final int rawDisabled;
+        private final Map<String,Integer> modes=new HashMap<>();
+        Packages() throws Exception {
+            List<Set<String>> group=packageGroups();
+            active=group.get(0);all=group.get(1);system=group.get(2);
+            disabled=new HashSet<>(group.get(3));rawDisabled=disabled.size();
+            suspended=getSuspended(active.size(),disabled);
+            for(String p:disabled)modes.put(p,disabledMode(p));
+        }
+        int mode(String p){Integer m=modes.get(p);return m==null?0:m;}
+        boolean archived(String p){return isArchived(!active.contains(p),suspended.contains(p),mode(p));}
+        boolean writable(String p,Set<String> awake){
+            return active.contains(p)&&!disabled.contains(p)&&!suspended.contains(p)&&!awake.contains(p);
+        }
+        Totals totals(Set<String> limited){
+            int f=0,r=0;
+            String self=appCtx.getPackageName();
+            for(String p:all){
+                if(self.equals(p))continue;
+                int group=rank(archived(p),limited.contains(p));
+                if(group==0)f++;
+                else if(group==1)r++;
+            }
+            return new Totals(f,r);
+        }
+    }
     private volatile String lastLocale="";
     private volatile java.util.concurrent.FutureTask<String> statsTask;
     private volatile long snapshotNumber;
@@ -4077,23 +4048,29 @@ public class AdbService {
     private volatile Map<String,Integer> uidLookup=Collections.emptyMap();
     private volatile Set<String> persistentLookup=Collections.emptySet();
     private volatile long batteryAt;
-    private volatile JSONObject sharedBattery;
+    private String sharedBattery;
     private final Object batteryGate=new Object();
 
     void invalidatePackage(String p) {
-        inventory.clear();
+        managementChanged();
         labelEpoch++;
-        countsAt=0;
+        userVerCache=null;
         if(p==null)return;
         synchronized(uninstalledLauncherCache){uninstalledLauncherCache.remove(p);}
         synchronized(uninstalledApkCache){uninstalledApkCache.remove(p);}
     }
-    private JSONObject batterySample() throws Exception{
+    private JSONObject batterySample() throws Exception{return batterySample(null);}
+    private JSONObject batterySample(JSONObject power) throws Exception{
         synchronized(batteryGate){
+            JSONObject reading;
             if(sharedBattery==null||clock()-batteryAt>8000){
-                sharedBattery=getBattery();batteryAt=clock();
-            }
-            return sharedBattery;
+                reading=getBattery();
+                sharedBattery=reading.toString();
+                batteryAt=clock();
+            }else reading=new JSONObject(sharedBattery);
+            AppOpsPower.attachLivePower(reading,power==null?AppOpsPower.readLivePower(appCtx):power);
+            batteryDiagnostic=reading.toString();
+            return reading;
         }
     }
     private static final class Meter {
@@ -4150,17 +4127,10 @@ public class AdbService {
                 procCnt.put(p, old == null ? 1 : old + 1);
             }
         } catch (Exception ignored) { }
-        Set<String> white = new HashSet<String>();
-        try {
-            String ml = shR("settings get system MILLET_NO_RESTRICT_APP").trim();
-            if (!ml.isEmpty() && !"null".equals(ml)) {
-                for (String x : ml.split(",")) {
-                    x = x.trim();
-                    if (!x.isEmpty()) white.add(x);
-                }
-            }
-        } catch (Exception ignored) { }
+        Set<String> white=Collections.emptySet();
+        try{white=milletApps();}catch(Exception ignored){}
         // 夹心双采样尾拍：计算每个应用的当前估算功率（W）
+        JSONObject livePower=null;
         Map<String, Double> appPowerW = new HashMap<String, Double>();
         if (withPss) {
             try {
@@ -4201,7 +4171,7 @@ public class AdbService {
                 }
                 Map<String, Integer> pkgToUid=uidLookup;
                 AppOpsPower.CpuPowerModel model = AppOpsPower.getCpuPowerModel(this);
-                JSONObject livePower = AppOpsPower.readLivePower(appCtx);
+                livePower = AppOpsPower.readLivePower(appCtx);
                 appPowerW = AppOpsPower.estimateAppPowerWatts(
                         uidSnap0, uidSnap1, deltaCpuMsByPkg, statDtMs, pkgToUid, model, livePower);
             } catch (Throwable ignored) { }
@@ -4225,7 +4195,7 @@ public class AdbService {
             patches.put(pkg,a);
         }
         long b0=clock();
-        try{out.put("battery",batterySample());}catch(Exception ignored){}
+        try{out.put("battery",batterySample(livePower));}catch(Exception ignored){}
         try{putMem(out);}catch(Exception ignored){}
         try{modeFields(out,powerRead(false));compatibilityFields(out);}catch(Exception ignored){}
         long end=clock();
@@ -4241,8 +4211,8 @@ public class AdbService {
     }
     // Snapshot only verified OS conditions. No backup file, no writes to packages
     // on this first pass. Later manual undo removes the exact target.
-    private synchronized void captureInitial(Set<String> active,Set<String> all,Set<String> system,
-            Set<String> disabled,Set<String> suspended,Set<String> awake,RestrictionPolicy.Index index){
+    private synchronized void captureInitial(Packages view,Set<String> awake,RestrictionPolicy.Index index){
+        Set<String> active=view.active,all=view.all,system=view.system,disabled=view.disabled;
         android.content.SharedPreferences prefs=appCtx.getSharedPreferences("app",0);
         if(!prefs.getBoolean("initialScan450",false)||!index.complete||!index.snapshotReady||
             !PackageInventory.usable(active,appCtx.getPackageName())||!all.containsAll(active)
@@ -4251,10 +4221,8 @@ public class AdbService {
         int count=0;
         for(String p:all){
             if(!RestrictionPolicy.packageCandidate(p)||awake.contains(p))continue;
-            boolean paused=suspended.contains(p),missing=!active.contains(p);
-            if(!paused&&!missing&&!disabled.contains(p))continue;
-            if(missing&&!system.contains(p))continue;
-            if(!missing&&!paused&&disabledMode(p)==-2)continue;
+            if(!view.archived(p)||(!active.contains(p)&&!system.contains(p)))continue;
+            boolean paused=view.suspended.contains(p);
             try{
                 String id=archiveKey(p);
                 if(paused){
@@ -4276,14 +4244,12 @@ public class AdbService {
         deferredRepairs.put(key,clock()+30000L);
         return true;
     }
-    private synchronized boolean repairArchives(Set<String> installed,Set<String> disabled,
-            Set<String> suspended,Set<String> awake){
+    private synchronized boolean repairArchives(Packages view,Set<String> awake){
         boolean changed=false;
         for(Map.Entry<String,?> e:archiveTargets().getAll().entrySet()){
             String p=e.getKey();
             if(!Bridge.FOREGROUND)break;
-            if(!RestrictionPolicy.packageCandidate(p)||!installed.contains(p)||disabled.contains(p)
-                    ||suspended.contains(p)||awake.contains(p)||!due("a"+p))continue;
+            if(!RestrictionPolicy.packageCandidate(p)||!view.writable(p,awake)||!due("a"+p))continue;
             try{
                 String[] target=String.valueOf(e.getValue()).split("\\|",2);
                 if(target.length!=2||!ArchiveShortcut.isArchiveMode(target[0])||
@@ -4328,30 +4294,28 @@ public class AdbService {
         final long id=++snapshotNumber;
         final java.util.concurrent.FutureTask<Meter> pending=beginMeter();
 
-        List<Set<String>> group=packageGroups();
-        Set<String> active=group.get(0),all=group.get(1),system=group.get(2),disabled=new HashSet<>(group.get(3));
-        Set<String> suspended = getSuspended(active.size(),disabled);
+        long revision=inventory.generation();
+        Packages view=new Packages();
         Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
         boolean initial=appCtx.getSharedPreferences("app",0).getBoolean("initialScan450",false);
         boolean repair=Bridge.FOREGROUND&&optimizerChannel.get()==null&&
                 appCtx.getSharedPreferences("app",0).getBoolean("risk_ok",false);
-        if(repair&&repairArchives(active,disabled,suspended,tempAwake)){
+        if(repair&&repairArchives(view,tempAwake)){
             invalidatePackage(null);
-            group=packageGroups();
-            active=group.get(0);all=group.get(1);system=group.get(2);disabled=new HashSet<>(group.get(3));
-            suspended=getSuspended(active.size(),disabled);
+            revision=inventory.generation();
+            view=new Packages();
         }
+        Set<String> active=view.active,all=view.all,system=view.system,disabled=view.disabled,suspended=view.suspended;
         long pkgMs = android.os.SystemClock.elapsedRealtime();
         long r0 = android.os.SystemClock.elapsedRealtime();
         RestrictionPolicy manager=policy();
         RestrictionPolicy.Index policies=manager.index(repair||initial);
         if(initial&&Bridge.FOREGROUND&&optimizerChannel.get()==null)
-            captureInitial(active,all,system,disabled,suspended,tempAwake,policies);
+            captureInitial(view,tempAwake,policies);
         boolean touched=false;
         for(String p:policies.repair){
             if(!repair||!Bridge.FOREGROUND)break;
-            if(!active.contains(p)||disabled.contains(p)||suspended.contains(p)||tempAwake.contains(p)
-                    ||!due("r"+p))continue;
+            if(!view.writable(p,tempAwake)||!due("r"+p))continue;
             try{
                 restoreChannel();
                 touched|=manager.repair(p);
@@ -4411,7 +4375,7 @@ public class AdbService {
                 // 以及 suspend --user 0 暂停归档（可 unsuspend 恢复，数据保留）；
                 // 临时唤醒记录只控制退台还原，不作为归档证据。
                 boolean isSuspended = suspended.contains(pkg);
-                int mode=disabled.contains(pkg)?disabledMode(pkg):0;
+                int mode=view.mode(pkg);
                 boolean isFrozen=archiveFlags(a,!active.contains(pkg),isSuspended,mode,tempAwake.contains(pkg));
                 if(mode==-2)conflicts++;
                 if(a.has("disabledOnly"))disabledOnly++;
@@ -4457,12 +4421,9 @@ public class AdbService {
         });
 
         JSONArray arr = new JSONArray();
-        int frozen = 0, restrictedCount = 0;
-        for (JSONObject a : apps) {
-            arr.put(a);
-            if (a.optBoolean("frozen")) frozen++;
-            else if (a.optBoolean("restricted")) restrictedCount++;
-        }
+        for(JSONObject row:apps)arr.put(row);
+        Totals totals=view.totals(restricted);
+        int frozen=totals.archived,restrictedCount=totals.restricted;
 
         JSONObject out = new JSONObject();
         try {
@@ -4472,20 +4433,10 @@ public class AdbService {
             out.put("frozen", frozen);
             out.put("restricted_count", restrictedCount);
             out.put("with_pss",false).put("snapshot",id);
-            archivedCount=frozen;limitedCount=restrictedCount;countsAt=clock();
+            if(revision==inventory.generation())latestTotals=totals;
             out.put("adb_ok", true);
             out.put("adb_state", "ok");
-            out.put("adb_msg", "");
-            out.put("adb_port", port);
-            out.put("adb_tls", tlsMode);
-            out.put("adb_tcp_port", tcpPort());
-            out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
-            out.put("wifi_connected", isWifiConnected(appCtx));
-            out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
-            out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
-            out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
-            out.put("a11y_ready", A11yService.ready());
-            out.put("a11y_enabled", A11yService.configured(appCtx));
+            putConnection(out);
             out.put("idx_at", locIndexAt);
             out.put("idx_partial", locIndexPage > 1);
             // 「系统频繁取消性能模式」的暂停状态：前端据此弹一次说明
@@ -4509,7 +4460,7 @@ public class AdbService {
             " packages="+(pkgMs-startMs)+" policy="+(r1-r0)+" metadata="+(mappedAt-r1)+
             " rules="+(rulesAt-mappedAt)+" rows="+(first+startMs-rulesAt)+
             " hits="+namePlan.hits+" missing="+namePlan.pending()+" missingLabels="+uninstalledSys.size()+
-            " archived="+frozen+" disabledOnly="+disabledOnly+" disabledRaw="+group.get(3).size()+
+            " archived="+frozen+" disabledOnly="+disabledOnly+" disabledRaw="+view.rawDisabled+
             " activeOverride="+conflicts+" suspended="+suspended.size()+" temp="+tempAwake.size()+
             " pmRows="+verCache.size()+" launcherRows="+(shortcutableSet==null?0:shortcutableSet.size());
         opDiag(timing);Log.i(TAG,timing);
@@ -4517,9 +4468,24 @@ public class AdbService {
     }
 
     private static int rank(JSONObject a) {
-        if (a.optBoolean("frozen")) return 0;
-        if (a.optBoolean("restricted")) return 1;
-        return 2;
+        return rank(a.optBoolean("frozen"),a.optBoolean("restricted"));
+    }
+    private static int rank(boolean archived,boolean restricted){
+        return archived?0:restricted?1:2;
+    }
+
+    private void putConnection(JSONObject out)throws Exception{
+            out.put("adb_msg", "");
+            out.put("adb_port", port);
+            out.put("adb_tls", tlsMode);
+            out.put("adb_tcp_port", tcpPort());
+            out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
+            out.put("wifi_connected", isWifiConnected(appCtx));
+            out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
+            out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
+            out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
+            out.put("a11y_ready", A11yService.ready());
+            out.put("a11y_enabled", A11yService.configured(appCtx));
     }
 
     private String errorPayload(String st, boolean withPss) {
@@ -4534,17 +4500,7 @@ public class AdbService {
             out.put("battery", JSONObject.NULL);
             out.put("adb_ok", false);
             out.put("adb_state", st);
-            out.put("adb_msg", "");
-            out.put("adb_port", port);
-            out.put("adb_tls", tlsMode);
-            out.put("adb_tcp_port", tcpPort());
-            out.put("wireless_supported", android.os.Build.VERSION.SDK_INT >= 30);
-            out.put("wifi_connected", isWifiConnected(appCtx));
-            out.put("boot_recover_ready", AdbAutoRecover.isEnabled(appCtx) && AdbAutoRecover.isReady(appCtx));
-            out.put("boot_recover_status", AdbAutoRecover.lastStatus(appCtx));
-            out.put("boot_recover_os_bug", AdbAutoRecover.hasAndroid1112TrustBug());
-            out.put("a11y_ready", A11yService.ready());
-            out.put("a11y_enabled", A11yService.configured(appCtx));
+            putConnection(out);
         } catch (Exception ignored) { }
         return out.toString();
     }
@@ -4571,12 +4527,12 @@ public class AdbService {
         try {
             Set<String> disabledNow = getDisabled();
             Set<String> activeNow = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
-            Set<String> suspendedNow = getSuspended(activeNow.size());
+            Set<String> suspendedNow = getSuspended(activeNow.size(),disabledNow);
             for (String p : verdicts.keySet()) {
                 boolean isDisabled = disabledNow != null && disabledNow.contains(p);
                 boolean isActive = activeNow != null && activeNow.contains(p);
                 boolean isSuspended = suspendedNow != null && suspendedNow.contains(p);
-                boolean archived = isDisabled || !isActive || isSuspended;
+                boolean archived=isArchived(!isActive,isSuspended,isDisabled?disabledMode(p):0);
                 boolean restored = !archived;
                 boolean expected = "freeze".equals(action) ? archived : restored;
                 boolean verdict=verdicts.get(p);
@@ -4736,9 +4692,14 @@ public class AdbService {
         }catch(Exception ignored){return -1;}
     }
 
+    private static boolean disabledByMode(int mode){return mode==-1||mode>=2;}
+    private static boolean isArchived(boolean missing,boolean suspended,int mode){
+        return missing||suspended||disabledByMode(mode);
+    }
+
     private static boolean archiveFlags(JSONObject row,boolean missing,boolean suspended,int mode,boolean temp)throws Exception{
-        boolean disabled=mode==-1||mode>=2;
-        boolean frozen=missing||suspended||disabled;
+        boolean frozen=isArchived(missing,suspended,mode);
+        boolean disabled=disabledByMode(mode);
         row.put("frozen",frozen);
         if(suspended)row.put("suspended",true);
         else if(!missing&&disabled&&mode!=3)row.put("disabledOnly",mode==4?4:2);

@@ -1,6 +1,5 @@
 package com.henry.appmanager;
 
-import android.app.KeyguardManager;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
@@ -12,7 +11,6 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -128,6 +126,13 @@ final class AdbAutoRecover {
         } catch (Throwable ignored) {
             return true;
         }
+    }
+
+    static void configure(Context ctx,AdbService service,boolean on){
+        setEnabled(ctx,on);
+        if(!on||!hasPairKey(ctx))return;
+        if(service.isLive())ensurePermission(ctx,service);
+        else scheduleProbe(ctx);
     }
 
     static void setEnabled(Context ctx, boolean on) {
@@ -982,33 +987,6 @@ final class AdbAutoRecover {
         Log.i(TAG,"verified "+app.getPackageName()+" "+reason+" "+detail);
         if("boot".equals(reason)||"fast".equals(reason)||"job".equals(reason)||"manual".equals(reason)||"dialog-allow".equals(reason))
             appendHistory(app,reason,"ok",detail);
-    }
-
-    private static boolean isScreenUnlockedInteractive(Context app) {
-        try {
-            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
-            if (pm != null && !pm.isInteractive()) return false;
-            KeyguardManager km = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
-            if (km != null && km.isKeyguardLocked()) return false;
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static boolean waitWifiAdbTurnsOn(ContentResolver cr, long maxMs) {
-        long end = System.currentTimeMillis() + maxMs;
-        while (System.currentTimeMillis() < end) {
-            sleepQuiet(250);
-            try {
-                if (Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1) return true;
-            } catch (Throwable ignored) { }
-        }
-        try {
-            return Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1;
-        } catch (Throwable ignored) {
-            return false;
-        }
     }
 
     /**

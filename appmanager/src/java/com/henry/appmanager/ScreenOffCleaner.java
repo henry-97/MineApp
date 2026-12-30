@@ -11,7 +11,6 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -305,7 +304,7 @@ final class ScreenOffCleaner {
                 cancelLocked(app);
                 return false;
             }
-            if (isInteractive(app)) {
+            if (DevicePower.interactive(app)) {
                 cancelLocked(app);
                 return false;
             }
@@ -343,7 +342,7 @@ final class ScreenOffCleaner {
     }
 
     private static void executeClean(Context app, AdbService svc) {
-        if (svc == null || !isEnabled(app) || isInteractive(app) || AdbService.isCompiling()) {
+        if (svc == null || !isEnabled(app) || DevicePower.interactive(app) || AdbService.isCompiling()) {
             return;
         }
         long beforeAvail = readAvailMemBytes(app);
@@ -380,15 +379,6 @@ final class ScreenOffCleaner {
             return mi.availMem;
         } catch (Throwable ignored) {
             return 0L;
-        }
-    }
-
-    private static boolean isInteractive(Context app) {
-        try {
-            PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
-            return pm == null || pm.isInteractive();
-        } catch (Throwable ignored) {
-            return true;
         }
     }
 

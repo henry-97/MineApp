@@ -132,7 +132,7 @@ public class KeepAliveService extends Service {
                     // 全量刷新（电池健康 / 归档数 / 限制数）按**时间**判断，不跟 tick 次数挂钩：
                     // 亮屏 3 分钟一次，熄屏 30 分钟一次。以前用 tickCount % 20，
                     // 改间隔时周期会被一起放大，后台一度变成 5 分钟。
-                    boolean on = screenOn();
+                    boolean on = DevicePower.interactive(KeepAliveService.this);
                     if(automatic&&!Bridge.FOREGROUND&&(RootShell.enabled||
                             (ShizukuShell.enabled?!ShizukuShell.active():!service.isLive()))){
                         if(!waiting){
@@ -169,16 +169,6 @@ public class KeepAliveService extends Service {
 
     // AOT 保持规则已统一收拢到 AotKeeper（夜间 02:00-05:00 + 充电满电 + 息屏 + 仅补更新失效应用）
 
-    private boolean screenOn() {
-        try {
-            android.os.PowerManager pm =
-                    (android.os.PowerManager) getSystemService(POWER_SERVICE);
-            return pm == null || pm.isInteractive();
-        } catch (Throwable e) {
-            return true;
-        }
-    }
-
     /**
      * 内存刷新间隔 —— 只看屏幕，不看 App 在不在前台。
      *
@@ -186,7 +176,7 @@ public class KeepAliveService extends Service {
      * （内存读的是 ActivityManager，不跑 shell，3 秒的代价本来就很小。）
      */
     private long nextIntervalMs() {
-        if(!screenOn()||waiting)return 60000L;
+        if(!DevicePower.interactive(KeepAliveService.this)||waiting)return 60000L;
         return automatic&&!Bridge.FOREGROUND?15000L:TICK_MS;
     }
 
@@ -272,16 +262,6 @@ public class KeepAliveService extends Service {
      * 改回去 —— 界面原来只在「列表刷新」时才纠正，两次刷新之间就一直是关的。
      * 这里挪到常驻服务，每轮都查一次；电量低于 20% 时不再强推，交给系统决定。
      */
-    private boolean lowBattery() {
-        try {
-            android.os.BatteryManager bm =
-                    (android.os.BatteryManager) getSystemService(BATTERY_SERVICE);
-            int pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
-            return pct > 0 && pct < 20;
-        } catch (Throwable e) {
-            return false;
-        }
-    }
     /** 1 分钟内被系统取消超过这个次数，就停止对抗，交给用户处理 */
     private static final int PERF_REVERT_LIMIT = 3;
     private static final long PERF_WINDOW_MS = 60000L;
@@ -296,7 +276,6 @@ public class KeepAliveService extends Service {
             }
             if(!sp.getBoolean("perfWanted",false))return;
             if (sp.getBoolean("perfPaused", false)) return;   // 已暂停，等用户重新打开
-            if (lowBattery()) return;
             if (service == null) return;
             if (!service.needsPerfRestore()) return;
 
@@ -314,24 +293,14 @@ public class KeepAliveService extends Service {
             java.util.ArrayList<Long> keep = new java.util.ArrayList<Long>();
             for (Long t : ts) if (now - t <= PERF_WINDOW_MS) keep.add(t);
 
-            if (keep.size() > PERF_REVERT_LIMIT) {
-                // 系统在反复取消 —— 停止对抗，让用户在界面上看到并自己决定
-                StringBuilder sb = new StringBuilder();
-                for (Long t : keep) {
-                    if (sb.length() > 0) sb.append(",");
-                    sb.append(t);
-                }
-                sp.edit().putBoolean("perfPaused", true)
-                        .putString("perfReverts", sb.toString()).apply();
-                return;
-            }
             StringBuilder sb = new StringBuilder();
             for (Long t : keep) {
                 if (sb.length() > 0) sb.append(",");
                 sb.append(t);
             }
-            sp.edit().putString("perfReverts", sb.toString()).apply();
-            service.restorePerf();
+            boolean paused=keep.size()>PERF_REVERT_LIMIT;
+            sp.edit().putBoolean("perfPaused",paused).putString("perfReverts",sb.toString()).apply();
+            if(!paused)service.restorePerf();
         } catch (Throwable ignored) { }
     }
 
@@ -344,7 +313,9 @@ public class KeepAliveService extends Service {
         String text;
         String title = appLabel();
         try {
-            JSONObject s = new JSONObject(service.summaryJson(full));
+            if(screenOn)cachedLivePower=AppOpsPower.readLivePower(this);
+            JSONObject livePwr=cachedLivePower;
+            JSONObject s=service.summary(full,screenOn?livePwr:null);
             // 内存每次都会带上（full 与否都有）。这一份同时喂给通知栏和主界面 ——
             // 前端不轮询，由这里主动推过去，一条命令的结果两处共用。
             if (s.has("mem_total")) {
@@ -352,13 +323,6 @@ public class KeepAliveService extends Service {
                 LIVE_MEM_AVAIL = s.optLong("mem_avail", 0);
                 LIVE_MEM_PCT = s.optDouble("mem_pct", 0);
                 Bridge.pushMem(LIVE_MEM_TOTAL, LIVE_MEM_AVAIL, LIVE_MEM_PCT);
-            }
-            // 实时电池功率：仅在亮屏时读一次 BatteryManager（纯本地 API，0 shell）；
-            // 熄屏期间无人查看通知与界面，直接沿用缓存，做到熄屏零新增开销。
-            JSONObject livePwr = cachedLivePower;
-            if (screenOn) {
-                livePwr = AppOpsPower.readLivePower(this);
-                cachedLivePower = livePwr;
             }
             boolean hasLivePwr = livePwr != null && livePwr.optBoolean("supported");
             if (screenOn && hasLivePwr && Bridge.FOREGROUND) {
@@ -376,10 +340,10 @@ public class KeepAliveService extends Service {
                     Bridge.pushPower(w, ma, mv, chg, isFull, plugged, tp, factor);
                 }
             }
-            if (full) {
-                cachedBattery = s.optJSONObject("battery");
-                cachedArchived = s.optInt("archived", -1);
-                cachedRestricted = s.optInt("restricted", -1);
+            if(full)cachedBattery=s.optJSONObject("battery");
+            if(full||s.has("archived")){
+                cachedArchived=s.optInt("archived",-1);
+                cachedRestricted=s.optInt("restricted",-1);
             }
             JSONObject b = cachedBattery;
             if (b == null) {
@@ -434,9 +398,10 @@ public class KeepAliveService extends Service {
                 }
                 // 用「 · 」而不是全角空格：全角空格视觉上就是一段空白，
                 // 「内存 66%　归档 10」看着像两个字段黏在一起、少了分隔符。
-                if (sb.length() > 0) sb.append(" · ");
-                sb.append("归档 ").append(cachedArchived < 0 ? 0 : cachedArchived);
-                sb.append(" · 限制 ").append(cachedRestricted < 0 ? 0 : cachedRestricted);
+                if(cachedArchived>=0&&cachedRestricted>=0){
+                    if(sb.length()>0)sb.append(" · ");
+                    sb.append("归档 ").append(cachedArchived).append(" · 限制 ").append(cachedRestricted);
+                }
                 text = sb.toString().trim();
             }
         } catch (Exception e) {

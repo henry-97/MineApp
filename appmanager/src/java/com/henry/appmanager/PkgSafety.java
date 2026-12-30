@@ -557,7 +557,7 @@ public final class PkgSafety {
     private static void addPackageContext(Context ctx, String pkg, JSONObject req) {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(pkg, 0);
-            long vc = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            long vc = DisplayNames.versionCodeOf(pi);
             req.put("vc", vc);
             String cert = RelayGrant.digest(ctx, pkg);
             if (cert != null && cert.length() >= 16) {

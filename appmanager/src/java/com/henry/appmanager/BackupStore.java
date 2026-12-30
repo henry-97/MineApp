@@ -402,7 +402,7 @@ final class BackupStore {
         return out;
     }
 
-    private static String queryDisplayName(Context ctx, Uri uri) {
+    static String queryDisplayName(Context ctx, Uri uri) {
         String name = null;
         Cursor c = null;
         try {
