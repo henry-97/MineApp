@@ -16,6 +16,7 @@
 # 1. AndroidManifest 声明的全部四大组件（仅保留类名与无参构造，框架覆写方法由 R8 按 android.jar 自动保留，
 #    其余私有方法与字段允许 R8 自由内联、混淆与裁剪，大幅压减 DEX 体积）
 -keep public class com.henry.appmanager.MainActivity { public <init>(); }
+-keep public class com.henry.appmanager.TerminalActivity { public <init>(); }
 -keep public class com.henry.appmanager.LaunchProxyActivity { public <init>(); }
 -keep public class com.henry.appmanager.KeepAliveService { public <init>(); }
 -keep public class com.henry.appmanager.BootReceiver { public <init>(); }

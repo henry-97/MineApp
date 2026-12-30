@@ -258,7 +258,7 @@ public class AdbService {
         optimizerChannel.set(c.getSharedPreferences("app",0).getString("execChannel","adb"));
     }
     void endOptimization(){optimizerChannel.remove();}
-    void optimizerChanged(){inventory.clear();countsAt=0;}
+    void managementChanged(){inventory.clear();countsAt=0;}
     private String localCommand(String cmd,int timeout)throws Exception{
         String channel=optimizerChannel.get();
         if(channel==null||!channel.equals(appCtx.getSharedPreferences("app",0).getString("execChannel","adb")))
@@ -291,18 +291,13 @@ public class AdbService {
         if(optimizerChannel.get()!=null)return localCommand(cmd,12000);
         return sh4(cmd,30000,true,true,true);
     }
-    // During a device check all tier commands and reads stay on the selected
-    // local transport. A lost response must not be treated as a refusal.
-    String optimizerArchive(String pkg, String identity) throws Exception {
-        if(optimizerChannel.get()==null || !OptimizationRules.eligible(pkg,"archive"))return "failed";
-        if(!identity.equals(policy().identity(pkg))||!allowCheckArchive(pkg))return "changed";
-        if(!freezeOne(pkg,null,true))return "failed";
-        String tier=getArchiveTier(pkg);
-        return tier==null?ArchiveShortcut.MODE_DISABLE:tier;
+    // Checkup uses the same archive ladder, with a fresh grade check before each tier.
+    private boolean archiveAllowed(String pkg){
+        return optimizerChannel.get()==null||"archive".equals(OptimizationRules.actionFor(
+            OptimizationRules.RULES.get(pkg),PkgSafety.optimizerLevel(appCtx,pkg),false));
     }
-    private boolean allowCheckArchive(String p){
-        return OptimizationRules.eligible(p,"archive") &&
-            OptimizationRules.archiveLevel(PkgSafety.optimizerLevel(appCtx,p));
+    private String archiveKey(String p)throws Exception{
+        return policy().archiveIdentity(p);
     }
     private String archiveOwner(String p) throws Exception {
         String id=policy().identity(p);
@@ -328,7 +323,13 @@ public class AdbService {
         String saved=archiveBaseline().getString(p,null);
         if(saved==null)return true;
         JSONObject data=new JSONObject(saved);
-        if(!factorySystemPackage(p)||!archiveOwner(p).equals(data.getString("owner")))return false;
+        String owner=data.getString("owner");
+        if(!factorySystemPackage(p)||!archiveOwner(p).equals(owner)){
+            // A store update must not block a successful enable/unsuspend, nor
+            // should old whitelist settings be applied to a different install.
+            opDiag("restore pkg="+p+" old baseline skipped");
+            return archiveBaseline().edit().remove(p).commit();
+        }
         if(data.getBoolean("white")){
             String prefix="user,"+p+",";
             String idle=shR("cmd deviceidle whitelist");
@@ -375,6 +376,20 @@ public class AdbService {
         if(!archiveListed(p,"-u -s"))throw new IOException("Cannot verify retained system image");
         return true;
     }
+    // A terminal owns its transport. Never borrow the maintenance shell, switch
+    // execution channel, enable debugging or request a new key on its behalf.
+    void openTerminal(AdbClient client)throws Exception{
+        int p=port;
+        if(p<PORT_MIN||p>PORT_MAX||switchingToTcp)throw new IOException();
+        if(tlsMode){
+            if(tlsDir==null||!AdbAutoRecover.hasFile(appCtx))throw new IOException();
+            client.connectTls(tlsDir,HOST,p);
+        }else{
+            applyTcpKeys(client);
+            client.connect(HOST,p,false);
+        }
+    }
+
     private static boolean ptySuitable(String cmd) {
         if (cmd == null || cmd.length() == 0) return false;
         // 长命令留在普通连接：终端行缓冲上限 4096，超过必被截断。
@@ -1104,16 +1119,14 @@ public class AdbService {
 
     String wakeTempArchived(String pkg) {
         if (!"ok".equals(state()))return null;
-        return restoreOne(pkg,null,true);
+        return restoreOne(pkg,true);
     }
 
     /** 按原归档方式重新归档（供退台自动归档调用，自动支持 L1→L2→L3→L4 跨系统升级）。 */
     boolean archiveOneWithMode(String pkg, String mode) {
-        if (pkg == null || pkg.isEmpty() || !pkg.matches("[a-zA-Z0-9._]+")) return false;
-        if (appCtx != null && pkg.equals(appCtx.getPackageName())) return false;
-        if (!"ok".equals(state())) return false;
+        if (!RestrictionPolicy.packageCandidate(pkg)||!"ok".equals(state())) return false;
         try {
-            return freezeOne(pkg,mode,true);
+            return freezeOne(pkg,mode);
         } catch (Throwable t) {
             Log.w(TAG, "自动重归档失败 " + pkg + ": " + t);
             return false;
@@ -2312,7 +2325,7 @@ public class AdbService {
         recordArchiveTier(pkg, null);
     }
 
-    private String getArchiveTier(String pkg) {
+    String getArchiveTier(String pkg) {
         if (pkg == null || pkg.isEmpty()) return null;
         synchronized (TIER_LOCK) {
             return ensureArchiveTierMapLocked().get(pkg);
@@ -2354,7 +2367,14 @@ public class AdbService {
                 // 仅对「我们记为 L4 暂停但本地未检出」的极少数包做单包 shell 复核：
                 //  - 若 shell 证实仍 suspended=true → 本地 PM 隐藏了 FLAG_SUSPENDED，立刻切 shell 全量读；
                 //  - 若 shell 证实已非 suspended（外部已还原）→ 顺手清理陈旧记录，后续保持 0 shell。
-                if (isPkgSuspendedForUser0(p)) {
+                if(!RestrictionPolicy.packageCandidate(p))continue;
+                RestoreState state;
+                try{state=ownerState(p);}
+                catch(Exception incomplete){
+                    // Do not clear the saved tier on an incomplete answer.
+                    return getSuspendedShell();
+                }
+                if (state.suspended) {
                     localSuspendUnreliable = true;
                     Log.w(TAG, "检测到本机 PackageManager 未暴露 FLAG_SUSPENDED (" + p + ")，切换 shell 读取暂停应用");
                     return getSuspendedShell();
@@ -2376,14 +2396,10 @@ public class AdbService {
             // A filtered PackageManager view cannot rule out third-party suspensions.
             if(list==null||list.size()<expected)return null;
             Set<String> out = new HashSet<String>();
-            if (list != null) {
-                for (android.content.pm.ApplicationInfo ai : list) {
-                    if(disabled!=null&&ai!=null&&!ai.enabled)disabled.add(ai.packageName);
-                    if (ai != null && ai.packageName != null
-                            && (ai.flags & android.content.pm.ApplicationInfo.FLAG_SUSPENDED) != 0) {
-                        out.add(ai.packageName);
-                    }
-                }
+            for (android.content.pm.ApplicationInfo ai : list) {
+                if(ai==null||ai.packageName==null)continue;
+                if(disabled!=null&&!ai.enabled)disabled.add(ai.packageName);
+                if((ai.flags&android.content.pm.ApplicationInfo.FLAG_SUSPENDED)!=0)out.add(ai.packageName);
             }
             return out;
         } catch (Throwable t) {
@@ -2413,30 +2429,6 @@ public class AdbService {
         return out;
     }
 
-    /** 精确复核单个包在 user 0 是否处于 suspended=true（shell 权威判定，不依赖本地 PM 缓存）。 */
-    private boolean isPkgSuspendedForUser0(String pkg) {
-        try {
-            String out = shR("dumpsys package " + pkg + " | grep 'User 0:'");
-            if (out != null) {
-                for (String raw : out.split("\n")) {
-                    String s = raw.trim();
-                    if (s.contains("User 0:") && s.contains("suspended=true")) return true;
-                }
-                return false;
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "复核暂停状态失败 " + pkg + ": " + t);
-        }
-        if (appCtx != null) {
-            try {
-                android.content.pm.ApplicationInfo ai = appCtx.getPackageManager()
-                        .getApplicationInfo(pkg, android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS);
-                return ai != null && (ai.flags & android.content.pm.ApplicationInfo.FLAG_SUSPENDED) != 0;
-            } catch (Throwable ignored) { }
-        }
-        return false;
-    }
-
     /** 返回本应用已安装 APK 的绝对路径，供 L3 app_process 作为 CLASSPATH 加载 BinderUninstaller。 */
     private String resolveSelfApkPath() {
         if (appCtx == null) return null;
@@ -2464,19 +2456,6 @@ public class AdbService {
                 || lower.contains("not allowed");
     }
 
-    /** 从多行键值输出中提取最后一条以 prefix 开头的行（跳过命令回显与杂项噪音）。 */
-    static String extractKvLine(String out, String prefix) {
-        if (out == null || prefix == null) return "";
-        String found = "";
-        for (String raw : out.split("\n")) {
-            String line = raw.trim();
-            if (line.startsWith(prefix)) {
-                found = line.substring(prefix.length()).trim();
-            }
-        }
-        return found;
-    }
-
     /**
      * 判定 `am get-standby-bucket` 输出是否处于 RESTRICTED（45）档。
      * 兼容纯数字 "45"、"45 (RESTRICTED)" 与纯文本 "RESTRICTED"，拒绝 "UNRESTRICTED" 及报错文本。
@@ -2499,94 +2478,6 @@ public class AdbService {
         return "restricted".equals(s)
                 || Pattern.compile("(^|[^a-z])restricted([^a-z]|$)").matcher(s).find();
     }
-
-    private static final Pattern APPOP_PREFIX_PAT =
-            Pattern.compile("^(?:android:)?[a-z0-9_]+\\s*:(.*)$");
-    private static final Pattern LEADING_WORD_PAT =
-            Pattern.compile("^([a-z]+)(?:[^a-z]|$)");
-
-    /**
-     * 严格判定 `cmd appops get <pkg> <OP>` 回读（支持多行以 ~ / \t 拼接，兼容 Android 7–17
-     * 同时存在 "Uid mode: ..."、包级状态行、带时间戳冒号或逗号分隔格式）是否处于目标模式。
-     * 拒绝 "No operations."、"Default mode:"、"Access:"/"Reject:" 历史行、报错与命令回显。
-     */
-    static boolean isAppOpMode(String val, String mode) {
-        if (val == null || mode == null || mode.isEmpty()) return false;
-        String m = mode.toLowerCase(java.util.Locale.ROOT);
-        for (String seg : val.split("[~\t\r\n]+")) {
-            String lower = seg.trim().toLowerCase(java.util.Locale.ROOT);
-            if (lower.isEmpty()
-                    || lower.contains("no operations")
-                    || lower.startsWith("default mode:")
-                    || lower.startsWith("access:")
-                    || lower.startsWith("reject:")
-                    || lower.contains("unknown")
-                    || lower.contains("error")
-                    || lower.contains("exception")
-                    || lower.contains("usage:")) {
-                continue;
-            }
-            String rest = lower;
-            if (rest.startsWith("uid mode:")) {
-                rest = rest.substring("uid mode:".length()).trim();
-                if (rest.isEmpty()) continue;
-            }
-            java.util.regex.Matcher pm = APPOP_PREFIX_PAT.matcher(rest);
-            if (pm.matches()) {
-                rest = pm.group(1).trim();
-            }
-            if (rest.isEmpty()) continue;
-            java.util.regex.Matcher wm = LEADING_WORD_PAT.matcher(rest);
-            if (wm.find()) {
-                String word = wm.group(1);
-                if (word.equals(m)) return true;
-                if ("mode".equals(word) && (rest.startsWith("mode=" + m)
-                        && (rest.length() == 5 + m.length()
-                            || !Character.isLetter(rest.charAt(5 + m.length()))))) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /** 解析 `cmd appops query-op <OP> ignore` 的包名输出；若子命令不支持返回 null。 */
-    static Set<String> parseQueryOpPackages(String rawOut) {
-        String lower = rawOut == null ? "" : rawOut.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("unknown command") || lower.contains("usage:")
-                || lower.contains("unknown operation") || lower.contains("error:")) {
-            return null;
-        }
-        Set<String> s = new HashSet<String>();
-        for (String raw : (rawOut == null ? "" : rawOut).split("\n")) {
-            String line = raw.trim();
-            if (!line.isEmpty() && line.contains(".") && !line.contains(" ") && !line.contains(":")) {
-                s.add(line);
-            }
-        }
-        return s;
-    }
-
-    /** 解析 `CHK|pkg|bucket|rany|rbg|sfg|wl` 批量核验输出，返回仍在生效的包集合与已核查集合。 */
-    static void parseRestrictVerifyLines(String out, Set<String> confirmed, Set<String> checked) {
-        if (out == null) return;
-        for (String raw : out.split("\n")) {
-            String line = raw.trim();
-            if (!line.startsWith("CHK|")) continue;
-            String[] parts = line.split("\\|", -1);
-            if (parts.length < 7) continue;
-            String pkg = parts[1].trim();
-            if (pkg.isEmpty() || !pkg.contains(".")) continue;
-            checked.add(pkg);
-            boolean active = isRestrictedBucket(parts[2])
-                    || isAppOpMode(parts[3], "ignore")
-                    || isAppOpMode(parts[4], "ignore")
-                    || isAppOpMode(parts[5], "ignore")
-                    || isAppOpMode(parts[6], "ignore");
-            if (active) confirmed.add(pkg);
-        }
-    }
-
 
     /**
      * 读取系统学习到的满电容量，返回 {last, min, max}（mAh）。缓存未换算的原始值。
@@ -2996,9 +2887,9 @@ public class AdbService {
                 o.put("archived",archivedCount).put("restricted",limitedCount);
             }else{
             // 归档包含三种状态：disable-user、uninstall/Binder 卸载当前用户、suspend 暂停归档；
-            // 通过桌面快捷方式临时唤醒的应用仍保持归档计数与标志。
+            // Temporary shortcut state is not evidence of an OS restriction.
             Set<String> archived = new HashSet<String>();
-            for(String p:getDisabled())if(disabledMode(p)==3)archived.add(p);
+            for(String p:getDisabled())if(disabledMode(p)!=-2)archived.add(p);
             Set<String> active = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
             Set<String> all = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "-u", "--user", "0");
             if (all.isEmpty()) all = active;
@@ -3006,9 +2897,13 @@ public class AdbService {
                 if (!active.contains(p)) archived.add(p);
             }
             archived.addAll(getSuspended(active.size()));
-            archived.addAll(ArchiveShortcut.tempAwakePackages(appCtx));
+            archived.remove(appCtx.getPackageName());
+            Set<String> limited=policy().index().found;
+            limited.retainAll(active);
+            limited.removeAll(archived);
+            limited.remove(appCtx.getPackageName());
             o.put("archived", archived.size());
-            o.put("restricted",policy().index().found.size());
+            o.put("restricted",limited.size());
             }}
             putMem(o);
         } catch (Exception e) {
@@ -4334,6 +4229,70 @@ public class AdbService {
         return out.put("ok",true).put("snapshot",id).put("with_pss",memoryOk)
            .put("stats",patches).put("sampleAt",System.currentTimeMillis()).put("cost",end-started).toString();
     }
+    private final Map<String,Long> deferredRepairs=new HashMap<>();
+    private android.content.SharedPreferences archiveTargets(){
+        return appCtx.getSharedPreferences("archive_targets",0);
+    }
+    // Snapshot only verified OS conditions. No backup file, no writes to packages
+    // on this first pass. Later manual undo removes the exact target.
+    private synchronized void captureInitial(Set<String> active,Set<String> all,Set<String> system,
+            Set<String> disabled,Set<String> suspended,Set<String> awake,RestrictionPolicy.Index index){
+        android.content.SharedPreferences prefs=appCtx.getSharedPreferences("app",0);
+        if(!prefs.getBoolean("initialScan450",false)||!index.complete||!index.snapshotReady||
+            !PackageInventory.usable(active,appCtx.getPackageName())||!all.containsAll(active)
+            ||!all.containsAll(system)||!active.containsAll(disabled)||android.os.Process.myUid()/100000!=0)return;
+        android.content.SharedPreferences.Editor targets=archiveTargets().edit();
+        int count=0;
+        for(String p:all){
+            if(!RestrictionPolicy.packageCandidate(p)||awake.contains(p))continue;
+            boolean paused=suspended.contains(p),missing=!active.contains(p);
+            if(!paused&&!missing&&!disabled.contains(p))continue;
+            if(missing&&!system.contains(p))continue;
+            if(!missing&&!paused&&disabledMode(p)==-2)continue;
+            try{
+                String id=archiveKey(p);
+                if(paused){
+                    RestoreState state=ownerState(p);
+                    if(!state.suspended||state.managedElsewhere()||state.otherSuspender)continue;
+                }
+                // An observed state never authorizes automatic removal of a package.
+                String mode=paused?ArchiveShortcut.MODE_SUSPEND:ArchiveShortcut.MODE_DISABLE;
+                targets.putString(p,mode+"|"+id);
+                count++;
+            }catch(Exception unavailable){opDiag("baseline archive unverified pkg="+p);}
+        }
+        if(!targets.commit())return;
+        policy().captureInitial(index,active,count);
+    }
+    private boolean due(String key){
+        Long until=deferredRepairs.get(key);
+        if(until!=null&&clock()<until)return false;
+        deferredRepairs.put(key,clock()+30000L);
+        return true;
+    }
+    private synchronized boolean repairArchives(Set<String> installed,Set<String> disabled,
+            Set<String> suspended,Set<String> awake){
+        boolean changed=false;
+        for(Map.Entry<String,?> e:archiveTargets().getAll().entrySet()){
+            String p=e.getKey();
+            if(!Bridge.FOREGROUND)break;
+            if(!RestrictionPolicy.packageCandidate(p)||!installed.contains(p)||disabled.contains(p)
+                    ||suspended.contains(p)||awake.contains(p)||!due("a"+p))continue;
+            try{
+                String[] target=String.valueOf(e.getValue()).split("\\|",2);
+                if(target.length!=2||!ArchiveShortcut.isArchiveMode(target[0])||
+                    !target[1].equals(archiveKey(p))||ArchiveShortcut.isTempAwake(appCtx,p)||
+                    !ownerState(p).available()||!archiveListed(p,"-e"))continue;
+                restoreChannel();
+                changed=true;
+                boolean ok=freezeOne(p,target[0]);
+                opDiag("repair archive pkg="+p+" tier="+target[0]+" verified="+ok);
+                if(ok)deferredRepairs.remove("a"+p);
+            }catch(Exception failure){opDiag("repair archive pkg="+p+" skipped="+failure.getClass().getSimpleName());}
+        }
+        return changed;
+    }
+
     private String buildList(long waitMs) throws Exception {
         final long startMs = android.os.SystemClock.elapsedRealtime();
         // 🔴 索引信息必须在组装 apps 之前读好：下面每个应用要按 in_index 决定
@@ -4366,9 +4325,42 @@ public class AdbService {
         List<Set<String>> group=packageGroups();
         Set<String> active=group.get(0),all=group.get(1),system=group.get(2),disabled=new HashSet<>(group.get(3));
         Set<String> suspended = getSuspended(active.size(),disabled);
+        Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
+        boolean initial=appCtx.getSharedPreferences("app",0).getBoolean("initialScan450",false);
+        boolean repair=Bridge.FOREGROUND&&optimizerChannel.get()==null&&
+                appCtx.getSharedPreferences("app",0).getBoolean("risk_ok",false);
+        if(repair&&repairArchives(active,disabled,suspended,tempAwake)){
+            invalidatePackage(null);
+            group=packageGroups();
+            active=group.get(0);all=group.get(1);system=group.get(2);disabled=new HashSet<>(group.get(3));
+            suspended=getSuspended(active.size(),disabled);
+        }
         long pkgMs = android.os.SystemClock.elapsedRealtime();
         long r0 = android.os.SystemClock.elapsedRealtime();
-        RestrictionPolicy.Index policies=policy().index();
+        RestrictionPolicy manager=policy();
+        RestrictionPolicy.Index policies=manager.index(repair||initial);
+        if(initial&&Bridge.FOREGROUND&&optimizerChannel.get()==null)
+            captureInitial(active,all,system,disabled,suspended,tempAwake,policies);
+        boolean touched=false;
+        for(String p:policies.repair){
+            if(!repair||!Bridge.FOREGROUND)break;
+            if(!active.contains(p)||disabled.contains(p)||suspended.contains(p)||tempAwake.contains(p)
+                    ||!due("r"+p))continue;
+            try{
+                restoreChannel();
+                touched|=manager.repair(p);
+            }catch(Exception ex){
+                touched=true;
+                opDiag("repair restriction pkg="+p+" skipped="+ex.getClass().getSimpleName());
+            }
+        }
+        if(touched){
+            RestrictionPolicy.Index checked=manager.index(true);
+            if(checked.complete)for(String p:policies.repair){
+                if(!checked.repair.contains(p))deferredRepairs.remove("r"+p);
+            }
+            policies=checked;
+        }
         Set<String> restricted=policies.found;
         long r1 = android.os.SystemClock.elapsedRealtime();
         Map<String, String> labels = labelMap(all.size());
@@ -4394,7 +4386,6 @@ public class AdbService {
         // 只能回电脑用 adb shell pm enable 救回来 —— 这种误操作不值得给机会。
         String selfPkg = appCtx == null ? null : appCtx.getPackageName();
 
-        Set<String> tempAwake = ArchiveShortcut.tempAwakePackages(appCtx);
         int disabledOnly=0,conflicts=0;
         PkgSafety.ensureLoaded(appCtx);
         long rulesAt=clock();
@@ -4412,7 +4403,7 @@ public class AdbService {
                 // 三种「归档」状态都要认：disable-user（数据保留）、
                 // 系统包 uninstall --user 0 / Binder 卸载（可 install-existing 恢复）、
                 // 以及 suspend --user 0 暂停归档（可 unsuspend 恢复，数据保留）；
-                // 通过桌面快捷方式临时唤醒的应用仍保持归档标志。
+                // 临时唤醒记录只控制退台还原，不作为归档证据。
                 boolean isSuspended = suspended.contains(pkg);
                 int mode=disabled.contains(pkg)?disabledMode(pkg):0;
                 boolean isFrozen=archiveFlags(a,!active.contains(pkg),isSuspended,mode,tempAwake.contains(pkg));
@@ -4420,8 +4411,6 @@ public class AdbService {
                 if(a.has("disabledOnly"))disabledOnly++;
                 a.put("system", system.contains(pkg));
                 if(restrictionHints.containsKey(pkg))a.put("restrictionGuard",restrictionHints.get(pkg));
-                if(restrictionHints.containsKey(pkg)&&RestrictionPolicy.packageCandidate(pkg))
-                    a.put("canLimitPackage",true);
                 a.put("restricted", restricted.contains(pkg));
                 String tag=policies.tags.get(pkg);
                 if(tag!=null)a.put("policy",tag);
@@ -4465,8 +4454,8 @@ public class AdbService {
         int frozen = 0, restrictedCount = 0;
         for (JSONObject a : apps) {
             arr.put(a);
-            if (a.optBoolean("frozen")&&!a.has("disabledOnly")) frozen++;
-            if (a.optBoolean("restricted")) restrictedCount++;
+            if (a.optBoolean("frozen")) frozen++;
+            else if (a.optBoolean("restricted")) restrictedCount++;
         }
 
         JSONObject out = new JSONObject();
@@ -4574,24 +4563,22 @@ public class AdbService {
         if (ok) Log.i(TAG, line); else Log.w(TAG, line);
     }
 
-    private void logArchivePostState(String action, List<String> items,
-                                     Map<String, Boolean> verdicts) {
+    private void logArchivePostState(String action, Map<String, Boolean> verdicts) {
         try {
             Set<String> disabledNow = getDisabled();
             Set<String> activeNow = pkgsMin(PKG_SNAPSHOT_MIN_ROWS, "--user", "0");
             Set<String> suspendedNow = getSuspended(activeNow.size());
-            for (String p : items) {
+            for (String p : verdicts.keySet()) {
                 boolean isDisabled = disabledNow != null && disabledNow.contains(p);
                 boolean isActive = activeNow != null && activeNow.contains(p);
                 boolean isSuspended = suspendedNow != null && suspendedNow.contains(p);
                 boolean archived = isDisabled || !isActive || isSuspended;
-                boolean restored = isActive && !isDisabled && !isSuspended;
+                boolean restored = !archived;
                 boolean expected = "freeze".equals(action) ? archived : restored;
-                Boolean verdict = verdicts.get(p);
-                String verdictText = verdict == null ? "null" : String.valueOf(verdict.booleanValue());
-                boolean match = verdict != null && verdict.booleanValue() == expected;
+                boolean verdict=verdicts.get(p);
+                boolean match=verdict==expected;
                 String line = "归档复核 action=" + action + " pkg=" + p
-                        + " verdict=" + verdictText + " disabled=" + isDisabled
+                        + " verdict=" + verdict + " disabled=" + isDisabled
                         + " active=" + isActive + " suspended=" + isSuspended
                         + " archived=" + archived + " restored=" + restored
                         + " match=" + match;
@@ -4602,86 +4589,55 @@ public class AdbService {
         }
     }
 
-    /** action: freeze / unfreeze / restrict / unrestrict */
-    public String batch(String pkgsJson, String action) {
-        inventory.clear();
-        countsAt=0;
-        String st = state();
-        JSONObject out = new JSONObject();
-        JSONArray fail = new JSONArray();
-        int ok = 0;
-        List<String> items = new ArrayList<String>();
-        Set<String> resetAllowed = new HashSet<String>();
-        Set<String> packageOnly=new HashSet<String>();
-        try {
+    /** Manual selection and backup import share the same batch contract. */
+    public String batch(String pkgsJson,String action){
+        return batch(pkgsJson,action,false);
+    }
+    String batch(String pkgsJson,String action,boolean manual){
+        managementChanged();
+        String st=state();
+        JSONObject out=new JSONObject(),results=new JSONObject();
+        JSONArray fail=new JSONArray();
+        int ok=0;
+        Set<String> items=new java.util.LinkedHashSet<>(),options=new HashSet<>();
+        boolean restrict="restrict".equals(action),undo="unrestrict".equals(action);
+        boolean archive="freeze".equals(action)||"unfreeze".equals(action);
+        try{
             JSONArray in;
-            if ("restrict".equals(action)&&pkgsJson.trim().startsWith("{")){
+            if(undo&&pkgsJson.trim().startsWith("{")){
                 JSONObject request=new JSONObject(pkgsJson);
                 in=request.getJSONArray("pkgs");
-                JSONArray scoped=request.getJSONArray("packageOnly");
-                for(int i=0;i<scoped.length();i++){
-                    String pkg=scoped.getString(i);
-                    if(!RestrictionPolicy.packageCandidate(pkg))throw new IllegalArgumentException();
-                    packageOnly.add(pkg);
+                JSONArray flags=request.getJSONArray("defaults");
+                for(int i=0;i<flags.length();i++){
+                    String p=flags.getString(i);
+                    if(!RestrictionPolicy.packageCandidate(p))throw new IllegalArgumentException();
+                    options.add(p);
                 }
-            }else if ("unrestrict".equals(action) && pkgsJson.trim().startsWith("{")) {
-                JSONObject actionData=new JSONObject(pkgsJson);
-                in=actionData.getJSONArray("pkgs");
-                JSONArray defaults=actionData.getJSONArray("defaults");
-                for(int i=0;i<defaults.length();i++)resetAllowed.add(defaults.getString(i));
-            } else in=new JSONArray(pkgsJson);
-            for (int i=0;i<in.length();i++)items.add(in.getString(i));
-            if(!items.containsAll(resetAllowed)||!items.containsAll(packageOnly))items.clear();
-        } catch (Exception invalidBatch) {items.clear();}
+            }else in=new JSONArray(pkgsJson);
+            for(int i=0;i<in.length();i++)items.add(in.getString(i));
+            // Only a manual restriction may retry identity at package scope.
+            // Checkup and backup import keep their stricter eligibility rules.
+            if(manual&&restrict)options.addAll(items);
+            if(!items.containsAll(options))items.clear();
+        }catch(Exception invalid){items.clear();}
 
-        if (!"ok".equals(st)) {
-            try {
-                out.put("ok", 0);
-                for (String p : items) fail.put(p);
-                out.put("fail", fail);
-                out.put("adb_ok", false);
-                out.put("adb_state", st);
-                out.put("adb_msg", "");
-                out.put("adb_port", port);
-                out.put("adb_tls", tlsMode);
-            } catch (Exception ignored) { }
-            return out.toString();
-        }
-
-        Map<String, Boolean> verdicts = new java.util.LinkedHashMap<String, Boolean>();
-        if (("freeze".equals(action) || "unfreeze".equals(action)) && !items.isEmpty()) {
-            Log.i(TAG, "归档批量 action=" + action + " n=" + items.size());
-        }
-        JSONObject results=new JSONObject();
-        for (String p : new java.util.LinkedHashSet<String>(items)) {
-            boolean done;
-            if ("restrict".equals(action)||"unrestrict".equals(action)) {
-                JSONObject r=packageOnly.contains(p)?policy().manualPackage(p):policy().change(p,"unrestrict".equals(action),resetAllowed.contains(p));
-                done=r.optBoolean("ok");
-                try{results.put(p,r);}catch(Exception ignored){}
-            } else done = doOne(p, action, results);
-            verdicts.put(p, Boolean.valueOf(done));
-            if (done) {
-                ok++;
-                // 成功后记一条历史；上限为 0 时 OpHistory 内部会直接跳过
-                OpHistory.record(appCtx, p, action);
-            } else fail.put(p);
-        }
-        inventory.clear();
-        countsAt=0;
-        if ("freeze".equals(action) || "unfreeze".equals(action)) {
-            logArchivePostState(action, items, verdicts);
-        }
-        try {
-            out.put("results",results);
-            out.put("ok",ok);
-            out.put("fail", fail);
-            out.put("adb_ok", true);
-            out.put("adb_state", "ok");
-            out.put("adb_msg", "");
-            out.put("adb_port", port);
-            out.put("adb_tls", tlsMode);
-        } catch (Exception ignored) { }
+        boolean connected="ok".equals(st);
+        if(connected){
+            Map<String,Boolean> verdicts=new HashMap<>();
+            if(archive&&!items.isEmpty())Log.i(TAG,"归档批量 action="+action+" n="+items.size());
+            for(String p:items){
+                boolean done=doOne(p,action,results,options);
+                if(archive)verdicts.put(p,done);
+                if(done)ok++;else fail.put(p);
+            }
+            managementChanged();
+            if(!verdicts.isEmpty())logArchivePostState(action,verdicts);
+        }else for(String p:items)fail.put(p);
+        try{
+            if(connected)out.put("results",results);
+            out.put("ok",ok).put("fail",fail).put("adb_ok",connected).put("adb_state",st)
+               .put("adb_msg","").put("adb_port",port).put("adb_tls",tlsMode);
+        }catch(Exception ignored){}
         return out.toString();
     }
 
@@ -4691,108 +4647,67 @@ public class AdbService {
      *   L2/L3: eligible factory apps only, retain data for user 0 and verify the system image.
      *   L4: stop and suspend. A lost reply must not trigger another write.
      */
-    private synchronized boolean freezeOne(String p, String preferredMode, boolean logSteps)
-            throws Exception {
-        final boolean check=optimizerChannel.get()!=null;
-        if(check&&preferredMode!=null)return false;
-        if (p == null || p.isEmpty() || !p.matches("[a-zA-Z0-9._]+")) return false;
-        if (appCtx != null && p.equals(appCtx.getPackageName())) {
-            Log.w(TAG, "拒绝归档本应用: " + p);
-            return false;
+    private synchronized boolean freezeOne(String p,String preferredMode)throws Exception{
+        if(appCtx==null||!RestrictionPolicy.packageCandidate(p))return false;
+        if(optimizerChannel.get()!=null&&preferredMode!=null)return false;
+        android.content.pm.ApplicationInfo ai=appCtx.getPackageManager().getApplicationInfo(p,0);
+        PkgSafety.ensureLoaded(appCtx);
+        if(OptimizationRules.archiveProtected(p,PkgSafety.levelOf(appCtx,p),ai.uid,
+                (ai.flags&android.content.pm.ApplicationInfo.FLAG_PERSISTENT)!=0))return false;
+        String key=null;
+        try{key=archiveKey(p);}catch(Exception ignored){}
+        String tier=applyArchive(p,preferredMode);
+        if(tier!=null){
+            recordArchiveTier(p,tier);
+            if(key!=null)archiveTargets().edit().putString(p,tier+"|"+key).apply();
         }
-
-        // Recheck at the shared entry point, including restores and shortcut re-archive.
-        if(appCtx==null)return false;
-        try{
-            android.content.pm.ApplicationInfo ai=appCtx.getPackageManager().getApplicationInfo(p,0);
-            PkgSafety.ensureLoaded(appCtx);
-            if(OptimizationRules.archiveProtected(p,PkgSafety.levelOf(appCtx,p),ai.uid,
-                    (ai.flags&android.content.pm.ApplicationInfo.FLAG_PERSISTENT)!=0))return false;
-        }catch(Exception unknown){return false;}
-
-        // 快捷方式退台重归档：原归档就是 L4 暂停，直接重新暂停，不误升级为卸载
-        if (ArchiveShortcut.MODE_SUSPEND.equals(preferredMode)) {
-            return trySuspendL4(p, logSteps);
-        }
-
-        // L1: pm disable-user --user 0 <pkg>（保留 APK 与用户数据）
-        if(check&&!allowCheckArchive(p))return false;
-        String c1 = "pm disable-user --user 0 " + p;
-        ShellDiag d1 = shDiag(c1, 30000, false);
-        boolean ok1=archiveListed(p,"-d");
-        if(ok1 && logSteps)logEnabledMode("freeze",p);
-        if(!ok1&&!archiveListed(p,"-e"))throw new IOException("Indeterminate disable result");
-        if (logSteps) logArchiveCmd("freeze", p, "disable-user", c1, d1, ok1);
-        if (ok1) {
-            recordArchiveTier(p, ArchiveShortcut.MODE_DISABLE);
-            if (logSteps) logArchiveResult("freeze", p, true, "disable-user");
-            return true;
-        }
-
-        if(factorySystemPackage(p)){
-            if(!rememberArchiveState(p))return false;
-            if (tryUninstallUser0L2(p, logSteps)) return true;
-            if (tryBinderDeleteL3(p, logSteps)) return true;
-            archiveBaseline().edit().remove(p).commit();
-        }
-
-        // L4: 全系统通用兜底（停止进程 + 暂停应用）
-        return trySuspendL4(p, logSteps);
+        logArchiveResult("freeze",p,tier!=null,tier==null?"failed":tier);
+        return tier!=null;
     }
 
-    private boolean tryUninstallUser0L2(String p, boolean logSteps) throws Exception {
-        if(!factorySystemPackage(p)||optimizerChannel.get()!=null&&!allowCheckArchive(p))return false;
-        String c2 = "pm uninstall -k --user 0 " + p;
-        ShellDiag d2 = shDiag(c2, 30000, false);
-        boolean ok2=removedForUser(p);
-        if (logSteps) logArchiveCmd("freeze", p, "uninstall-user0", c2, d2, ok2);
-        if (ok2) {
-            recordArchiveTier(p, ArchiveShortcut.MODE_UNINSTALL);
-            if (logSteps) logArchiveResult("freeze", p, true, "uninstall-user0");
-            return true;
+    private String applyArchive(String p,String preferredMode)throws Exception{
+        if(!archiveAllowed(p))return null;
+        // A temporarily woken suspended app must never escalate to removal.
+        if(!ArchiveShortcut.MODE_SUSPEND.equals(preferredMode)){
+            String cmd="pm disable-user --user 0 "+p;
+            ShellDiag d=shDiag(cmd,30000,false);
+            boolean disabled=archiveListed(p,"-d");
+            if(!disabled&&!archiveListed(p,"-e"))throw new IOException("Indeterminate disable result");
+            logArchiveCmd("freeze",p,"disable-user",cmd,d,disabled);
+            if(disabled){
+                logEnabledMode("freeze",p);
+                return ArchiveShortcut.MODE_DISABLE;
+            }
+            if(!ArchiveShortcut.MODE_DISABLE.equals(preferredMode)&&factorySystemPackage(p)){
+                if(!rememberArchiveState(p))return null;
+                if(removeFactoryInstance(p,false))return ArchiveShortcut.MODE_UNINSTALL;
+                if(removeFactoryInstance(p,true))return ArchiveShortcut.MODE_BINDER;
+                archiveBaseline().edit().remove(p).commit();
+            }
         }
-        return false;
+        if(!archiveAllowed(p))return null;
+        String cmd="am force-stop "+p+" ; cmd package suspend --user 0 "+p;
+        ShellDiag d=shDiag(cmd,30000,false);
+        RestoreState current=ownerState(p);
+        boolean ok=current.installed&&current.suspended&&!current.managedElsewhere();
+        logArchiveCmd("freeze",p,"suspend-user0",cmd,d,ok);
+        return ok?ArchiveShortcut.MODE_SUSPEND:null;
     }
 
-    private boolean tryBinderDeleteL3(String p, boolean logSteps) throws Exception {
-        boolean check=optimizerChannel.get()!=null;
-        if(!factorySystemPackage(p))return false;
-        String apkPath = resolveSelfApkPath();
-        if (apkPath == null) {
-            Log.w(TAG, "L3 Binder 卸载跳过：未找到本应用 APK 路径 pkg=" + p);
-            return false;
+    // L2 and L3 both retain data and require the same system-image readback.
+    private boolean removeFactoryInstance(String p,boolean binder)throws Exception{
+        if(!factorySystemPackage(p)||!archiveAllowed(p))return false;
+        String cmd="pm uninstall -k --user 0 "+p;
+        if(binder){
+            String apk=resolveSelfApkPath();
+            if(apk==null)return false;
+            cmd="CLASSPATH='"+apk+"' app_process / "+BinderUninstaller.class.getName()+" "+p+" 5 0";
         }
-        String c3 = "CLASSPATH='" + apkPath + "' app_process / "
-                + BinderUninstaller.class.getName() + " " + p + " 5 0"; // retain user data
-
-        if(check&&!allowCheckArchive(p))return false;
-        ShellDiag d3 = shDiag(c3, 30000, false);
-        boolean ok3=removedForUser(p);
-        if(!ok3&&!d3.combined.contains("BINDER_DELETE_FAIL"))throw new IOException("Unconfirmed Binder result");
-        if (logSteps) logArchiveCmd("freeze", p, "binder-delete", c3, d3, ok3);
-        if (ok3) {
-            recordArchiveTier(p, ArchiveShortcut.MODE_BINDER);
-            if (logSteps) logArchiveResult("freeze", p, true, "binder-delete");
-            return true;
-        }
-        return false;
-    }
-
-    private boolean trySuspendL4(String p, boolean logSteps) throws Exception {
-        if(optimizerChannel.get()!=null&&!allowCheckArchive(p))return false;
-        String c4 = "am force-stop " + p + " ; cmd package suspend --user 0 " + p;
-        ShellDiag d4 = shDiag(c4, 30000, false);
-        String snapshot=archiveRead("dumpsys package "+p+" | grep 'User 0:'");
-        boolean ok4=false;
-        for(String record:snapshot.split("\n"))if(record.contains("installed=true")&&record.contains("suspended=true"))ok4=true;
-        if (ok4) {
-            recordArchiveTier(p, ArchiveShortcut.MODE_SUSPEND);
-        }
-        if (logSteps) {
-            logArchiveCmd("freeze", p, "suspend-user0", c4, d4, ok4);
-            logArchiveResult("freeze", p, ok4, ok4 ? "suspend-user0" : "failed");
-        }
-        return ok4;
+        ShellDiag d=shDiag(cmd,30000,false);
+        boolean removed=removedForUser(p);
+        if(binder&&!removed&&!d.combined.contains("BINDER_DELETE_FAIL"))throw new IOException("Unconfirmed Binder result");
+        logArchiveCmd("freeze",p,binder?"binder-delete":"uninstall-user0",cmd,d,removed);
+        return removed;
     }
 
     // A package can be disabled by another edition or by the system. The
@@ -4819,7 +4734,7 @@ public class AdbService {
 
     private static boolean archiveFlags(JSONObject row,boolean missing,boolean suspended,int mode,boolean temp)throws Exception{
         boolean disabled=mode==-1||mode>=2;
-        boolean frozen=missing||suspended||disabled||temp;
+        boolean frozen=missing||suspended||disabled;
         row.put("frozen",frozen);
         if(suspended)row.put("suspended",true);
         else if(!missing&&disabled&&mode!=3)row.put("disabledOnly",mode==4?4:2);
@@ -4899,22 +4814,22 @@ public class AdbService {
         opDiag("restore pkg="+p+" step="+step+" channel="+route+" rc="+d.exitCode);
     }
 
-    private String blockedRestore(String p,String why,JSONObject results)throws Exception{
-        if(results!=null)results.put(p,new JSONObject().put("openSettings",true).put("reason",why));
+    private String blockedRestore(String p,String why){
         logArchiveResult("unfreeze",p,false,why);
         return null;
     }
 
     // Both editions read fresh state even when no local archive journal exists.
     // A shortcut may only undo a state it can put back on leaving the app.
-    private synchronized String restoreOne(String p,JSONObject results,boolean temporary){
+    private synchronized String restoreOne(String p,boolean temporary){
         if(!RestrictionPolicy.packageCandidate(p))return null;
+        if(!temporary)archiveTargets().edit().remove(p).apply();
         String step="probe";
         try{
             String route=restoreChannel();
             RestoreState s=ownerState(p);
             opDiag("restore pkg="+p+" channel="+route+" user=0 "+s);
-            if(s.otherSuspender)return blockedRestore(p,"manager",results);
+            if(s.managedElsewhere()||(temporary&&s.otherSuspender))return blockedRestore(p,"manager");
             if(temporary && (s.hidden || s.mode==2 || s.mode==4 ||
                     (s.suspended && (!s.installed||s.mode>=2))))return null;
             if(!temporary)ArchiveShortcut.clearTempAwake(appCtx,p);
@@ -4922,12 +4837,12 @@ public class AdbService {
             if(!s.installed){
                 // A hidden app is installed. Never issue install-existing for a disabled,
                 // hidden, absent or unrelated work-profile app.
-                if(s.hidden||!archiveListed(p,"-u -s"))return blockedRestore(p,"missing",results);
+                if(s.hidden||!archiveListed(p,"-u -s"))return blockedRestore(p,"missing");
                 step="install-existing";
                 String command=android.os.Build.VERSION.SDK_INT>=26?"cmd package install-existing --user 0 ":"pm install-existing ";
                 restoreStep(p,route,step,command+p);
                 s=ownerState(p);
-                if(!s.installed)return blockedRestore(p,step,results);
+                if(!s.installed)return blockedRestore(p,step);
                 mode=ArchiveShortcut.MODE_BINDER.equals(getArchiveTier(p))
                     ?ArchiveShortcut.MODE_BINDER:ArchiveShortcut.MODE_UNINSTALL;
             }
@@ -4936,27 +4851,29 @@ public class AdbService {
                 step="hidden";
                 restoreStep(p,route,step,"pm unhide --user 0 "+p);
                 s=ownerState(p);
-                if(!s.installed||s.hidden)return blockedRestore(p,step,results);
+                if(!s.installed||s.hidden)return blockedRestore(p,step);
                 mode="unhide";
             }
-            if(s.otherSuspender)return blockedRestore(p,"manager",results);
+            if(s.managedElsewhere())return blockedRestore(p,"manager");
             if(s.mode>=2 || (s.mode==0 && archiveListed(p,"-d"))){
                 step="enable";
                 enableForOwner(p,route);
                 s=ownerState(p);
-                if(s.mode>=2||!s.installed||s.hidden)return blockedRestore(p,step,results);
+                if(s.mode>=2||!s.installed||s.hidden)return blockedRestore(p,step);
                 if("already_active".equals(mode))mode=ArchiveShortcut.MODE_DISABLE;
             }
             if(s.suspended){
-                if(s.otherSuspender)return blockedRestore(p,"manager",results);
+                if(s.managedElsewhere())return blockedRestore(p,"manager");
                 step="suspended";
                 restoreStep(p,route,step,"cmd package unsuspend --user 0 "+p);
                 s=ownerState(p);
+                opDiag("restore readback pkg="+p+" "+s);
+                if(s.suspended)return blockedRestore(p,s.otherSuspender?"manager":"suspended");
                 if("already_active".equals(mode))mode=ArchiveShortcut.MODE_SUSPEND;
             }
             step="verify";
-            if(!s.available()||!archiveListed(p,"-e"))return blockedRestore(p,s.suspended?"suspended":step,results);
-            if(!finishArchiveRestore(p))return blockedRestore(p,"baseline",results);
+            if(!s.available()||!archiveListed(p,"-e"))return blockedRestore(p,s.suspended?"suspended":step);
+            if(!finishArchiveRestore(p))return blockedRestore(p,"baseline");
             if(!temporary)clearArchiveTier(p);
             logArchiveResult("unfreeze",p,true,mode);
             return mode;
@@ -4966,10 +4883,23 @@ public class AdbService {
         }
     }
 
-    private boolean doOne(String p,String action,JSONObject results){
-        if("unfreeze".equals(action))return restoreOne(p,results,false)!=null;
-        try{return "freeze".equals(action)&&freezeOne(p,null,true);}
-        catch(Exception error){Log.w(TAG,"archive failed "+p,error);return false;}
+    // Only explicit user operations create history. Maintenance and temporary
+    // shortcut wakeups use the same lower-level writers without adding entries.
+    boolean doOne(String p,String action,JSONObject results,Set<String> options){
+        boolean ok;
+        try{
+            if("freeze".equals(action))ok=freezeOne(p,null);
+            else if("unfreeze".equals(action))ok=restoreOne(p,false)!=null;
+            else if("restrict".equals(action)||"unrestrict".equals(action)){
+                boolean undo="unrestrict".equals(action);
+                JSONObject r=!undo&&options.contains(p)?policy().manualPackage(p):
+                    policy().change(p,undo,undo&&options.contains(p));
+                results.put(p,r);
+                ok=r.optBoolean("ok");
+            }else return false;
+        }catch(Exception error){Log.w(TAG,"operation failed "+p,error);return false;}
+        if(ok)OpHistory.record(appCtx,p,action);
+        return ok;
     }
 
 

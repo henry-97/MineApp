@@ -253,6 +253,7 @@ public class A11yService extends AccessibilityService {
         // 自动配对（AutoPair）需要一个 Service 实例做手势点击与回切
         AutoPair.SvcHolder.svc = this;
         refreshEventFilter();
+        BootReceiver.onBound(getApplicationContext());
     }
 
     /**

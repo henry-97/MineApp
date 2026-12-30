@@ -850,34 +850,6 @@ public final class PkgSafety {
         return o.toString();
     }
 
-    /** 批量操作前检查：把选中包拆分为红线(u)、谨慎(e)与其余安全项，供防变砖确认框使用。 */
-    public static String checkBatchJson(Context ctx, List<String> pkgs, boolean zh) {
-        ensureLoaded(ctx);
-        JSONObject o = new JSONObject();
-        try {
-            JSONArray crit = new JSONArray();
-            JSONArray risky = new JSONArray();
-            JSONArray rest = new JSONArray();
-            for (String pkg : pkgs) {
-                String lvl = levelOf(ctx, pkg);
-                if ("u".equals(lvl) || "e".equals(lvl)) {
-                    JSONObject item = new JSONObject(infoJson(ctx, pkg, zh, false));
-                    if ("u".equals(lvl)) crit.put(item);
-                    else risky.put(item);
-                } else {
-                    rest.put(pkg);
-                }
-            }
-            o.put("ok", true);
-            o.put("critical", crit);
-            o.put("risky", risky);
-            o.put("safe_pkgs", rest);
-        } catch (Throwable t) {
-            return "{\"ok\":false}";
-        }
-        return o.toString();
-    }
-
     /** 返回当前公开识别库与内置红线状态，供规则浏览页信息卡展示（纯本地）。 */
     public static String statusJson(Context ctx) {
         ensureLoaded(ctx);

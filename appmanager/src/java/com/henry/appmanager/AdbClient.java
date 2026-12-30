@@ -89,7 +89,7 @@ public class AdbClient {
     static final byte[] EMPTY = new byte[0];
 
     private final Log log;
-    private Socket socket;
+    private volatile Socket socket;
     private InputStream in;
     private OutputStream out;
     private PrivateKey priv;
@@ -594,7 +594,9 @@ public class AdbClient {
         byte[] data;
     }
 
-    private void send(int cmd, int arg0, int arg1, byte[] data) throws IOException {
+    void terminalTimeout(int ms)throws IOException{socket.setSoTimeout(ms);}
+
+    void send(int cmd, int arg0, int arg1, byte[] data) throws IOException {
         ByteBuffer b = ByteBuffer.allocate(24 + data.length)
                 .order(ByteOrder.LITTLE_ENDIAN);
         b.putInt(cmd);
@@ -608,7 +610,7 @@ public class AdbClient {
         out.flush();
     }
 
-    private Msg read() throws IOException {
+    Msg read() throws IOException {
         byte[] h = readFully(24);
         ByteBuffer b = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN);
         Msg m = new Msg();

@@ -96,10 +96,6 @@ final class OptimizationRules {
     private static void add(Map<String,Rule> m,String group,String action,String... pkgs){
         for(String p:pkgs)if(m.put(p,new Rule(group,action))!=null)throw new IllegalStateException(p);
     }
-    static boolean eligible(String p,String action){
-        Rule r=RULES.get(p);
-        return r!=null && !r.action.isEmpty() && r.action.equals(action);
-    }
     // A boot dependency may still use reversible package AppOps. Never send it through L1-L4.
     static boolean archiveProtected(String pkg,String grade,int uid,boolean persistent){
         return "android".equals(pkg)||"u".equals(grade)||persistent||uid<10000||uid>=100000
@@ -132,7 +128,7 @@ final class OptimizationRules {
         return "";
     }
     // Idle exemptions express power policy, not whether a component is essential.
-    static String powerGuard(Rule rule,String white,String level,String bucket,boolean buckets){
+    static String powerGuard(Rule rule,String bucket,boolean buckets){
         if("collection".equals(rule.group)&&(!buckets||!bucket.matches("30|40|50")))return "protected";
         if(buckets){
             if(!bucket.matches("5|10|20|30|40|45|50"))return "unknown";

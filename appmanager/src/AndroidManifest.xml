@@ -2,8 +2,8 @@
 <!-- 由 tools/gen_manifest.py 生成，不要手改；改完跑一次 gen_manifest.py。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.henry.appmanager"
-    android:versionCode="441"
-    android:versionName="7.2.6">
+    android:versionCode="450"
+    android:versionName="7.2.7">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
 
@@ -32,6 +32,9 @@
             android:name="com.henry.appmanager.MainActivity"
             android:hardwareAccelerated="false"
             android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+        <activity android:name="com.henry.appmanager.TerminalActivity"
+            android:exported="false" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
         <!-- 归档快捷方式（「建标」）的透明中转页：点击后按原归档方式临时还原并拉起应用，
@@ -236,6 +239,7 @@
             android:enabled="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

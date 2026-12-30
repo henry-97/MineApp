@@ -212,15 +212,9 @@ final class SystemOptimizer {
             return "offline";
         }
         if(t.hasEvidence())return "existing";
-        OptimizationRules.Rule effective=action.equals(rule.action)?rule:new OptimizationRules.Rule(rule.group,action);
-        String hold=OptimizationRules.powerGuard(effective,t.get("white"),t.level,t.get("bucket"),Build.VERSION.SDK_INT>=28);
+        String hold=OptimizationRules.powerGuard(rule,t.get(RestrictionPolicy.BUCKET),Build.VERSION.SDK_INT>=28);
         if(!hold.isEmpty())return hold;
-        for(int i=0;i<4;i++){
-            if((i==0||i==2)&&Build.VERSION.SDK_INT<28 || i==1&&Build.VERSION.SDK_INT<26)continue;
-            String op=RestrictionPolicy.OPS[i];
-            if(!"allow".equals(t.get(op)) || !t.parsed.get(op).uid.isEmpty())return "unknown";
-        }
-        return "ready";
+        return t.allAllowed()?"ready":"unknown";
     }
 
     static boolean inAndVm(){
@@ -331,27 +325,24 @@ final class SystemOptimizer {
     private String execute(JSONObject row,Set<String> keep)throws Exception{
         if(scheduled)return "invalid";
         String p=row.getString("pkg"),action=row.getString("action");
-        if(!row.has("id")||action.isEmpty()||!action.equals(OptimizationRules.actionFor(
-                OptimizationRules.RULES.get(p),row.optString("grade"),scheduled)))return "changed";
+        if(!row.has("id")||action.isEmpty())return "changed";
         String reason=assess(row,keep,null);
         if(!"ready".equals(reason))return reason;
         if(cancelled())return "cancelled";
         if(!row.optString("grade").equals(PkgSafety.optimizerLevel(ctx,p)))return "changed";
-        boolean ok;
-        if("archive".equals(action)){
-            String id=policy.identity(p);
-            if(!row.getString("id").startsWith(id+"/"))return "changed";
-            String tier=service.optimizerArchive(p,id);
-            if("failed".equals(tier)||"changed".equals(tier))return tier;
-            row.put("tier",tier);
-            ok=true;
-        }else{
-            JSONObject result=policy.change(p,false);
-            ok=result.optBoolean("ok");
-            if(!ok&&"partial".equals(result.optString("state")))return "partial";
+        // assess() already rechecked the rule, grade, version and current user.
+        if(!row.getString("id").startsWith(policy.identity(p)+"/"))return "changed";
+        boolean archive="archive".equals(action);
+        if(!archive&&!"restrict".equals(action))return "invalid";
+        JSONObject results=new JSONObject();
+        if(!service.doOne(p,archive?"freeze":"restrict",results,Collections.<String>emptySet())){
+            JSONObject r=results.optJSONObject(p);
+            return r!=null&&"partial".equals(r.optString("state"))?"partial":"failed";
         }
-        if(!ok)return "failed";
-        OpHistory.record(ctx,p,"archive".equals(action)?"freeze":"restrict");
+        if(archive){
+            String tier=service.getArchiveTier(p);
+            row.put("tier",tier==null?ArchiveShortcut.MODE_DISABLE:tier);
+        }
         return "done";
     }
 
@@ -370,22 +361,22 @@ final class SystemOptimizer {
                     ||!OptimizationRules.current(System.currentTimeMillis(),report.optLong("at"),DAY))return "stale";
             }
             JSONArray rows=report.getJSONArray("rows");
-            Set<String> selected=new HashSet<>(),ready=new HashSet<>();
-            for(int i=0;i<rows.length();i++){
-                JSONObject row=rows.getJSONObject(i);
-                if("ready".equals(row.getString("state")))ready.add(row.getString("pkg"));
-            }
+            Set<String> selected=new HashSet<>();
             if(apply){
+                boolean consent=Boolean.TRUE.equals(input.opt("archiveConsent"));
+                Set<String> ready=new HashSet<>(),seen=new HashSet<>();
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.getJSONObject(i);
+                    String pkg=row.getString("pkg");
+                    if(!seen.add(pkg))return "invalid";
+                    if("ready".equals(row.getString("state"))&&(consent||!"archive".equals(row.optString("action"))))
+                        ready.add(pkg);
+                }
                 JSONArray list=input.getJSONArray("pkgs");
                 if(list.length()==0||list.length()>ready.size())return "invalid";
                 for(int i=0;i<list.length();i++){
                     String p=list.getString(i);
                     if(!ready.contains(p)||!selected.add(p))return "invalid";
-                    for(int j=0;j<rows.length();j++){
-                        JSONObject chosen=rows.getJSONObject(j);
-                        if(p.equals(chosen.optString("pkg"))&&"archive".equals(chosen.optString("action"))
-                                &&!Boolean.TRUE.equals(input.opt("archiveConsent")))return "invalid";
-                    }
                 }
             }
             int done=0;
@@ -405,7 +396,7 @@ final class SystemOptimizer {
                     if("done".equals(result))done++;
                 }
                 report.put("processed",selected.size()).put("done",done).put("completed",System.currentTimeMillis());
-                service.optimizerChanged();
+                service.managementChanged();
             }
             return saveReport(report);
         }finally{service.endOptimization();}

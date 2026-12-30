@@ -72,7 +72,6 @@ SHIM = r"""
     else if(ep==='bootsetup') p=call(ep,(body.action||'')+'|'+(body.lang==='en'?'en':'zh'));
     else if(ep==='bootcheck') p=call(ep,body.action||'state');
     else if (NOARG[ep]) p = call(ep, '');
-    else if (ep==='restrict' && Array.isArray(body.packageOnly) && body.packageOnly.length) p=call(ep,JSON.stringify({pkgs:body.pkgs,packageOnly:body.packageOnly}));
     else if (ep==='unrestrict' && Array.isArray(body.defaults) && body.defaults.length)
       p=call(ep,JSON.stringify({pkgs:body.pkgs,defaults:body.defaults}));
     else if (ep==='policysettings') p=call(ep,String(body.pkg||''));
@@ -105,7 +104,7 @@ SHIM = r"""
     else if (ep === 'installupdate') p = call(ep, String(body.url || '') + '|' + String(body.sha256 || '') + '|' + String(body.site_url || '') + '|' + String(body.site_sha256 || ''));
     else if (ep === 'safetyinfo') p = call(ep, (body.pkg || '') + '|' + (body.lang || 'zh') + '|' + (body.ex ? '1' : '0'));
     else if (ep === 'safetyexinfo') p = call(ep, (body.pkg || '') + '|' + (body.lang || 'zh'));
-    else if (ep === 'safetycheck') p = call(ep, (body.lang || 'zh') + '|' + pkgs);
+    else if (ep === 'safetycheck') p = call(ep, pkgs);
     else if (ep === 'safetysync') p = call(ep, body.clear ? 'clear' : '');
     else if (ep === 'safetybrowse') p = call(ep, (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
     else if (ep === 'appops' || ep === 'policycheck') p = call(ep, String(body.pkg || ''));

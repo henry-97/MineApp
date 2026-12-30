@@ -31,6 +31,45 @@ public class KeepAliveService extends Service {
      */
     private static final String CHANNEL_ID = "app_manager_status_v2";
     private static final int NOTICE_ID = 1001;
+    private static final String AUTO="status_auto";
+    private static boolean starting;
+    private volatile boolean automatic=true;
+    private static volatile boolean waiting;
+    static void channelReady(){
+        if(waiting)requestRefreshNow();
+    }
+
+    // Never request a permission or launch an activity from a background entry.
+    static void resumeStatus(android.content.Context app,String source){
+        if(sHandler!=null||starting)return;
+        try{
+            SharedPreferences sp=app.getSharedPreferences("app",0);
+            if(!sp.getBoolean("risk_ok",false))return;
+            NotificationManager nm=app.getSystemService(NotificationManager.class);
+            boolean visible=nm!=null&&nm.areNotificationsEnabled();
+            if(visible&&Build.VERSION.SDK_INT>=26){
+                NotificationChannel ch=nm.getNotificationChannel(CHANNEL_ID);
+                if(ch!=null&&ch.getImportance()==NotificationManager.IMPORTANCE_NONE)visible=false;
+            }
+            if(!visible&&!sp.getBoolean("screen_off_clean",false)&&!sp.getBoolean("aot_keep",false)
+                    &&!sp.getBoolean("perfWanted",false)&&ArchiveShortcut.tempAwakePackages(app).isEmpty()){
+                AdbAutoRecover.startEvent(app,source,"no_status_task");
+                return;
+            }
+            if(!Bridge.FOREGROUND){
+                String channel=sp.getString("execChannel","adb");
+                ShizukuShell.enabled=BuildCfg.IS_MULTI&&"shizuku".equals(channel);
+                RootShell.enabled=BuildCfg.IS_MULTI&&"root".equals(channel);
+            }
+            Intent intent=new Intent(app,KeepAliveService.class).putExtra(AUTO,true);
+            if(Build.VERSION.SDK_INT>=26)app.startForegroundService(intent);
+            else app.startService(intent);
+            starting=true;
+            AdbAutoRecover.startEvent(app,source,"requested");
+        }catch(RuntimeException blocked){
+            AdbAutoRecover.startEvent(app,source,"blocked_"+blocked.getClass().getSimpleName());
+        }
+    }
     /**
      * 通知刷新节奏：**3 秒小刷新 / 60 秒大刷新**。
      *
@@ -94,6 +133,17 @@ public class KeepAliveService extends Service {
                     // 亮屏 3 分钟一次，熄屏 30 分钟一次。以前用 tickCount % 20，
                     // 改间隔时周期会被一起放大，后台一度变成 5 分钟。
                     boolean on = screenOn();
+                    if(automatic&&!Bridge.FOREGROUND&&(RootShell.enabled||
+                            (ShizukuShell.enabled?!ShizukuShell.active():!service.isLive()))){
+                        if(!waiting){
+                            waiting=true;
+                            NotificationManager nm=getSystemService(NotificationManager.class);
+                            if(nm!=null)nm.notify(NOTICE_ID,buildNotification(appLabel(),"等待管理通道"));
+                        }
+                        return;
+                    }
+                    if(waiting)lastFullAt=0;
+                    waiting=false;
                     long gap = on ? FULL_GAP_ON_MS : FULL_GAP_OFF_MS;
                     // sForceFull：用户手动点了刷新，本轮必须全量，不看时间间隔
                     boolean full = sForceFull || (lastFullAt == 0) || (now - lastFullAt >= gap);
@@ -136,7 +186,8 @@ public class KeepAliveService extends Service {
      * （内存读的是 ActivityManager，不跑 shell，3 秒的代价本来就很小。）
      */
     private long nextIntervalMs() {
-        return screenOn() ? TICK_MS : 60000L;
+        if(!screenOn()||waiting)return 60000L;
+        return automatic&&!Bridge.FOREGROUND?15000L:TICK_MS;
     }
 
     /**
@@ -156,8 +207,17 @@ public class KeepAliveService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        createChannel();
-        startForeground(NOTICE_ID, buildNotification(appLabel(), "正在读取状态…"));
+        starting=false;
+        waiting=false;
+        try{
+            createChannel();
+            startForeground(NOTICE_ID, buildNotification(appLabel(), "正在读取状态…"));
+        }catch(RuntimeException denied){
+            AdbAutoRecover.startEvent(this,"status","failed_"+denied.getClass().getSimpleName());
+            stopSelf();
+            return;
+        }
+        AdbAutoRecover.startEvent(this,"status","foreground");
 
         // 与界面共用同一个 AdbService / 同一条连接，避免多开 transport 触发重复授权
         service = AdbService.shared(this, new AdbClient.Log() {
@@ -461,12 +521,19 @@ public class KeepAliveService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if(!running)return START_NOT_STICKY;
+        if(intent!=null&&!intent.getBooleanExtra(AUTO,false)&&automatic){
+            automatic=false;
+            if(waiting)requestRefreshNow();
+        }
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        if(!running){super.onDestroy();return;}
         running = false;
+        waiting=false;
         SmartBoost.cancel();
         sHandler = null;
         sTick = null;

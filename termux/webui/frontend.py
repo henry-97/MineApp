@@ -560,7 +560,6 @@ display:flex;flex-direction:column}
 #info .i-mem{margin-left:auto;flex:none;color:var(--ink3);text-align:right}
 #info .i-mem b{color:var(--ink2)}
 #restrictionNote{font-size:13px;line-height:1.45;color:var(--ink2);margin-top:5px}
-.btns #btnRestrict[data-settings]{font-size:14px;padding:0 2px}
 #battery{flex:1;font-size:11.5px;color:var(--ink3);line-height:1.4}
 .btns{display:flex;gap:8px;margin-top:10px;max-height:60px;opacity:1;
 transform:translateY(0);overflow:hidden;
@@ -990,6 +989,10 @@ html.dark .br-cell .br-wait{color:#f2bb62}
         <span id="apkPickTxt" data-t="apkPickBtn">选择文件（.apk / .apk.1）</span>
       </button>
       <div class="apk-stat" id="apkInstallStat" style="display:none"></div>
+      <button class="apk-btn" id="openTerm" type="button" style="background:var(--card);color:var(--ink);border:1px solid var(--line)">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>
+        <span data-t="terminal">执行自定义命令</span>
+      </button>
     </div>
     <div class="relay-sec">
       <span class="relay-sec-t" data-t="relaySecTitle">应用授权</span>
@@ -1196,13 +1199,12 @@ var sortMode = (function(){
   return (s === 'mem' || s === 'idle' || s === 'power' || s === 'cpu' || s === 'wake') ? s : 'default';
 })();
 var grpOpen = (function(){
-  var f = false, r = false, d=false;
+  var f = false, r = false;
   try {
     f = localStorage.getItem('grpOpen_frozen') === '1';
     r = localStorage.getItem('grpOpen_restricted') === '1';
-    d = localStorage.getItem('grpOpen_disabled') === '1';
   } catch (e) {}
-  return { frozen: f, restricted: r, disabled:d };
+  return { frozen: f, restricted: r };
 })();
 var hasPss = false;
 var memTotal = 0;
@@ -1230,7 +1232,7 @@ var I18N = {
     memSel: '内存 <b>{u}G</b> ({p}%)',
     clearSel: '清空',
     picked: '已选',
-    tagArchived: '已归档', tagSuspended: '已暂停', tagRestricted: '已限制', tagWhite: '白名单', tagSystem: '系统', tagNormal: '正常',
+    tagArchived: '已归档', tagRestricted: '已限制', tagWhite: '白名单', tagSystem: '系统',
     milletNow: '当前名单 {n} 个',
     milletNote: '把应用加进系统的 doze / standby 白名单（MILLET_NO_RESTRICT_APP），系统不再按「长时间未使用」压制它的后台活动。注意：这不改变 MIUI 界面里的「省电策略」—— 那个开关是 powerkeeper 自己维护的另一套状态，需要到应用信息页单独设成「无限制」。',
     cfmMillet: '保存后白名单会从 {a} 个变成 {b} 个（整体覆盖），确定吗？',
@@ -1354,6 +1356,7 @@ var I18N = {
     apkInstTitle: 'ADB 安装本地安装包',
     apkInstDesc: '选择本机 .apk 或 .apk.1 文件通过 ADB 命令直接安装，可避免部分系统拦截非官方来源应用。',
     apkPickBtn: '选择文件（.apk / .apk.1）',
+    terminal: '执行自定义命令',
     apkPicking: '正在打开文件选择器…',
     apkReading: '正在校验安装包…',
     apkInstalling: '正在通过 ADB 安装…',
@@ -1394,8 +1397,6 @@ var I18N = {
     bkRedlineWarn: '\n\n⚠️ 注意：待归档列表包含 {u} 个系统红线组件，请确认该备份来自本机且可信。',
     bkRestoreGo: '一键恢复',
     bkNothingToDo: '列表中的应用均已生效或当前设备未安装，无需重复恢复',
-    bkRestoreDone: '恢复完成：归档 {fa} 个、限制 {ra} 个',
-    bkRestoreFailPart: '恢复完成：归档 {fa}（失败 {ff}）、限制 {ra}（失败 {rf}）',
     bkRestoreOffline: '调试通道未连接，请先连接本地 ADB 后再恢复',
     bkRestoreFail: '恢复失败，请检查调试连接后重试',
     apkErrOffline: '调试通道未连接，请先连接本地 ADB / 调试通道后再安装',
@@ -1512,16 +1513,9 @@ var I18N = {
     safeSyncNone: '识别库已下载；本机未匹配到公开信源条目，未覆盖现有离线词典',
     safeSyncIncomplete: '本机应用列表读取不完整，已保留现有词典；请确认 ADB 已连接后重试',
     safeCleared: '已清除离线识别库，保留内置防变砖红线',
-    sfWarnArchTitle: '防变砖安全警告',
-    sfWarnRestTitle: '系统红线提醒',
     sfWarnIntro: '本次选中了高危或需谨慎处理的系统组件，归档后可能导致黑屏、卡开机或核心功能失效：',
     sfWarnRestIntro: '本次选中了核心系统红线组件，限制后台可能影响桌面、来电、权限或 ADB 通道：',
     sfWarnMore: '… 其余 {n} 项省略',
-    sfWarnSkip: '跳过风险项，仅归档其余 {n} 个（推荐）',
-    sfWarnSkipRest: '跳过红线项，仅限制其余 {n} 个（推荐）',
-    sfWarnForce: '仍全部归档（自担风险）',
-    sfWarnForceRest: '仍全部限制（自担风险）',
-    sfWarnCancelSafe: '取消操作（推荐）',
     opsBtn: '权限',
     opsTitle: '后台权限与行为',
     opsLoading: '正在读取系统 AppOps 记录…',
@@ -1638,8 +1632,6 @@ var I18N = {
     tPickUnrestrict: '请先勾选要解除限制的应用',
     cfmArchive: '归档所选的 {n} 个应用？\n\n还原后，大多数个人应用可保留全部数据和登录状态。少数系统应用可能需要重新登录。',
     cfmRestrict: '将限制 {n} 个应用的后台运行。可能影响通知、后台服务和唤醒。仅撤销可核验的本次修改。',
-    cfmUnrestrict: '按记录恢复 {n} 个应用。原有设置保留，历史原值未知或冲突时不覆盖。',
-    cfmRelease: '还原 {n} 个应用？',
     running: '正在处理 {n} 个…',
     tDone: '{w}完成：成功 {ok} 个',
     tDoneFail: '，失败 {n} 个',
@@ -1664,7 +1656,7 @@ var I18N = {
     memSel: 'RAM <b>{u}G</b> ({p}%)',
     clearSel: 'Clear',
     picked: 'Picked',
-    tagArchived: 'Archived', tagSuspended: 'Suspended', tagRestricted: 'Restricted', tagWhite: 'Allowlisted', tagSystem: 'System', tagNormal: 'Normal',
+    tagArchived: 'Archived', tagRestricted: 'Restricted', tagWhite: 'Allowlisted', tagSystem: 'System',
     milletNow: 'currently {n}',
     milletNote: 'Adds the app to the system doze / standby allowlist (MILLET_NO_RESTRICT_APP) so the OS stops throttling it as "unused". Note: this does NOT change the battery policy in MIUI\'s UI — that toggle is separate state kept by powerkeeper and has to be set to "No restrictions" on the app-info page.',
     cfmMillet: 'Saving replaces the allowlist: {a} → {b}. Continue?',
@@ -1785,6 +1777,7 @@ var I18N = {
     apkInstTitle: 'Install local APK via ADB',
     apkInstDesc: 'Pick a local .apk or .apk.1 file to install directly via ADB, bypassing ROM sideload restrictions.',
     apkPickBtn: 'Choose file (.apk / .apk.1)',
+    terminal: 'Run custom command',
     apkPicking: 'Opening file picker…',
     apkReading: 'Validating package…',
     apkInstalling: 'Installing via ADB…',
@@ -1825,8 +1818,6 @@ var I18N = {
     bkRedlineWarn: '\n\n⚠️ Warning: {u} critical system redline package(s) are queued to archive. Verify this backup is from this device.',
     bkRestoreGo: 'Restore now',
     bkNothingToDo: 'All apps in this backup are already applied or not installed here',
-    bkRestoreDone: 'Restored: {fa} archived, {ra} restricted',
-    bkRestoreFailPart: 'Restored: {fa} archived ({ff} failed), {ra} restricted ({rf} failed)',
     bkRestoreOffline: 'ADB / shell channel is disconnected — connect first',
     bkRestoreFail: 'Restore failed — check ADB connection and retry',
     apkErrOffline: 'ADB / shell channel is disconnected — connect first',
@@ -1944,16 +1935,9 @@ var I18N = {
     safeSyncNone: 'The DB downloaded, but no installed package matched; the existing offline DB was left unchanged',
     safeSyncIncomplete: 'The installed-app list is incomplete; the existing DB was kept. Connect ADB and retry.',
     safeCleared: 'Offline Safety DB cleared; built-in redlines remain active',
-    sfWarnArchTitle: 'Anti-Brick Safety Warning',
-    sfWarnRestTitle: 'Critical Component Notice',
     sfWarnIntro: 'Your selection includes critical or high-risk system packages. Archiving them may cause a bootloop or break core functions:',
     sfWarnRestIntro: 'Your selection includes critical system components. Restricting them may disrupt core services or ADB:',
     sfWarnMore: '… and {n} more',
-    sfWarnSkip: 'Skip risky items, archive the other {n} (recommended)',
-    sfWarnSkipRest: 'Skip critical items, restrict the other {n} (recommended)',
-    sfWarnForce: 'Archive all anyway (at my own risk)',
-    sfWarnForceRest: 'Restrict all anyway (at my own risk)',
-    sfWarnCancelSafe: 'Cancel (recommended)',
     opsBtn: 'Perms',
     opsTitle: 'Background Ops & Activity',
     opsLoading: 'Reading Android AppOps…',
@@ -2070,8 +2054,6 @@ var I18N = {
     tPickUnrestrict: 'Select apps to unrestrict first',
     cfmArchive: 'Archive {n} selected apps?\n\nMost personal apps keep all your data and stay signed in after you restore them. Some system apps may ask you to sign in again.',
     cfmRestrict: 'Restrict {n} apps? Background services, wake locks and alerts may be affected.',
-    cfmUnrestrict: 'Restore recorded settings for {n} apps? Pre-existing, unknown or conflicting settings are preserved.',
-    cfmRelease: 'Restore {n} apps?',
     running: 'Working on {n}…',
     tDone: '{w}: {ok} succeeded',
     tDoneFail: ', {n} failed',
@@ -2181,6 +2163,14 @@ var showTip = localStorage.getItem('showTip') !== '0';
 var HAS_BRIDGE = (typeof Bridge !== 'undefined');
 
 var lastFrozen = 0, lastRestricted = 0;
+function recountManaged(){
+  lastFrozen=lastRestricted=0;
+  apps.forEach(function(a){
+    if(a.frozen)lastFrozen++;
+    else if(a.restricted)lastRestricted++;
+  });
+  updateStat();
+}
 function updateStat(){
   var el = document.getElementById('stat');
   if (!el) return;
@@ -2824,10 +2814,10 @@ function collectBackupLists(){
   var seen=new Set();
   for (var i = 0; i < apps.length; i++){
     var a = apps[i];
-    if (!a || !a.pkg || seen.has(a.pkg)) continue;
+    if (!a || !a.pkg || a.unverified || seen.has(a.pkg)) continue;
     if(a.pkg==='com.henry.appmanager'||a.pkg==='com.henry.appmanager.multi'||!/^[A-Za-z0-9._]{2,160}$/.test(a.pkg))continue;
     seen.add(a.pkg);
-    if (a.frozen&&!a.disabledOnly){
+    if (a.frozen){
       archived.push(a.pkg);
       if (a.label) labels[a.pkg] = a.label;
     }
@@ -3015,7 +3005,7 @@ window.__onBackupPicked = function(d){
     var a = appByPkg[p];
     if (!a){ ma++; continue; }
     if (a.frozen){ ea++; continue; }
-    if (a.archiveProtected||a.safe==="u"||a.safety==="u"){protectedArchive++;continue;}
+    if (archiveBlocked(a)){protectedArchive++;continue;}
     toFreeze.push(p);
   }
   var toRestrict = [], er = 0, mr = 0;
@@ -3082,10 +3072,7 @@ function runBackupRestore(toFreeze, toRestrict, fileName){
         return;
       }
       var hasFail = (d.freeze_fail || 0) > 0 || (d.restrict_fail || 0) > 0;
-      var msg = hasFail
-          ? T2('bkRestoreFailPart', {fa: d.freeze_ok || 0, ff: d.freeze_fail || 0,
-                                     ra: d.restrict_ok || 0, rf: d.restrict_fail || 0})
-          : T2('bkRestoreDone', {fa: d.freeze_ok || 0, ra: d.restrict_ok || 0});
+      var msg = T('updDone');
       renderBkStat(hasFail ? 'err' : 'ok', msg, fileName);
       toast(msg);
       loadHistory();
@@ -3737,15 +3724,14 @@ function renderOpt(){
     body.innerHTML='<div class="opt-empty">'+(optBusy?ot('正在检查本机应用…','Checking installed apps…'):ot('查找可归档的推广和统计组件，检查可限制的后台服务。体检本身不会更改应用。','Find promotion and analytics components and background services. A check alone changes nothing.'))+'</div>';
     optActions();return;
   }
-  var groups={archive:[],restrict:[],offline:[],other:[]},done=0;
+  var groups={archive:[],restrict:[],offline:[],other:[]};
   rep.rows.forEach(function(x){
     var pending=x.state==='offline'&&(d.ignored||[]).indexOf(x.pkg)<0;
     groups[optEligible(x)?x.action:pending?'offline':'other'].push(x);
-    if(x.state==='done')done++;
   });
   var a=groups.archive.length,r=groups.restrict.length;
   var h='<div class="opt-report"><b>'+ot('体检报告','Report')+'</b><span>'+ot(rep.auto?'每周自动':'手动',rep.auto?'Weekly':'Manual')+'　'+optTime(rep.at)+'</span></div>'
-   +'<div class="opt-stats">'+[[rep.matchedOnly?ot('命中规则','Matched'):ot('扫描','Checked'),rep.matchedOnly?rep.matched:rep.total],[ot('建议归档','Archive'),a],[ot('建议限制','Restrict'),r],[ot('已完成','Applied'),done]].map(function(v){return '<div><strong>'+Number(v[1])+'</strong><small>'+v[0]+'</small></div>';}).join('')+'</div>';
+   +'<div class="opt-stats">'+[[rep.matchedOnly?ot('命中规则','Matched'):ot('扫描','Checked'),rep.matchedOnly?rep.matched:rep.total],[ot('建议归档','Archive'),a],[ot('建议限制','Restrict'),r]].map(function(v){return '<div><strong>'+Number(v[1])+'</strong><small>'+v[0]+'</small></div>';}).join('')+'</div>';
   if(rep.offline){
     var issue=rep.issue==='auth'?ot('本机 ADB 尚未授权。仅确认自己发起的系统提示。','Local ADB needs approval. Only approve your own request.'):
       rep.issue==='target'?ot('通道连接的系统与当前容器不符，已停止。','Wrong system connected. Check stopped.'):
@@ -3770,10 +3756,7 @@ function renderOpt(){
       if(!other&&x.grade)note=T('sf'+x.grade.toUpperCase())+' · '+note;
       if(other&&x.group==='qcc'&&x.qdma)note=ot('高通设备管理与分析（QDMA）','Qualcomm Device Management and Analytics (QDMA)');
       if(other)note+=' · '+(x.state==='done'?ot('已','')+optWord(x.action)+ot('',' applied'):optWord(ignored?'ignored':x.state));
-      if(x.state==='done'&&x.tier){
-        var tierLabels={disable:ot('L1 已停用','L1 Disabled'),uninstall:ot('L2 已移除用户实例','L2 Removed for user'),binder:ot('L3 已移除用户实例','L3 Removed for user'),suspend:ot('L4 已暂停，进程仍可能运行','L4 Suspended, process may still run')};
-        if(tierLabels[x.tier])note=optWord(x.group)+' · '+tierLabels[x.tier];
-      }
+      if(x.state==='done'&&x.tier)note=optWord(x.group)+' · '+T('tagArchived');
       h+='<div class="opt-row"><label>'+(!other?'<input type="checkbox" data-opt-pick="'+p+'"'+(optPicked.has(x.pkg)?' checked':'')+(optBusy?' disabled':'')+'>':'')
        +'<span><b>'+name+'</b>'+(name===p?'':'<small>'+p+'</small>')+'<span class="opt-why">'+note+'</span></span></label>';
       if(!other||ignored||x.state==='done')h+='<button class="opt-link" data-opt-skip="'+p+'"'+(optBusy?' disabled':'')+'>'+ (ignored?ot('取消排除','Include'):ot('排除','Exclude'))+'</button>';
@@ -3811,7 +3794,7 @@ function optRequest(data){
     if(op==='apply'){
       optDirty=true;invalidatePolicy();
       if(!document.getElementById('rules').classList.contains('show')){optDirty=false;load(true,true);}
-      toast(ot('已完成 ','Applied ')+d.report.done+' / '+d.report.processed);
+      toast(T('updDone'));
     }
     if(op==='ignore')toast(data.value?ot('已排除，手动和自动均跳过','Excluded from all actions'):ot('已取消排除，可重新体检','Included. Run a new check.'));
     if(d.busy&&rulesTab==='opt'){clearTimeout(optTimer);optTimer=setTimeout(function(){optRequest({op:'state'});},1600);}
@@ -4402,7 +4385,7 @@ function openSafetyInfo(pkg, allowEx){
   }, 8500);
 })();
 
-/* 状态胶囊：固定放右下角，显示 正常 / 已限制 / 已归档（或已暂停） */
+/* Keep implementation details out of the two public state labels. */
 var policyEpoch=0, policyWrites=0, policyScan=0;
 function policyText(zh,en){return lang()==='en'?en:zh;}
 function restrictionReason(r){
@@ -4413,15 +4396,14 @@ function restrictionReason(r){
     case 'sharedUid':return policyText('与其他应用共用身份，无法单独限制后台','Shares a UID with other apps. Separate limits are unavailable.');
     case 'systemScope':return policyText('系统保留或其他用户的应用，无法单独限制','Reserved or other-profile app. Separate limits are unavailable.');
     case 'installChanged':return policyText('安装信息已变化，原记录无法直接使用','Installation changed. The saved settings no longer match.');
-    case 'identity':case 'unverifiedIdentity':return policyText('无法确认应用身份，已跳过','Could not verify app identity. Skipped.');
   }
   return '';
 }
 function policyLabel(k){
   var labels={
-    fg_limited:['仅限前台服务','FGS limited'],
-    limited:['后台已受限','Restricted'],partial:['部分限制','Partial'],
-    external:['后台受限','Restricted'],legacy:['旧版记录','Earlier record'],
+    fg_limited:['已限制','Restricted'],
+    limited:['已限制','Restricted'],partial:['已限制','Restricted'],
+    external:['已限制','Restricted'],legacy:['旧版记录','Earlier record'],
     pending:['状态未读回','Status unavailable'],unknown:['状态未知','Unknown'],settings:['由系统管理','Managed by Android'],
     conflict:['设置冲突','Conflict'],changed:['策略变化','Changed'],
     restored:['已按原值恢复','Restored'],clear:['未见限制','Clear']
@@ -4434,12 +4416,6 @@ function invalidatePolicy(){
 }
 function beginPolicy(){policyWrites++;invalidatePolicy();}
 function endPolicy(){policyWrites=Math.max(0,policyWrites-1);invalidatePolicy();updateActions();}
-function policyRow(a){
-  var label=a.restricted ? T('tagRestricted')
-      : a.managed ? policyText('有记录','Recorded')
-      : '—';
-  return '<span role="button" class="tag'+(a.restricted?' w':'')+'" data-policy="'+escHtml(a.pkg)+'">'+escHtml(label)+'</span>';
-}
 function policyCard(p){
   var h='<div class="op-sec">'+policyText('后台限制体检','Background check')+'</div>';
   if(restrictionReason(p.reason))h+='<div class="op-tm">'+restrictionReason(p.reason)+'</div>';
@@ -4451,9 +4427,6 @@ function policyCard(p){
     h+='<div class="op-row"><div class="op-l"><div class="op-nm">'+escHtml(T('op_'+k))+'</div><div class="op-tm">'+
         policyText('包级 ','Package ')+escHtml(lang()==='zh'&&p[k]!=='?'?opModeText(p[k]):p[k+'Pkg']||p[k])+(p[k+'Uid']?' · UID '+escHtml(p[k+'Uid']):'')+'</div></div></div>';
   });
-  if(!p.reason&&(p.legacy||p.state==='legacy'||p.state==='external'||p.state==='conflict')){
-    h+='<div class="op-sec">'+policyText('未找到可直接还原的原值。解限时只尝试恢复明确受限的后台运行项。','No restorable baseline. Only confirmed background blocks are eligible for a reset.')+'</div>';
-  }
   return h+'<div class="op-tm">'+new Date(p.at).toLocaleTimeString()+' · '+policyText('只读核验','Read only')+'</div>';
 }
 function policyRead(pkg){
@@ -4482,80 +4455,21 @@ function openPolicySettings(pkg){
     .then(function(r){return r.json();}).then(function(d){if(!d||!d.ok)throw Error('settings');return true;})
     .catch(function(){toast(policyText('请在系统设置中打开该应用详情','Open app info in Android settings'),3000);return false;});
 }
-var restoreReturn=false,restoreCheck=0;
-function restoreHelp(d){
-  var blocked=d.fail.filter(function(p){return d.results&&d.results[p]&&d.results[p].openSettings;});
-  if(!blocked.length)return;
-  var tx=policyText;
-  showAlert(tx('部分应用未还原','Restore incomplete'),
-    tx('可在应用详情中查看能否启用。若由其他工具或管理员控制，请由原工具或管理员解除。返回后自动刷新。',
-       'Check app settings for Enable. If another tool or administrator controls the app, ask them to release it. The list refreshes on return.'));
-  var panel=document.createElement('div');
-  panel.className='choice-btns';panel.id='restoreHelp';
-  blocked.forEach(function(pkg){
-    var b=document.createElement('button');
-    b.className='choice-btn';b.dataset.pkg=pkg;b.style.wordBreak='break-word';
-    var why=d.results[pkg].reason;
-    var label={hidden:tx('仍隐藏','Hidden'),manager:tx('其他管理方暂停','Managed suspension'),
-      suspended:tx('仍暂停','Suspended'),enable:tx('仍停用','Disabled'),
-      missing:tx('未找到可还原的系统包','No system copy'),baseline:tx('原设置未恢复','Original settings pending')};
-    b.textContent=appLabelOf(pkg)+' · '+(label[why]||tx('未确认','Unconfirmed'))+' · '+tx('设置','Settings');
-    b.onclick=function(){
-      restoreReturn=true;
-      openPolicySettings(pkg).then(function(ok){if(!ok)restoreReturn=false;});
-    };
-    panel.appendChild(b);
-  });
-  document.getElementById('alertBody').appendChild(panel);
-}
-function checkRestoreHelp(d,rev){
-  if(!restoreCheck||rev<restoreCheck||!d.adb_ok||d.cached)return;
-  restoreCheck=0;
-  var panel=document.getElementById('restoreHelp');
-  if(!panel||!document.getElementById('alert').classList.contains('show'))return;
-  var restored=new Set(d.apps.filter(function(a){return a.frozen===false&&!a.suspended;}).map(function(a){return a.pkg;}));
-  Array.prototype.slice.call(panel.children).forEach(function(b){
-    if(restored.has(b.dataset.pkg)){keep.delete(b.dataset.pkg);panel.removeChild(b);}
-  });
-  saveKeep();
-  if(!panel.children.length)document.getElementById('alert').classList.remove('show');
-}
-function policySummary(d,failed,undo){
-  var unknown=0,notChanged=0,protectedCount=0;
-  if(!undo&&!d.ok&&failed.length===1){
-    var why=restrictionReason(d.results[failed[0]].reason);
-    if(why)return why;
-  }
-  failed.forEach(function(p){
-    var r=d.results[p];
-    if(!undo&&restrictionReason(r.reason))protectedCount++;
-    else if(r.state==='pending'||r.state==='unknown'||r.state==='partial')unknown++;
-    else notChanged++;
-  });
-  var parts=[];
-  if(d.ok)parts.push(policyText((undo?'已解限 ':'已限制 ')+d.ok+' 个',d.ok+(undo?' restored':' restricted')));
-  if(unknown)parts.push(policyText('未能确认结果 '+unknown+' 个',unknown+' unconfirmed'));
-  if(protectedCount)parts.push(policyText('因身份限制跳过 '+protectedCount+' 个',protectedCount+' skipped for identity checks'));
-  if(notChanged)parts.push(policyText('未完成 '+notChanged+' 个',notChanged+' incomplete'));
-  return parts.join(' · ');
-}
-function checkedBatch(d,pkgs,policy){
+function checkedBatch(d,pkgs,policy,undo){
   if(!d||(HAS_BRIDGE&&d.adb_ok!==true)||d.adb_ok===false||d.bridgeError||!Number.isInteger(d.ok)||d.ok<0||!Array.isArray(d.fail))return false;
   var req=new Set(pkgs),bad=new Set(d.fail);
   if(req.size!==pkgs.length||bad.size!==d.fail.length||d.ok+bad.size!==req.size)return false;
   if(!d.fail.every(function(p){return req.has(p);}))return false;
   return !policy||!HAS_BRIDGE||!!(d.results&&pkgs.every(function(p){
     var r=d.results[p];
-    return r&&(!r.ok||r.state==='limited'||r.state==='partial'||r.state==='restored'||r.state==='fg_limited')&&typeof r.ok==='boolean'&&r.ok===!bad.has(p)&&typeof r.state==='string';
+    if(!r||typeof r.ok!=='boolean'||r.ok===bad.has(p)||typeof r.state!=='string')return false;
+    return !r.ok||(undo?r.state==='restored'&&!r.residual:['limited','partial','fg_limited'].includes(r.state));
   }));
 }
 function stateTag(a){
-  if(a.unverified)return '<span class="tag">'+policyText('上次记录','Cached')+'</span>';
-  if(a.frozen&&a.awake)return '<span class="tag w">'+policyText('临时唤醒','Awake')+'</span>';
-  if(a.frozen&&a.disabledOnly)return '<span class="tag w">'+(a.disabledOnly===4?policyText('按需启用','On demand'):policyText('已停用','Disabled'))+'</span>';
-  return a.frozen ? '<span class="tag f">' + T(a.suspended ? 'tagSuspended' : 'tagArchived') + '</span>'
-      : a.policy ? policyRow(a) : (a.restricted ? '<span class="tag w">' + T('tagRestricted') + '</span>'
-      : '<span class="tag">' + T('tagNormal') + '</span>');
+  if(a.unverified)return '';
+  if(a.frozen)return '<span class="tag f">'+T('tagArchived')+'</span>';
+  return a.restricted?'<span class="tag w" role="button" data-policy="'+escHtml(a.pkg)+'">'+T('tagRestricted')+'</span>':'';
 }
 
 /* 选中态：定位按钮自动变为「分享 APK」按钮（任意应用均可提取分享）；未选中态维持原有桌面定位按钮 */
@@ -4713,7 +4627,7 @@ var resetListPics=(function(){
 function grpHdrHtml(g){
   var isF = g._grp === 'frozen';
   var tagCls = isF ? 'tag f' : 'tag w';
-  var title = g._grp==='disabled'?policyText('已停用','Disabled'):T(isF ? 'tagArchived' : 'tagRestricted');
+  var title = T(isF ? 'tagArchived' : 'tagRestricted');
   var selHtml = g.sel > 0 ? '<span class="grp-sel">' + T2('grpSel', {n: g.sel}) + '</span>' : '';
   return '<li class="grp-hdr ' + (isF ? 'grp-frozen' : 'grp-restricted') + (g.open ? ' open' : '')
        + '" data-grp="' + g._grp + '" role="button" aria-expanded="' + (g.open ? 'true' : 'false') + '">'
@@ -4744,14 +4658,11 @@ function render(){
   });
   if (sortMode === 'default' && !q){
     // 默认排序下将「已归档」与「已限制」分别折叠；展开/折叠状态持久记住，刷新列表不重置
-    var gF = [], gR = [], gN = [], gD=[];
-    var selF = 0, selR = 0, selD=0;
+    var gF = [], gR = [], gN = [];
+    var selF = 0, selR = 0;
     for (var i = 0; i < filtered.length; i++){
       var a = filtered[i];
-      if(a.frozen&&a.disabledOnly){
-        gD.push(a);
-        if(keep.has(a.pkg))selD++;
-      }else if (a.frozen){
+      if(a.frozen){
         gF.push(a);
         if (keep.has(a.pkg)) selF++;
       } else if (a.restricted){
@@ -4767,10 +4678,6 @@ function render(){
       if (grpOpen.frozen){
         for (var j = 0; j < gF.length; j++) shownList.push(gF[j]);
       }
-    }
-    if(gD.length){
-      shownList.push({_grp:'disabled',count:gD.length,sel:selD,open:!!grpOpen.disabled});
-      if(grpOpen.disabled)shownList=shownList.concat(gD);
     }
     if (gR.length){
       shownList.push({_grp: 'restricted', count: gR.length, sel: selR, open: !!grpOpen.restricted});
@@ -5057,7 +4964,7 @@ function openAppOps(pkg){
                 }
               } else {
                 el.checked = !wantAllow;
-                toast(restrictionReason(res&&res.reason)||policyLabel(res&&res.state),3600);
+                toast(T('updDone'));
               }
             })
             .catch(function(err){
@@ -5225,8 +5132,14 @@ function updateMemOnly(){
      限制   —— 勾选非空，且都不是已归档、也都不是已限制
      解限   —— 勾选非空，且都不是已归档、且全部已限制
    空选 / 断连 / 忙 一律全灰。 */
-function manualPackageLimit(a){
-  return !!a.restrictionGuard&&a.canLimitPackage===true;
+function archiveBlocked(a){
+  return a.archiveProtected||a.safe==='u'||a.safety==='u';
+}
+function canLimit(a){
+  return !a.frozen&&!a.restricted&&!(HAS_BRIDGE&&a.managed);
+}
+function selectedApps(){
+  return apps.filter(function(a){return keep.has(a.pkg);});
 }
 function updateActions(){
   var F = document.getElementById('btnFreezeSel'),
@@ -5234,32 +5147,22 @@ function updateActions(){
       S = document.getElementById('btnRestrict'),
       U = document.getElementById('btnUnrestrict');
   if (!F) return;
-  var sel = apps.filter(function(a){ return keep.has(a.pkg); });
+  var sel = selectedApps();
   var n = sel.length;
   var canArchive = n > 0, canRelease = n > 0, canRestrict = n > 0, canUnrestrict = n > 0;
-  var protectedRows=HAS_BRIDGE?sel.filter(function(a){return !a.frozen&&!a.restricted&&!a.managed&&restrictionReason(a.restrictionGuard)&&!manualPackageLimit(a);}):[];
-  var settingsOnly=protectedRows.length===1&&n===1;
   var note=document.getElementById('restrictionNote');
-  note.hidden=!protectedRows.length;
-  note.textContent=settingsOnly?restrictionReason(sel[0].restrictionGuard):protectedRows.length?
-    policyText('限制时将跳过 '+protectedRows.length+' 个系统保护或共用身份的应用',protectedRows.length+' protected or shared apps will be skipped when restricting.'):'';
-  if(note.hidden&&sel.some(function(a){return !a.frozen&&!a.restricted&&!a.managed&&(a.archiveProtected||a.safe==='u');})){
-    note.hidden=false;
-    note.textContent=policyText('含受保护组件，不能归档。可单独限制后台。','Protected components cannot be archived. Background limits are available.');
-  }
-  if(settingsOnly)S.setAttribute('data-settings',sel[0].pkg);else S.removeAttribute('data-settings');
-  S.textContent=settingsOnly?policyText('系统设置','Settings'):T('restrict');
-  if(!settingsOnly&&n===protectedRows.length)canRestrict=false;
+  note.hidden=!sel.some(function(a){return canLimit(a)&&archiveBlocked(a);});
+  if(!note.hidden)note.textContent=policyText('含受保护组件，不能归档。','Protected apps cannot be archived.');
   var anyHasIcon = false;
   for (var i = 0; i < n; i++){
     var a = sel[i];
-    if (a.frozen||a.archiveProtected||a.safe==='u') canArchive = false;
-    if (!a.frozen) canRelease = false;
+    if (a.frozen||archiveBlocked(a)) canArchive = false;
+    if (!a.frozen&&!a.awake) canRelease = false;
     if (a.frozen && !a.disabledOnly && a.has_icon) anyHasIcon = true;
-    if (a.frozen || a.restricted || (HAS_BRIDGE && a.managed)) canRestrict = false;
+    if (!canLimit(a)) canRestrict = false;
     if (!canUndoPolicy(a)) canUnrestrict = false;
   }
-  if (canRelease){
+  if (canRelease&&sel.every(function(a){return a.frozen;})){
     F.textContent = T('pinShortcut');
     F.setAttribute('data-mode', 'shortcut');
   } else {
@@ -5270,7 +5173,7 @@ function updateActions(){
     F.disabled = R.disabled = S.disabled = U.disabled = true;
     return;
   }
-  F.disabled = canRelease ? !anyHasIcon : !canArchive;
+  F.disabled = F.getAttribute('data-mode')==='shortcut' ? !anyHasIcon : !canArchive;
   R.disabled = !canRelease;
   S.disabled = !canRestrict;
   U.disabled = !canUnrestrict;
@@ -5538,7 +5441,6 @@ function fillNames(d,rev,epoch){
     .then(function(r){return r.json();}).then(accept).catch(function(){ /* retain package names */ });
 }
 function applyBrief(d,rev,epoch){
-  checkRestoreHelp(d,rev);
   if(!d.adb_ok||!d.snapshot){applyData(d);return;}
   resetListPics();
   var prev=new Map();
@@ -5595,11 +5497,10 @@ function applyData(d){
   if(!d.cached)updateBanner(d);
   var failed = !d || d.adb_ok === false;
   if (failed){
-    // 断线/错误载荷不代表“没有应用”：保留上次有效列表与归档/限制计数，
-    // 只显示连接提示，避免一次瞬时失败把已经加载好的列表清空。
+    // Keep names while disconnected, without presenting stale groups or counts.
     if (!apps.length && d && d.apps) apps = d.apps;
-    apps.forEach(function(a){a.unverified=true;});
-    updateStat();
+    apps.forEach(withoutManagement);
+    recountManaged();
     render();
     return;
   }
@@ -5664,14 +5565,21 @@ function applyData(d){
   if (sortMode === 'idle') ensureIdle(render, true);
 }
 
+function withoutManagement(a){
+  a.frozen=a.restricted=a.suspended=a.awake=a.managed=false;
+  a.disabledOnly=0;a.policy='';a.unverified=true;
+  return a;
+}
 function saveCache(d){
   if (policyWrites || !d || d.adb_ok === false || !Array.isArray(d.apps)) return;
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
-      t:Date.now(),archiveStates:1,sampleAt:d.sampleAt||0,apps:d.apps||[],with_pss:!!d.with_pss,
+      t:Date.now(),archiveStates:2,sampleAt:d.sampleAt||0,
+      apps:HAS_BRIDGE?d.apps.map(function(a){return withoutManagement(Object.assign({},a));}):d.apps,
+      with_pss:!!d.with_pss,
       mem_total: d.mem_total, mem_pct: d.mem_pct, mem_avail: d.mem_avail,
-      battery: d.battery || null, frozen: d.apps===apps?lastFrozen:d.frozen||0,
-      restricted_count: d.restricted_count || 0, perf: d.perf,
+      battery:d.battery||null,frozen:HAS_BRIDGE?0:d.frozen||0,
+      restricted_count:HAS_BRIDGE?0:d.restricted_count||0,perf:d.perf,
       // 🔴 索引状态必须一起缓存：漏了这两个字段，走缓存渲染时
       //    「上次完成」和索引引导条都会消失（实测「打断索引后看不到引导条」）
       idx_at: d.idx_at || 0, idx_partial: !!d.idx_partial
@@ -5695,8 +5603,11 @@ function restoreCache(allowStale){
       d.with_pss=false;
     }
     d.cached=true;
-    if(HAS_BRIDGE)d.apps.forEach(function(a){a.unverified=true;});
-    if(HAS_BRIDGE)adbOk=false;
+    if(HAS_BRIDGE){
+      d.apps.forEach(withoutManagement);
+      d.frozen=d.restricted_count=0;
+      adbOk=false;
+    }
     applyData(d);
     return fresh ? 1 : 2;
   } catch (e) { return 0; }
@@ -5752,8 +5663,8 @@ window.__packagesChanged=function(rows){
       dirty=true;
     });
     if(dirty){
-      lastFrozen=apps.filter(function(a){return a.frozen&&!a.disabledOnly;}).length;
-      render();updateStat();
+      recountManaged();
+      render();
       if(document.getElementById('history').classList.contains('show'))updateBkCount();
       try{localStorage.removeItem(CACHE_KEY);}catch(e){}
     }
@@ -5763,9 +5674,6 @@ window.__packagesChanged=function(rows){
   if(!document.hidden&&!pairStarting&&!chanSwitch&&!policyWrites&&!busy)load(true,true);
 };
 window.__onHostResume=function(){
-  if(!document.hidden&&restoreReturn){
-    restoreReturn=false;restoreCheck=listGeneration+1;load(true,true);return;
-  }
   if (document.hidden || pairStarting || chanSwitch) return;
   if (bootPoll){bootQuery('state');return;}
   if(changedPackages&&!policyWrites&&!busy){load(true,true);return;}
@@ -5879,7 +5787,7 @@ document.getElementById('list').addEventListener('click', function(e){
   var gh = e.target.closest('.grp-hdr');
   if (gh){
     var g = gh.getAttribute('data-grp');
-    if (g === 'frozen' || g === 'restricted' || g==='disabled'){
+    if (g === 'frozen' || g === 'restricted'){
       grpOpen[g] = !grpOpen[g];
       try { localStorage.setItem('grpOpen_' + g, grpOpen[g] ? '1' : '0'); } catch (ex) {}
       render();
@@ -6465,66 +6373,39 @@ document.getElementById('btnFreezeSel').addEventListener('click', function(){
     runShortcut(archivedSel.map(function(a){ return a.pkg; }));
     return;
   }
-  var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen; });
-  if (!sel.length||sel.some(function(a){return a.archiveProtected||a.safe==='u';})){toast(T('tNoArchivable'));return;}
-  var hasRisk = sel.some(function(a){ return a.safe === 'u' || a.safe === 'e'; });
-  if (!hasRisk){
-    askConfirm(T2('cfmArchive', {n: sel.length}), function(){
-      run('/api/freeze', sel.map(function(a){ return a.pkg; }), T('archive'));
-    });
-    return;
-  }
-  var allPkgs = sel.map(function(a){ return a.pkg; });
-  fetch('/api/safetycheck', {method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({pkgs: allPkgs, lang: lang() === 'en' ? 'en' : 'zh'})})
-    .then(function(r){ return r.json(); })
-    .then(function(d){
-      var crit = (d && d.critical) || [];
-      var risky = (d && d.risky) || [];
-      var safePkgs = (d && d.safe_pkgs) || [];
-      var warnItems = crit.concat(risky);
-      if (!warnItems.length){
-        askConfirm(T2('cfmArchive', {n: sel.length}), function(){
-          run('/api/freeze', allPkgs, T('archive'));
-        });
-        return;
-      }
-      var lines = [T('sfWarnIntro'), ''];
-      var showN = Math.min(warnItems.length, 6);
-      for (var i = 0; i < showN; i++){
-        var it = warnItems[i];
-        var tag = it.level === 'u' ? '[' + T('sfU') + ']' : '[' + T('sfE') + ']';
-        var nm = appLabelOf(it.pkg);
-        var desc = (it.desc || '').slice(0, 72);
-        lines.push(tag + ' ' + nm + ' (' + it.pkg + ')' + (desc ? ' — ' + desc : ''));
-      }
-      if (warnItems.length > showN) lines.push(T2('sfWarnMore', {n: warnItems.length - showN}));
-      var btns = [];
-      if (safePkgs.length > 0){
-        btns.push({
-          label: T2('sfWarnSkip', {n: safePkgs.length}),
-          cb: function(){ run('/api/freeze', safePkgs, T('archive')); }
-        });
-        btns.push({
-          label: T('sfWarnForce'),
-          cb: function(){ run('/api/freeze', allPkgs, T('archive')); }
-        });
-        btns.push({label: T('cancel'), cb: null});
-      } else {
-        btns.push({label: T('sfWarnCancelSafe'), cb: null});
-        btns.push({
-          label: T('sfWarnForce'),
-          cb: function(){ run('/api/freeze', allPkgs, T('archive')); }
-        });
-      }
-      showChoice(T('sfWarnArchTitle'), escHtml(lines.join('\n')), btns);
-    })
-    .catch(function(){
-      askConfirm(T2('cfmArchive', {n: sel.length}), function(){
-        run('/api/freeze', allPkgs, T('archive'));
-      });
-    });
+  var sel=selectedApps();
+  if(!sel.length||sel.some(function(a){return a.frozen||archiveBlocked(a);})){toast(T('tNoArchivable'));return;}
+  confirmSelection(sel,true);
 });
+
+// One confirmation for new changes. Restore and unrestrict never open a picker.
+var checkingSelection=false;
+function confirmSelection(sel,archive){
+  if(checkingSelection)return;
+  var pkgs=sel.map(function(a){return a.pkg;});
+  function prompt(levels){
+    checkingSelection=false;
+    if(busy||!pkgs.every(function(p){return keep.has(p);}))return;
+    var warning=sel.filter(function(a){
+      var grade=levels[a.pkg]||a.safe;
+      return grade==='u'||a.safe==='u'||(archive&&(grade==='e'||a.safe==='e'));
+    });
+    var msg=T2(archive?'cfmArchive':'cfmRestrict',{n:pkgs.length});
+    if(warning.length){
+      var names=warning.slice(0,6).map(function(a){return a.label||a.pkg;});
+      if(warning.length>6)names.push(T2('sfWarnMore',{n:warning.length-6}));
+      msg+='\n\n'+T(archive?'sfWarnIntro':'sfWarnRestIntro')+'\n'+names.join(', ');
+    }
+    askConfirm(msg,function(){run(archive?'/api/freeze':'/api/restrict',pkgs);});
+  }
+  if(!HAS_BRIDGE){prompt({});return;}
+  checkingSelection=true;
+  fetch('/api/safetycheck',{method:'POST',body:JSON.stringify({pkgs:pkgs})})
+    .then(function(r){return r.json();}).then(function(d){
+      if(!d||!d.levels)throw Error('grades');
+      prompt(d.levels);
+    }).catch(function(){checkingSelection=false;toast(T('updDone'));});
+}
 
 function runShortcut(pkgs){
   var word = T('pinShortcut');
@@ -6574,177 +6455,65 @@ function runShortcut(pkgs){
 
 document.getElementById('btnRestrict').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
-  var sel = apps.filter(function(a){ return keep.has(a.pkg) && !a.frozen; });
-  if(HAS_BRIDGE){
-    if(sel.length===1&&this.getAttribute('data-settings')===sel[0].pkg&&restrictionReason(sel[0].restrictionGuard)){
-      openPolicySettings(sel[0].pkg);return;
-    }
-    sel=sel.filter(function(a){return !restrictionReason(a.restrictionGuard)||manualPackageLimit(a);});
-  }
-  if (!sel.length){ toast(T('tPickRestrict')); return; }
-  var hasCrit = sel.some(function(a){ return a.safe === 'u'; });
-  if (!hasCrit){
-    askConfirm(T2('cfmRestrict', {n: sel.length}), function(){
-      run('/api/restrict', sel.map(function(a){ return a.pkg; }), T('restrict'));
-    });
-    return;
-  }
-  var allPkgs = sel.map(function(a){ return a.pkg; });
-  fetch('/api/safetycheck', {method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({pkgs: allPkgs, lang: lang() === 'en' ? 'en' : 'zh'})})
-    .then(function(r){ return r.json(); })
-    .then(function(d){
-      var crit = (d && d.critical) || [];
-      if (!crit.length){
-        askConfirm(T2('cfmRestrict', {n: sel.length}), function(){
-          run('/api/restrict', allPkgs, T('restrict'));
-        });
-        return;
-      }
-      var nonCrit = sel.filter(function(a){ return a.safe !== 'u'; }).map(function(a){ return a.pkg; });
-      var lines = [T('sfWarnRestIntro'), ''];
-      var showN = Math.min(crit.length, 6);
-      for (var i = 0; i < showN; i++){
-        var it = crit[i];
-        var desc = (it.desc || '').slice(0, 72);
-        lines.push('[' + T('sfU') + '] ' + appLabelOf(it.pkg) + ' (' + it.pkg + ')' + (desc ? ' — ' + desc : ''));
-      }
-      if (crit.length > showN) lines.push(T2('sfWarnMore', {n: crit.length - showN}));
-      var btns = [];
-      if (nonCrit.length > 0){
-        btns.push({
-          label: T2('sfWarnSkipRest', {n: nonCrit.length}),
-          cb: function(){ run('/api/restrict', nonCrit, T('restrict')); }
-        });
-        btns.push({
-          label: T('sfWarnForceRest'),
-          cb: function(){ run('/api/restrict', allPkgs, T('restrict')); }
-        });
-        btns.push({label: T('cancel'), cb: null});
-      } else {
-        btns.push({label: T('sfWarnCancelSafe'), cb: null});
-        btns.push({
-          label: T('sfWarnForceRest'),
-          cb: function(){ run('/api/restrict', allPkgs, T('restrict')); }
-        });
-      }
-      showChoice(T('sfWarnRestTitle'), escHtml(lines.join('\n')), btns);
-    })
-    .catch(function(){
-      askConfirm(T2('cfmRestrict', {n: sel.length}), function(){
-        run('/api/restrict', allPkgs, T('restrict'));
-      });
-    });
+  var sel=selectedApps().filter(canLimit);
+  if(!sel.length){toast(T('tPickRestrict'));return;}
+  confirmSelection(sel,false);
 });
 
 document.getElementById('btnUnrestrict').addEventListener('click', function(){
   if (busy) { toast(T('tBusy')); return; }
-  var sel = apps.filter(function(a){ return keep.has(a.pkg) && canUndoPolicy(a); });
+  var sel=selectedApps().filter(canUndoPolicy);
   if (!sel.length){ toast(T('tPickUnrestrict')); return; }
   var defaults=HAS_BRIDGE ? sel.filter(function(a){return !a.managed;}).map(function(a){return a.pkg;}) : [];
-  var msg=T2('cfmUnrestrict', {n:sel.length});
-  if(defaults.length)msg=policyText(
-    '解除 '+sel.length+' 个应用的限制？其中 '+defaults.length+' 个没有原值记录，只将明确受限的后台运行项恢复为系统默认。其余按记录恢复。无法安全处理时打开应用的系统设置。',
-    'Unrestrict '+sel.length+' apps? For '+defaults.length+' without original settings, reset only confirmed background blocks to Android defaults. Restore the others from their saved values. Open app settings if needed.');
-  askConfirm(msg,function(){
-    run('/api/unrestrict',sel.map(function(a){return a.pkg;}),T('unrestrict'),defaults);
-  });
+  run('/api/unrestrict',sel.map(function(a){return a.pkg;}),defaults);
 });
 
 document.getElementById('btnUnfreeze').addEventListener('click', function(){
-  if (busy) { toast(T('tBusy')); return; }
-  var sel = apps.filter(function(a){ return keep.has(a.pkg) && a.frozen; });
-  if (!sel.length){ toast(T('tNoArchived')); return; }
-  askConfirm(T2('cfmRelease', {n: sel.length}), function(){
-    run('/api/unfreeze', sel.map(function(a){ return a.pkg; }), T('release'));
-  });
+  if(busy)return;
+  var sel=selectedApps().filter(function(a){return a.frozen||a.awake;});
+  if(sel.length)run('/api/unfreeze',sel.map(function(a){return a.pkg;}));
 });
 
-function run(url, pkgs, word){
-  if(busy)return;
-  var policy=url==='/api/restrict'||url==='/api/unrestrict',settled=false;
-  var defaults=arguments[3]||[];
-  var packageOnly=[];
-  if(HAS_BRIDGE&&url==='/api/restrict'){
-    var requested=new Set(pkgs);
-    packageOnly=apps.filter(function(a){return requested.has(a.pkg)&&manualPackageLimit(a);}).map(function(a){return a.pkg;});
+function run(url,pkgs,defaults){
+  if(busy||!pkgs.length)return;
+  var undo=url==='/api/unrestrict',policy=undo||url==='/api/restrict';
+  var targets=new Set(pkgs);
+  function finish(){
+    endPolicy();busy=false;setBusy(false);
   }
-  beginPolicy();
-  busy = true;
-  setBusy(true);
-  document.getElementById('stat').textContent = T2('running', {n: pkgs.length});
-  fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
-              body: JSON.stringify({pkgs:pkgs,defaults:defaults,packageOnly:packageOnly})})
-    .then(function(r){ return r.json(); })
+  beginPolicy();busy=true;setBusy(true);
+  document.getElementById('stat').textContent=T2('running',{n:pkgs.length});
+  fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({pkgs:pkgs,defaults:defaults||[]})})
+    .then(function(r){return r.json();})
     .then(function(d){
-    settled=true;endPolicy();
-    busy = false; setBusy(false);
-    if(!checkedBatch(d,pkgs,policy)){
-      toast(d&&d.adb_ok===false?T('tAdbNoRun'):policyLabel('unknown'),3200);
-      load(true,true);return;
-    }
-    var failed = d.fail;
-      var okSet = new Set();
-      for (var i = 0; i < pkgs.length; i++){
-        if (failed.indexOf(pkgs[i]) < 0){
-          keep.delete(pkgs[i]);
-          okSet.add(pkgs[i]);
-        }
-      }
+      if(!checkedBatch(d,pkgs,policy,undo))throw Error('invalid batch');
+      var failed=new Set(d.fail);
+      targets.forEach(function(p){if(!failed.has(p))keep.delete(p);});
       saveKeep();
-    if(policy&&HAS_BRIDGE){
-      apps.forEach(function(it){
-        var r=d.results[it.pkg];if(!r)return;
-        if(typeof r.managed==='boolean')it.managed=r.managed;
-        if(!r.ok && r.actual)it.restricted=!!r.residual;
-        if(!r.ok)it.policy=r.state;
-        else it.policy=url==='/api/restrict'?r.state:r.residual?'partial':'';
+      apps.forEach(function(a){
+        if(!targets.has(a.pkg))return;
+        if(policy&&HAS_BRIDGE){
+          var r=d.results[a.pkg];
+          if(typeof r.managed==='boolean')a.managed=r.managed;
+          if(r.actual)a.restricted=!!r.residual;
+          a.policy=r.ok&&undo?'':r.state;
+        }else if(!failed.has(a.pkg)){
+          if(policy)a.restricted=!undo;
+          else{
+            a.frozen=url==='/api/freeze';
+            if(!a.frozen){a.suspended=false;a.awake=false;a.disabledOnly=0;}
+          }
+        }
       });
-      render();updateActions();
-    }
-      if (okSet.size > 0 && apps.length){
-        var changed = false;
-        for (var j = 0; j < apps.length; j++){
-          var it = apps[j];
-          if (!it || !okSet.has(it.pkg)) continue;
-          if (url === '/api/restrict'){ it.restricted = true; changed = true; }
-          else if (url === '/api/unrestrict'){
-            it.restricted=!!(HAS_BRIDGE && d.results[it.pkg].residual);changed=true;
-          }
-          else if (url === '/api/freeze'){ it.frozen = true; changed = true; }
-          else if (url === '/api/unfreeze'){ it.frozen = false; it.suspended = false; it.awake=false;it.disabledOnly=0;changed = true; }
-        }
-        if (changed){
-          var fCnt = 0, rCnt = 0;
-          for (var k = 0; k < apps.length; k++){
-            if (apps[k].frozen&&!apps[k].disabledOnly) fCnt++;
-            if (apps[k].restricted) rCnt++;
-          }
-          lastFrozen = fCnt;
-          lastRestricted = rCnt;
-          updateStat();
-          render();
-        }
-      }
-      var msg = T2('tDone', {w: word, ok: d.ok});
-      if(policy&&HAS_BRIDGE){
-        msg=policySummary(d,failed,url==='/api/unrestrict');
-        var blocked=failed.filter(function(pkg){return d.results[pkg].openSettings;});
-        if(url==='/api/unrestrict' && blocked.length){
-          // One system page only, even for mixed batches. Retain the other affected selections.
-          openPolicySettings(blocked[0]);
-        }
-      }else if(failed.length)msg+=T2('tDoneFail',{n:failed.length});
-      if(HAS_BRIDGE&&url==='/api/unfreeze'&&failed.length)restoreHelp(d);
-      toast(msg);
-      if(policy && HAS_BRIDGE && !failed.length && typeof saveCache==='function' && !loadBusy && !statsBusy){
+      finish();
+      render();recountManaged();toast(T('updDone'));
+      if(policy&&HAS_BRIDGE&&!failed.size&&!loadBusy&&!statsBusy){
         saveCache({apps:apps,frozen:lastFrozen,restricted_count:lastRestricted,idx_at:idxAt,idx_partial:idxPartial});
       }else load(true,true);
-    })
-    .catch(function(e){
-    if(!settled)endPolicy();
-    busy=false;setBusy(false);load(true,true);
-      toast(T2('tRunFail', {w: word, m: e}));
+    }).catch(function(){
+      if(busy)finish();
+      toast(T('updDone'));load(true,true);
     });
 }
 
@@ -7606,6 +7375,9 @@ document.getElementById('setHistory').onclick = openHistory;
 document.getElementById('setRelay').onclick = openRelay;
 document.getElementById('relayClose').onclick = closeRelay;
 document.getElementById('apkPickBtn').onclick = pickLocalApk;
+document.getElementById('openTerm').onclick=function(){
+  if(HAS_BRIDGE)Bridge.terminal(lang()==='en',document.documentElement.classList.contains('dark'));
+};
 document.getElementById('hisClose').onclick = closeHistory;
 document.getElementById('bkSaveBtn').onclick = doBackupSave;
 document.getElementById('bkShareBtn').onclick = doBackupShare;

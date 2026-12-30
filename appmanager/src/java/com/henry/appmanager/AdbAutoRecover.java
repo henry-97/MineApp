@@ -581,6 +581,15 @@ final class AdbAutoRecover {
         }
     }
 
+    static void startEvent(Context app,String source,String outcome){
+        String detail="edition="+app.getPackageName()+" elapsed="+android.os.SystemClock.elapsedRealtime();
+        Log.i("MineBoot",source+" "+outcome+" "+detail);
+        appendHistory(app,source,outcome,detail);
+    }
+    static boolean busyForBoot(){
+        return RUNNING.get()||AutoPair.busy();
+    }
+
     static String historyTail(Context ctx) {
         if (ctx == null) return "";
         try {
@@ -957,6 +966,7 @@ final class AdbAutoRecover {
     }
 
     private static void verified(Context app,String reason,String route,long started){
+        KeepAliveService.channelReady();
         long now=android.os.SystemClock.elapsedRealtime();
         String detail="route="+route+" package_query=ok elapsed="+now+" cost="+(now-started);
         Log.i(TAG,"verified "+app.getPackageName()+" "+reason+" "+detail);

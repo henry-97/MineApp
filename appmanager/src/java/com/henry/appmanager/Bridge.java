@@ -55,6 +55,10 @@ public class Bridge {
     public Bridge(AdbService service, WebView web) {
         this.service = service;
         this.web = web;
+        // risk_ok already exists on normal upgrades. Only a clean install starts a new baseline.
+        android.content.SharedPreferences sp=web.getContext().getSharedPreferences("app",0);
+        if(!sp.contains("initialScan450"))
+            sp.edit().putBoolean("initialScan450",!sp.getBoolean("risk_ok",false)).apply();
         // 登记给 KeepAliveService 做内存推送用（Activity 重建时会被新实例覆盖）
         LIVE_WEB = new java.lang.ref.WeakReference<WebView>(web);
         initChannelOnce();      // 仅首次安装时自动判定，之后尊重用户选择
@@ -140,6 +144,18 @@ public class Bridge {
                 });
             }
         });
+    }
+
+    // The web layer can open a screen, never submit shell input or read output.
+    @JavascriptInterface
+    public void terminal(final boolean english,final boolean dark){
+        web.post(new Runnable(){public void run(){
+            android.content.Context c=web.getContext();
+            if(!FOREGROUND||!web.hasWindowFocus()||!c.getSharedPreferences("app",0).getBoolean("risk_ok",false))return;
+            c.startActivity(new android.content.Intent(c,TerminalActivity.class)
+                .putExtra("en",english).putExtra("dark",dark)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        }});
     }
 
     private interface Task { String run() throws Exception; }
@@ -5470,26 +5486,22 @@ public class Bridge {
         });
     }
 
-    /** arg = "<zh|en>|<json pkg array>"：批量归档/限制前的防变砖红线检查 */
+    /** Read current local grades only. No descriptions, feedback or network lookup. */
     @JavascriptInterface
     public void safetycheck(final int id, final String arg) {
-        dispatchNet(id, new Task() {
+        dispatch(id, new Task() {
             @Override
-            public String run() {
-                String s = arg == null ? "" : arg;
-                int sep = s.indexOf('|');
-                boolean zh = sep < 0 || !"en".equals(s.substring(0, sep));
-                String jsonArr = sep >= 0 ? s.substring(sep + 1) : s;
-                java.util.List<String> pkgs = new java.util.ArrayList<String>();
-                try {
-                    org.json.JSONArray arr = new org.json.JSONArray(jsonArr);
-                    for (int i = 0; i < arr.length(); i++) {
-                        String p = arr.optString(i, "").trim();
-                        if (!p.isEmpty()) pkgs.add(p);
-                    }
-                } catch (Throwable ignored) { }
-                android.content.Context ctx = web == null ? null : web.getContext();
-                return PkgSafety.checkBatchJson(ctx, pkgs, zh);
+            public String run() throws Exception {
+                android.content.Context ctx=web.getContext();
+                PkgSafety.ensureLoaded(ctx);
+                JSONArray list=new JSONArray(arg);
+                JSONObject levels=new JSONObject();
+                for(int i=0;i<list.length();i++){
+                    String p=list.getString(i);
+                    String grade=PkgSafety.levelOf(ctx,p);
+                    if("u".equals(grade)||"e".equals(grade))levels.put(p,grade);
+                }
+                return new JSONObject().put("levels",levels).toString();
             }
         });
     }
@@ -6068,7 +6080,7 @@ public class Bridge {
 
     private void batch(final int id, final String pkgs, final String action) {
         Task op=new Task() {
-            @Override public String run() { return service.batch(pkgs,action); }
+            @Override public String run() { return service.batch(pkgs,action,true); }
         };
         if("restrict".equals(action)||"unrestrict".equals(action)) dispatchDiag(id,op);
         else dispatch(id,op);
