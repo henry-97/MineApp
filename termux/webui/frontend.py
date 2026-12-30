@@ -2174,19 +2174,30 @@ var showTip = localStorage.getItem('showTip') !== '0';
 /* 只有装进 APK 才有 Java 桥；Termux 版没有，图标选择器就不显示 */
 var HAS_BRIDGE = (typeof Bridge !== 'undefined');
 
-var lastFrozen = 0, lastRestricted = 0;
+var managedRows={archived:[],restricted:[],other:[]};
+// A package has one visible group. Its underlying flags remain independent.
+function managedGroup(a){
+  if(!a||a.unverified)return '';
+  return a.frozen?'archived':a.restricted?'restricted':'';
+}
 function recountManaged(){
-  lastFrozen=lastRestricted=0;
+  var next={archived:[],restricted:[],other:[]},seen=new Set();
   apps.forEach(function(a){
-    if(a.frozen)lastFrozen++;
-    else if(a.restricted)lastRestricted++;
+    if(!a||!a.pkg||seen.has(a.pkg))return;
+    seen.add(a.pkg);
+    next[managedGroup(a)||'other'].push(a);
   });
+  managedRows=next;
   updateStat();
+  updateBkCount();
+}
+function managedCounts(){
+  return {a:managedRows.archived.length,r:managedRows.restricted.length};
 }
 function updateStat(){
   var el = document.getElementById('stat');
   if (!el) return;
-  el.textContent = !adbOk ? T('adbOff') : T2('statArch', {a: lastFrozen, r: lastRestricted});
+  el.textContent = !adbOk ? T('adbOff') : T2('statArch', managedCounts());
 }
 
 /* 语言选择 → 实际用哪套名称：auto 跟随系统语言 */
@@ -2822,32 +2833,23 @@ function renderBkStat(kind, title, meta){
 }
 
 function collectBackupLists(){
-  var archived = [], restricted = [], observed = [], labels = Object.create(null);
-  var seen=new Set();
-  for (var i = 0; i < apps.length; i++){
-    var a = apps[i];
-    if (!a || !a.pkg || a.unverified || seen.has(a.pkg)) continue;
-    if(a.pkg==='com.henry.appmanager'||a.pkg==='com.henry.appmanager.multi'||!/^[A-Za-z0-9._]{2,160}$/.test(a.pkg))continue;
-    seen.add(a.pkg);
-    if (a.frozen){
-      archived.push(a.pkg);
-      if (a.label) labels[a.pkg] = a.label;
-    }
-    // Match the Home snapshot. A journal identifies ownership, not current state.
-    if (a.restricted){
-      restricted.push(a.pkg);
-      if(HAS_BRIDGE&&(!a.managed||a.policy!=='limited'))observed.push(a.pkg);
-      if (a.label) labels[a.pkg] = a.label;
-    }
-  }
-  return {archived: archived, restricted: restricted, observed_restricted: observed, labels: labels};
+  var out={archived:[],restricted:[],archived_restricted:[],observed_restricted:[],labels:Object.create(null)};
+  ['archived','restricted'].forEach(function(group){
+    managedRows[group].forEach(function(a){
+      out[group].push(a.pkg);
+      if(a.label)out.labels[a.pkg]=a.label;
+      if(!a.restricted)return;
+      if(group==='archived')out.archived_restricted.push(a.pkg);
+      if(HAS_BRIDGE&&(!a.managed||a.policy!=='limited'))out.observed_restricted.push(a.pkg);
+    });
+  });
+  return out;
 }
 
 function updateBkCount(){
   var el = document.getElementById('bkCount');
   if (!el) return;
-  var cur = collectBackupLists();
-  el.textContent = T2('bkCountFmt', {a: cur.archived.length, r: cur.restricted.length});
+  el.textContent = T2('bkCountFmt', managedCounts());
 }
 
 function applyBkDirState(d){
@@ -3031,6 +3033,14 @@ window.__onBackupPicked = function(d){
     if(observed.has(p2)){extra.push(p2);continue;}
     toRestrict.push(p2);
   }
+  // Restore a secondary restriction only with its eligible archive target.
+  var also=new Set(d.archived_restricted||[]), paired=0;
+  toFreeze.forEach(function(pkg){
+    var row=appByPkg[pkg];
+    if(!also.has(pkg)||row.restricted||row.managed||row.restrictionGuard)return;
+    (observed.has(pkg)?extra:toRestrict).push(pkg);
+    paired++;
+  });
 
   if (!toFreeze.length && !toRestrict.length && !extra.length){
     var noMsg = protectedCount?policyText('已跳过 '+protectedCount+' 个受保护、已归档或已有记录的应用','Skipped '+protectedCount+' protected, archived or previously managed apps'):T('bkNothingToDo');
@@ -3048,10 +3058,11 @@ window.__onBackupPicked = function(d){
     f: escHtml(d.file || 'backup.json'),
     meta: escHtml(metaStr),
     ta: inA.length, na: toFreeze.length, ea: ea, ma: ma,
-    tr: inR.length, nr: toRestrict.length, er: er, mr: mr,
+    tr: inR.length, nr: toRestrict.length+extra.length-paired, er: er, mr: mr,
     warn: escHtml(warnStr)
   });
 
+  if(paired)bodyText+=policyText('\n其中 '+paired+' 个待归档应用还有限制记录。','\n'+paired+' archive targets also have restrictions.');
   if(protectedCount)bodyText+=policyText('\n• 受保护、已归档或已有记录，跳过 '+protectedCount+' 个','\n• Protected, archived or managed, skipped '+protectedCount);
   var actions=[];
   if(extra.length){
@@ -4479,9 +4490,9 @@ function checkedBatch(d,pkgs,policy,undo){
   }));
 }
 function stateTag(a){
-  if(a.unverified)return '';
-  if(a.frozen)return '<span class="tag f">'+T('tagArchived')+'</span>';
-  return a.restricted?'<span class="tag w" role="button" data-policy="'+escHtml(a.pkg)+'">'+T('tagRestricted')+'</span>':'';
+  var group=managedGroup(a);
+  if(group==='archived')return '<span class="tag f">'+T('tagArchived')+'</span>';
+  return group?'<span class="tag w" role="button" data-policy="'+escHtml(a.pkg)+'">'+T('tagRestricted')+'</span>':'';
 }
 
 /* 选中态：定位按钮自动变为「分享 APK」按钮（任意应用均可提取分享）；未选中态维持原有桌面定位按钮 */
@@ -4679,25 +4690,11 @@ function appendMore(){
 function render(){
   var q = document.getElementById('q').value.trim().toLowerCase();
   var list = document.getElementById('list');
-  var filtered = apps.filter(function(a){
-    return !q || a.pkg.toLowerCase().indexOf(q) >= 0 || a.label.toLowerCase().indexOf(q) >= 0;
-  });
   if (sortMode === 'default' && !q){
     // 默认排序下将「已归档」与「已限制」分别折叠；展开/折叠状态持久记住，刷新列表不重置
-    var gF = [], gR = [], gN = [];
-    var selF = 0, selR = 0;
-    for (var i = 0; i < filtered.length; i++){
-      var a = filtered[i];
-      if(a.frozen){
-        gF.push(a);
-        if (keep.has(a.pkg)) selF++;
-      } else if (a.restricted){
-        gR.push(a);
-        if (keep.has(a.pkg)) selR++;
-      } else {
-        gN.push(a);
-      }
-    }
+    var gF=managedRows.archived,gR=managedRows.restricted,gN=managedRows.other;
+    function selected(n,a){return n+(keep.has(a.pkg)?1:0);}
+    var selF=gF.reduce(selected,0),selR=gR.reduce(selected,0);
     shownList = [];
     if (gF.length){
       shownList.push({_grp: 'frozen', count: gF.length, sel: selF, open: !!grpOpen.frozen});
@@ -4713,7 +4710,9 @@ function render(){
     }
     for (var n = 0; n < gN.length; n++) shownList.push(gN[n]);
   } else {
-    shownList = filtered;
+    shownList = apps.filter(function(a){
+      return !q || a.pkg.toLowerCase().indexOf(q)>=0 || a.label.toLowerCase().indexOf(q)>=0;
+    });
     applySort(shownList, sortMode);
   }
 
@@ -5566,7 +5565,7 @@ function applyData(d){
   // 历史面板可能比列表先打开（冷启动直接点开），那时 apps 还是空的，
   // 名字只能回落到包名。列表一到就补渲染一次，避免「历史里全是包名」的错觉。
   var his = document.getElementById('history');
-  if (his && his.classList.contains('show')){ renderHistory(hisCache); updateBkCount(); }
+  if (his && his.classList.contains('show'))renderHistory(hisCache);
   idxReady = !!(apps.length && apps[0].idx_ready && d.idx_at>0);
   idxPartial = !!(d && d.idx_partial);
   adbPort = (d && d.adb_tcp_port) || 5555;
@@ -5613,9 +5612,7 @@ function applyData(d){
   // 第一次拿到数据说明 ADB 通了，这时才做保活初始化（加白名单要执行 shell）
   if (!d.cached&&!keepInited){keepInited=true;keepAliveInit();}
   // 右上角固定显示归档/限制数量（内存总量已在底部汇总里）
-  lastFrozen = d.frozen || 0;
-  lastRestricted = d.restricted_count || 0;
-  updateStat();
+  recountManaged();
   render();
   // /api/usage 会执行数秒的 dumpsys；只有「闲置」排序需要它，普通刷新不再强制重查。
   // 切到闲置排序时由排序按钮按需触发，60 秒内的新数据直接复用。
@@ -5722,7 +5719,6 @@ window.__packagesChanged=function(rows){
     if(dirty){
       recountManaged();
       render();
-      if(document.getElementById('history').classList.contains('show'))updateBkCount();
       try{localStorage.removeItem(CACHE_KEY);}catch(e){}
     }
     return;
@@ -6027,7 +6023,7 @@ document.getElementById('list').addEventListener('click', function(e){
   var pkg = kx.getAttribute('data-kill');
   // 两段式反馈：
   //   ① 立刻把「N 进程 ›」标注摘掉（后台已经 force-stop，不必等列表刷新）
-  //   ② 0.8 秒后整行滑出列表 —— 留这一下让用户看清是哪一行被处理了
+  //   ② 只刷新该行的运行信息。结束进程不能从应用清单中移除已安装的包。
   // 下次刷新时后端如实返回（该应用没进程了就不会再带 procs 字段）。
   var li = kx.closest('li');
   if (li){
@@ -6041,15 +6037,11 @@ document.getElementById('list').addEventListener('click', function(e){
     var nx = li.nextElementSibling;
     if (nx && nx.classList.contains('proc-wrap')) nx.parentNode.removeChild(nx);
   }
-  for (var i = 0; i < apps.length; i++){
-    if (apps[i].pkg === pkg){ apps[i].procs = 0; break; }
+  var row=apps.find(function(a){return a.pkg===pkg;});
+  if(row){
+    row.procs=row.pss=0;
+    if(li)li.outerHTML=rowHtml(row);
   }
-  setTimeout(function(){
-    if (li && li.parentNode) li.parentNode.removeChild(li);
-    for (var j = 0; j < apps.length; j++){
-      if (apps[j].pkg === pkg){ apps.splice(j, 1); break; }
-    }
-  }, 800);
   fetch('/api/kill', {method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({pkg: pkg, pss: -1})}).catch(function(){});
 });
@@ -6564,9 +6556,9 @@ function run(url,pkgs,defaults){
         }
       });
       finish();
-      render();recountManaged();toast(T('updDone'));
+      recountManaged();render();toast(T('updDone'));
       if(policy&&HAS_BRIDGE&&!failed.size&&!loadBusy&&!statsBusy){
-        saveCache({apps:apps,frozen:lastFrozen,restricted_count:lastRestricted,idx_at:idxAt,idx_partial:idxPartial});
+        saveCache({apps:apps,frozen:managedRows.archived.length,restricted_count:managedRows.restricted.length,idx_at:idxAt,idx_partial:idxPartial});
       }else load(true,true);
     }).catch(function(){
       if(busy)finish();

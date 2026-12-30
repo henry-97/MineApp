@@ -5801,11 +5801,7 @@ public class Bridge {
                     android.content.Context ctx = web == null ? null : web.getContext();
                     if (ctx == null) return "{\"ok\":false,\"err\":\"no_context\"}";
                     JSONObject j = new JSONObject(arg == null ? "{}" : arg);
-                    JSONObject saved = BackupStore.saveBackup(
-                            ctx,
-                            j.optJSONArray("archived"),
-                            j.optJSONArray("restricted"),
-                            j.optJSONObject("labels"),j.optJSONArray("observed_restricted"));
+                    JSONObject saved = BackupStore.saveBackup(ctx,j);
                     if(saved.optBoolean("ok"))AdbService.opDiag("backup archived="+saved.optInt("archived_count")
                             +" restricted="+saved.optInt("restricted_count"));
                     return saved.toString();
@@ -5828,11 +5824,7 @@ public class Bridge {
                     if (ctx == null) return "{\"ok\":false,\"err\":\"no_context\"}";
                     JSONObject j = new JSONObject(arg == null ? "{}" : arg);
                     boolean zh = !"en".equals(j.optString("lang", "zh"));
-                    JSONObject doc = BackupStore.buildBackupPayload(
-                            ctx,
-                            j.optJSONArray("archived"),
-                            j.optJSONArray("restricted"),
-                            j.optJSONObject("labels"),j.optJSONArray("observed_restricted"));
+                    JSONObject doc = BackupStore.buildBackupPayload(j);
                     byte[] bytes = (doc.toString(2) + "\n").getBytes("UTF-8");
                     return LogShareProvider.shareBackupJson(
                             ctx, bytes, BackupStore.defaultFileName(), zh);

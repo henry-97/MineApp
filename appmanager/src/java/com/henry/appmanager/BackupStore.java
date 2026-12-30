@@ -132,17 +132,25 @@ final class BackupStore {
         return (seg == null || seg.isEmpty()) ? DEFAULT_DIR_LABEL : seg;
     }
 
-    private static JSONArray observedSubset(Set<String> restricted, JSONArray input) {
-        Set<String> observed=sanitizePkgSet(input);
-        JSONArray out=new JSONArray();
-        for(String pkg:restricted)if(observed.contains(pkg))out.put(pkg);
-        return out;
+    // Normalize once at the file boundary. Older v2 files may list the same
+    // package in both arrays. Preserve that fact without counting it twice.
+    static void putLists(JSONObject out,JSONObject input)throws Exception{
+        JSONArray raw=input.optJSONArray("archived");
+        Set<String> archived=sanitizePkgSet(raw==null?input.optJSONArray("frozen"):raw);
+        Set<String> restricted=sanitizePkgSet(input.optJSONArray("restricted"));
+        Set<String> both=sanitizePkgSet(input.optJSONArray("archived_restricted"));
+        both.retainAll(archived);
+        for(String p:archived)if(restricted.remove(p))both.add(p);
+        Set<String> observed=sanitizePkgSet(input.optJSONArray("observed_restricted"));
+        JSONArray seen=new JSONArray();
+        for(String p:observed)if(restricted.contains(p)||both.contains(p))seen.put(p);
+        out.put("archived",new JSONArray(archived));
+        out.put("restricted",new JSONArray(restricted));
+        if(!both.isEmpty())out.put("archived_restricted",new JSONArray(both));
+        out.put("observed_restricted",seen);
     }
 
-    static JSONObject buildBackupPayload(Context ctx, JSONArray archivedIn,
-                                         JSONArray restrictedIn, JSONObject labelsIn, JSONArray observedIn) throws Exception {
-        Set<String> archived = sanitizePkgSet(archivedIn);
-        Set<String> restricted = sanitizePkgSet(restrictedIn);
+    static JSONObject buildBackupPayload(JSONObject input) throws Exception {
         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
 
         JSONObject doc = new JSONObject();
@@ -152,23 +160,16 @@ final class BackupStore {
         doc.put("exported_at", now);
         doc.put("device", (Build.MANUFACTURER + " " + Build.MODEL).trim());
 
-        JSONArray aArr = new JSONArray();
-        for (String p : archived) aArr.put(p);
-        JSONArray rArr = new JSONArray();
-        for (String p : restricted) rArr.put(p);
-        doc.put("archived", aArr);
-        doc.put("restricted", rArr);
-        doc.put("observed_restricted", observedSubset(restricted,observedIn));
-
+        putLists(doc,input);
+        JSONObject labelsIn=input.optJSONObject("labels");
         if (labelsIn != null && labelsIn.length() > 0) {
             JSONObject cleanLabels = new JSONObject();
-            for (String p : archived) {
-                String lb = labelsIn.optString(p, "");
-                if (!lb.isEmpty()) cleanLabels.put(p, lb);
-            }
-            for (String p : restricted) {
-                String lb = labelsIn.optString(p, "");
-                if (!lb.isEmpty()) cleanLabels.put(p, lb);
+            for (String key : new String[]{"archived","restricted"}) {
+                JSONArray rows=doc.getJSONArray(key);
+                for(int i=0;i<rows.length();i++){
+                    String p=rows.getString(i),lb=labelsIn.optString(p,"");
+                    if(!lb.isEmpty())cleanLabels.put(p,lb);
+                }
             }
             if (cleanLabels.length() > 0) doc.put("labels", cleanLabels);
         }
@@ -181,11 +182,10 @@ final class BackupStore {
     }
 
     /** 保存备份 JSON 到默认下载目录（Download/MineApp）或用户自定义 SAF 目录，并同步写入缓存供分享。 */
-    static JSONObject saveBackup(Context ctx, JSONArray archivedIn,
-                                 JSONArray restrictedIn, JSONObject labelsIn, JSONArray observedIn) {
+    static JSONObject saveBackup(Context ctx, JSONObject input) {
         JSONObject out = new JSONObject();
         try {
-            JSONObject doc = buildBackupPayload(ctx, archivedIn, restrictedIn, labelsIn,observedIn);
+            JSONObject doc = buildBackupPayload(input);
             int aCnt = doc.getJSONArray("archived").length();
             int rCnt = doc.getJSONArray("restricted").length();
             byte[] bytes = (doc.toString(2) + "\n").getBytes("UTF-8");
@@ -368,25 +368,16 @@ final class BackupStore {
             JSONArray rawR = doc.optJSONArray("restricted");
             JSONArray observed=doc.optJSONArray("observed_restricted");
             if ((hasA&&rawA==null)||(hasR&&rawR==null)||
+                    (doc.has("archived_restricted")&&doc.optJSONArray("archived_restricted")==null)||
                     (doc.optInt("v",1)>=2&&observed==null)){
                 return out.put("ok",false).put("err","bad_format").put("file",displayName);
             }
-            Set<String> archived = sanitizePkgSet(rawA);
-            Set<String> restricted = sanitizePkgSet(rawR);
-
-            JSONArray aArr = new JSONArray();
-            for (String p : archived) aArr.put(p);
-            JSONArray rArr = new JSONArray();
-            for (String p : restricted) rArr.put(p);
-
+            putLists(out,doc);
             out.put("ok", true);
             out.put("file", displayName);
             out.put("exported_at", doc.optString("exported_at", ""));
             out.put("device", doc.optString("device", ""));
             out.put("app_version", doc.optString("app_version", ""));
-            out.put("archived", aArr);
-            out.put("restricted", rArr);
-            out.put("observed_restricted",observedSubset(restricted,observed));
             return out;
         } catch (Throwable e) {
             try {
