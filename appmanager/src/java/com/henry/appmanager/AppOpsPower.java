@@ -38,7 +38,7 @@ public final class AppOpsPower {
 
     private static final class OpDef {
         final String op;
-        final String group; // "bg" (可开关) | "priv" (只读审计)
+        final String group; // "bg" background | "priv" individual privacy controls
         final boolean toggle;
 
         OpDef(String op, String group, boolean toggle) {
@@ -54,12 +54,13 @@ public final class AppOpsPower {
         new OpDef("WAKE_LOCK", "bg", true),
         new OpDef("START_FOREGROUND", "bg", true),
         new OpDef("SCHEDULE_EXACT_ALARM", "bg", true),
-        new OpDef("COARSE_LOCATION", "priv", false),
-        new OpDef("FINE_LOCATION", "priv", false),
-        new OpDef("READ_CLIPBOARD", "priv", false),
-        new OpDef("CAMERA", "priv", false),
-        new OpDef("RECORD_AUDIO", "priv", false),
-        new OpDef("SYSTEM_ALERT_WINDOW", "priv", false),
+        new OpDef("COARSE_LOCATION", "priv", true),
+        new OpDef("FINE_LOCATION", "priv", true),
+        new OpDef("READ_CLIPBOARD", "priv", true),
+        new OpDef("CAMERA", "priv", true),
+        new OpDef("RECORD_AUDIO", "priv", true),
+        new OpDef("SYSTEM_ALERT_WINDOW", "priv", true),
+        new OpDef(RestrictionPolicy.SENSOR, "priv", true),
     };
 
     private static final Set<String> TOGGLEABLE_OPS = new HashSet<String>();
@@ -673,6 +674,7 @@ public final class AppOpsPower {
             }
             String raw = svc.policyRead("cmd appops get --user 0 "+pkg);
             JSONObject audit=svc.policy().inspect(pkg);
+            JSONObject privacy=svc.policy().privacy(pkg);
             o.put("policy",audit);
             Map<String, OpState> parsed = parseAppOpsOutput(raw);
             PkgSafety.ensureLoaded(ctx);
@@ -683,8 +685,13 @@ public final class AppOpsPower {
                 JSONObject item = new JSONObject();
                 item.put("op", def.op);
                 item.put("group", def.group);
-                item.put("toggle", def.toggle);
-                item.put("mode",def.toggle?audit.optString(def.op,"?"):st==null?"default":st.mode);
+                boolean bg="bg".equals(def.group);
+                JSONObject access=privacy.optJSONObject(def.op);
+                if(RestrictionPolicy.SENSOR.equals(def.op)&&access==null)continue;
+                item.put("toggle",bg?def.toggle:access!=null&&access.optBoolean("toggle"));
+                if(access!=null&&access.optBoolean("tri"))
+                    item.put("tri",true).put("canAllow",access.optBoolean("canAllow"));
+                item.put("mode",bg?audit.optString(def.op,"?"):access!=null?access.optString("mode","?"):st==null?"?":st.mode);
                 item.put("access", st == null ? "" : st.accessAgo);
                 item.put("reject", st == null ? "" : st.rejectAgo);
                 item.put("dur", st == null ? "" : st.duration);
@@ -703,8 +710,8 @@ public final class AppOpsPower {
         return o.toString();
     }
 
-    /** 切换白名单内单项后台权限（allow / ignore）并回读确认。 */
-    public static String setAppOp(AdbService svc, String pkg, String op, boolean allow) {
+    /** Change one supported operation and verify its effective mode. */
+    public static String setAppOp(AdbService svc, String pkg, String op, String choice) {
         JSONObject o = new JSONObject();
         try {
             if (pkg == null || !SAFE_PKG.matcher(pkg).matches()
@@ -713,7 +720,7 @@ public final class AppOpsPower {
                 o.put("msg", "invalid_op");
                 return o.toString();
             }
-            o=svc.policy().single(pkg,op,allow);
+            o=svc.policy().individual(pkg,op,choice);
             o.put("pkg",pkg).put("op",op);
         } catch (Throwable t) {
             try {

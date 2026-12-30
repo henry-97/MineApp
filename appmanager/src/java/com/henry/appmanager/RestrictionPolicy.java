@@ -97,7 +97,7 @@ final class RestrictionPolicy {
     }
     String identity(String p)throws Exception{return identity(p,false);}
     // ROM visibility filters can omit the target from getPackagesForUid().
-    // Recheck only the affected UID via the authorized channel. Never write UID modes.
+    // Recheck only the affected UID via the authorized channel. Background limits stay package-only.
     private String[] peers(PackageManager pm,int uid,String p,boolean fallback)throws Exception{
         String[] names=pm.getPackagesForUid(uid);
         if(!fallback||uid<0||uid>=100000||(names!=null&&Arrays.asList(names).contains(p)))return names;
@@ -623,6 +623,118 @@ final class RestrictionPolicy {
             AdbService.opDiag("policy undo="+undo+" pkg="+p+" result="+res.optString("state")+" ms="+(SystemClock.elapsedRealtime()-start)
                     +(res.has("reason")?" reason="+res.optString("reason"):""));
             return res;
+        }
+    }
+    // Individual privacy controls are independent of background limits and repair.
+    // Only a sole owner may change a UID-scoped permission. Never grant permissions.
+    static final String SENSOR="SENSOR_ACCESS";
+    private static final List<String> PRIVATE_OPS=Arrays.asList("COARSE_LOCATION","FINE_LOCATION",
+            "READ_CLIPBOARD","CAMERA","RECORD_AUDIO","SYSTEM_ALERT_WINDOW",SENSOR);
+    private String privateId(String p)throws Exception{
+        String id=identity(p);
+        if(!packageCandidate(p)||ctx.getPackageManager().getPackageInfo(p,0).sharedUserId!=null)
+            throw new IdentityError("sharedUid");
+        return id;
+    }
+    private String sensorKey(){
+        int boot=android.provider.Settings.Global.getInt(ctx.getContentResolver(),"boot_count",-1);
+        return boot<0?"":"boot"+boot;
+    }
+    private String privacyRead(String p,List<String> ops)throws Exception{
+        StringBuilder s=new StringBuilder();
+        for(String op:ops){
+            // SensorService returns the output byte count as the shell exit status.
+            append(s,op,SENSOR.equals(op)?"(cmd sensorservice get-uid-state "+p+" --user 0; :)":
+                "cmd appops get --user 0 "+p+" "+op);
+        }
+        return read(s);
+    }
+    private static String privateKey(String p,String op){return "privacy."+op+"."+p;}
+    private static class Access {
+        String mode=UNKNOWN,prior="";
+        boolean uid,editable,tri,canAllow;
+    }
+    private Access access(String p,String id,String op,String raw){
+        Access a=new Access();
+        String text=field(raw,op);
+        if(text==null)return a;
+        String saved=db.getString(privateKey(p,op),"");
+        if(SENSOR.equals(op)){
+            if(!"idle".equals(text)&&!"active".equals(text))return a;
+            String boot=sensorKey();
+            if(boot.isEmpty())return a;
+            // Natural idle is not an override. Only attribute it to a verified command this boot.
+            a.mode="idle".equals(text)&&saved.equals(id+"|"+boot)?"ignore":"default";
+            a.editable=true;
+            a.prior=boot;
+            return a;
+        }
+        Reading r=parse(text,op);
+        a.uid=!r.uid.isEmpty();
+        a.mode=a.uid?r.uid:r.value();
+        if(!known(a.mode)||a.uid&&(!r.pkg.isEmpty()&&blocked(r.pkg)||Build.VERSION.SDK_INT<29))return a;
+        String prefix=id+"|"+(a.uid?"u":"p")+"|";
+        if(blocked(a.mode)&&(!"ignore".equals(a.mode)||!saved.startsWith(prefix)))return a;
+        a.prior=saved.startsWith(prefix)?saved.substring(prefix.length()):a.mode;
+        boolean overlay="SYSTEM_ALERT_WINDOW".equals(op),clip="READ_CLIPBOARD".equals(op);
+        if(!overlay&&!clip){
+            String perm=op.endsWith("_LOCATION")?"ACCESS_"+op:op;
+            if(ctx.getPackageManager().checkPermission("android.permission."+perm,p)!=PackageManager.PERMISSION_GRANTED)return a;
+        }
+        a.editable=a.prior.matches("allow|foreground|default");
+        a.tri=a.editable&&!overlay&&Build.VERSION.SDK_INT>=29;
+        // A foreground-only runtime grant must never be broadened by a restore.
+        a.canAllow=!"foreground".equals(a.prior)&&(!op.endsWith("_LOCATION")||
+            Build.VERSION.SDK_INT<29||ctx.getPackageManager().checkPermission("android.permission.ACCESS_BACKGROUND_LOCATION",p)==PackageManager.PERMISSION_GRANTED);
+        return a;
+    }
+    JSONObject privacy(String p){
+        JSONObject out=new JSONObject();
+        synchronized(WRITER){
+            try{
+                String id=privateId(p);
+                String raw=privacyRead(p,PRIVATE_OPS);
+                for(String op:PRIVATE_OPS){
+                    Access a=access(p,id,op,raw);
+                    if(known(a.mode))out.put(op,new JSONObject().put("mode",a.mode).put("toggle",a.editable)
+                        .put("tri",a.tri).put("canAllow",a.canAllow));
+                }
+            }catch(Exception e){AdbService.opDiag("privacy read "+e.getClass().getSimpleName());}
+        }
+        return out;
+    }
+    private JSONObject setPrivate(String p,String op,String choice)throws Exception{
+        String id=privateId(p),key=privateKey(p,op);
+        List<String> one=Collections.singletonList(op);
+        Access a=access(p,id,op,privacyRead(p,one));
+        boolean sensor=SENSOR.equals(op);
+        boolean allow="1".equals(choice),fg="2".equals(choice);
+        if(!a.editable||fg&&!a.tri||allow&&a.tri&&!a.canAllow)return result("changed",false);
+        String wanted=allow?a.prior:fg?"foreground":"ignore";
+        boolean restoring=allow||wanted.equals(a.prior);
+        String prior=id+"|"+(sensor?"":a.uid?"u|":"p|")+a.prior;
+        if(!id.equals(privateId(p)))return result("conflict",false);
+        if(!restoring&&!db.edit().putString(key,prior).commit())return result("pending",false);
+        String command=sensor?"cmd sensorservice "+(allow?"reset-uid-state "+p:"set-uid-state "+p+" idle")+" --user 0":
+            "cmd appops set --user 0 "+(a.uid?"--uid ":"")+p+" "+op+" "+wanted;
+        StringBuilder s=new StringBuilder();
+        append(s,op,command);
+        String reply=svc.shWrite(s.append("echo @END").toString(),8000);
+        boolean receipt=reply!=null&&field(reply.replace("\r","")+"\n",op)!=null;
+        String raw=privacyRead(p,one);
+        Access after=access(p,id,op,raw);
+        boolean ok=receipt&&id.equals(privateId(p))&&(sensor?
+            (allow?known(after.mode):"idle".equals(field(raw,op))):
+            a.uid==after.uid&&wanted.equals(after.mode));
+        if(ok&&restoring||!ok&&!restoring&&(after.mode.equals(a.prior)||sensor&&!receipt))db.edit().remove(key).apply();
+        AdbService.opDiag("privacy pkg="+p+" op="+op+" mode="+wanted+" verified="+ok);
+        return result(ok?"verified":"pending",ok).put("mode",sensor&&allow&&ok?"default":after.mode);
+    }
+    JSONObject individual(String p,String op,String choice)throws Exception{
+        if(!"0".equals(choice)&&!"1".equals(choice)&&!"2".equals(choice))return result("unknown",false);
+        synchronized(WRITER){
+            if(PRIVATE_OPS.contains(op))return setPrivate(p,op,choice);
+            return "2".equals(choice)?result("unknown",false):single(p,op,"1".equals(choice));
         }
     }
     JSONObject single(String p,String op,boolean allow)throws Exception{

@@ -116,7 +116,8 @@ header{position:relative;flex:none;z-index:10;background:var(--bg);padding:calc(
 border-bottom:0.5px solid var(--line)}
 .hd{display:flex;align-items:center;gap:8px;margin-bottom:3px}
 h1{font-size:19px;font-weight:600;margin:0;letter-spacing:-.01em}
-#stat{font-size:11.5px;color:var(--ink3);white-space:nowrap}
+#stat,#battery,#btnTune{font-size:10.5px;color:var(--ink3)}
+#stat{white-space:nowrap}
 .subline{display:flex;align-items:baseline;gap:10px;margin:0 0 9px}
 .banner{display:flex;flex-direction:column;gap:3px;margin:0 0 10px;padding:9px 12px;
 border-radius:10px;background:var(--redbg);border:0.5px solid #eec2c2;line-height:1.4}
@@ -169,7 +170,7 @@ background:var(--card);color:var(--ink);cursor:pointer}
 background:var(--card);border:0.5px solid var(--line);color:var(--ink2);
 font-size:17px;line-height:1;display:flex;align-items:center;justify-content:center;margin-left:auto}
 .refresh:active{background:var(--bg)}
-.sw-text{font-size:11.5px;color:var(--ink3);flex:none}
+.sw-text{flex:none}
 .sw-group{display:flex;align-items:center;gap:5px;margin-left:10px;flex:none}
 #perfSwitch .slider::after{content:"";position:absolute;top:-11px;bottom:-11px;left:-2px;right:-2px;cursor:pointer}
 .switch input:disabled + .slider{opacity:.55}
@@ -544,6 +545,13 @@ border-radius:11px;background:var(--bg);border:0.5px solid var(--line);margin:8p
 .op-l{flex:1;min-width:0}
 .op-nm{font-size:14px;color:var(--ink);font-weight:500}
 .op-tm{font-size:11.5px;color:var(--ink3);margin-top:2px}
+.op-modes{display:flex;flex:none;align-items:center;gap:2px;background:var(--bg);padding:2px;border-radius:9px}
+.op-modes button.seg{flex:none;position:relative;font-size:12px;min-width:43px;padding:0 7px;min-height:26px;white-space:nowrap;border:0;border-radius:7px}
+.op-modes button.seg:not(.on){background:transparent}
+.op-modes button.seg:after{content:"";position:absolute;inset:-6px 0}
+.op-modes button:disabled{opacity:.4}
+.op-row.has-modes{gap:5px}
+@media(max-width:350px){.op-modes button.seg{min-width:39px;font-size:11.5px;padding:0 5px}}
 .op-badge{flex:none;font-size:11px;padding:2px 8px;border-radius:10px;background:var(--bg);color:var(--ink3)}
 .op-badge.allow{background:var(--greenbg);color:#0f6e56}
 .op-badge.deny{background:var(--redbg);color:var(--red)}
@@ -560,7 +568,7 @@ display:flex;flex-direction:column}
 #info .i-mem{margin-left:auto;flex:none;color:var(--ink3);text-align:right}
 #info .i-mem b{color:var(--ink2)}
 #restrictionNote{font-size:13px;line-height:1.45;color:var(--ink2);margin-top:5px}
-#battery{flex:1;font-size:11.5px;color:var(--ink3);line-height:1.4}
+#battery{flex:1;line-height:1.4}
 .btns{display:flex;gap:8px;margin-top:10px;max-height:60px;opacity:1;
 transform:translateY(0);overflow:hidden;
 transition:max-height .24s cubic-bezier(.22,.8,.28,1),opacity .2s ease,transform .24s cubic-bezier(.22,.8,.28,1),margin-top .24s cubic-bezier(.22,.8,.28,1)}
@@ -1520,8 +1528,10 @@ var I18N = {
     opsTitle: '后台权限与行为',
     opsLoading: '正在读取系统 AppOps 记录…',
     opsSecBg: '后台运行与唤醒（可按需开关）',
-    opsSecPriv: '敏感权限近期记录（系统原生只读审计）',
-    opsNote: '数据直接读自 Android 原生 AppOps，仅在点开时查一次，零后台监听。',
+    opsSecPriv: '敏感权限',
+    opsNote: '仅调整已有授权范围内的访问。灰色选项受系统限制。',
+    op_SENSOR_ACCESS: '传感器（含摇一摇）',
+    sensorNote: '也影响自动旋转等，重启后失效',
     opsNever: '无近期记录',
     opsAccess: '最近调用 {t} 前',
     opsReject: '最近拦截 {t} 前',
@@ -1942,8 +1952,10 @@ var I18N = {
     opsTitle: 'Background Ops & Activity',
     opsLoading: 'Reading Android AppOps…',
     opsSecBg: 'Background & Wake Controls',
-    opsSecPriv: 'Recent Sensitive Access (Read-only Audit)',
-    opsNote: 'Read on demand from Android AppOps — zero background monitoring.',
+    opsSecPriv: 'Sensitive access',
+    opsNote: 'Android permissions still apply. Unavailable options are dimmed.',
+    op_SENSOR_ACCESS: 'Sensors (including shake)',
+    sensorNote: 'Also affects rotation. Resets on reboot.',
     opsNever: 'No recent activity',
     opsAccess: 'Used {t} ago',
     opsReject: 'Blocked {t} ago',
@@ -4513,7 +4525,7 @@ function rowHtml(a){
           + (on ? ' on' : '');
   var aotOn = aotDone.has(aotKey(a));
   var actBtn = rowActionBtnHtml(a, on);
-  return '<li class="' + cls + '" data-pkg="' + a.pkg + '">'
+  return '<li class="' + cls + '" data-pkg="' + a.pkg + '" data-icon-ver="' + (+a.ver||0) + '">'
        +  '<span class="chk">' + (on ? '✓' : '') + '</span>'
        +  '<div class="row-body">'
        +    '<div class="row-top">'
@@ -4545,10 +4557,11 @@ var shownList = [];
 var renderedCount = 0;
 var CHUNK = 40;
 
-// Only visible rows own an image. Serialize reads and discard stale callbacks after a redraw.
-var resetListPics=(function(){
+// One viewport plus two above and below. Rebuild the short queue on scroll,
+// never enqueue the entire list or wait for a fling to stop.
+(function(){
   var list=document.getElementById('list'),toggle=document.getElementById('listPics');
-  var cache=new Map(),visible=new Set(),generation=0,pending=false,timer=0;
+  var cache=new Map(),near=new Map(),pending=new Set(),queue=[],frame=0,generation=0;
   toggle.checked=localStorage.getItem('listPics')!=='0';
   function paint(row,data){
     row.classList.toggle('no-pic',!data);
@@ -4556,72 +4569,85 @@ var resetListPics=(function(){
     else row.style.removeProperty('--pic');
   }
   function pump(){
-    if(!toggle.checked||document.hidden)return;
-    var next;
-    visible.forEach(function(row){
-      if(!list.contains(row)){visible.delete(row);return;}
-      if(row.style.getPropertyValue('--pic')||row.classList.contains('no-pic'))return;
-      var pkg=row.getAttribute('data-pkg');
-      if(cache.has(pkg))paint(row,cache.get(pkg));
-      else if(!next)next=pkg;
-    });
-    if(!next||pending||timer)return;
-    pending=true;
-    var token=generation;
-    window.__listIcon(next).catch(function(){return '';}).then(function(data){
-      pending=false;
-      if(token===generation){
-        if(cache.size>=32)cache.delete(cache.keys().next().value);
-        if(typeof data==='string'&&data)cache.set(next,data);
-        else visible.forEach(function(row){if(row.getAttribute('data-pkg')===next)paint(row,'');});
-      }
+    if(frame||document.hidden||!toggle.checked)return;
+    while(queue.length&&pending.size<2)load(queue.shift());
+  }
+  function load(item){
+    var key=item.key,token=generation;
+    pending.add(key);
+    window.__listIcon(item.pkg).catch(function(){return '';}).then(function(data){
+      pending.delete(key);
+      var row=near.get(key);
+      if(token===generation&&row&&list.contains(row)&&!document.hidden){
+        if(typeof data==='string'&&data){
+          if(cache.size>=64)cache.delete(cache.keys().next().value);
+          cache.set(key,data);
+        }
+        paint(row,data);
+      }else if(row&&toggle.checked)schedule();
       pump();
     });
   }
-  function later(){
-    clearTimeout(timer);
-    timer=setTimeout(function(){timer=0;pump();},75);
+  function schedule(){
+    if(!frame&&toggle.checked&&window.__listIcon&&!document.hidden)frame=requestAnimationFrame(scan);
   }
-  var observer=window.IntersectionObserver&&new IntersectionObserver(function(items){
-    items.forEach(function(x){
-      var row=x.target;
-      if(x.intersectionRatio>0&&list.contains(row))visible.add(row);
-      else{visible.delete(row);row.style.removeProperty('--pic');}
+  function scan(){
+    frame=0;queue=[];
+    if(!toggle.checked||document.hidden)return;
+    var view=list.getBoundingClientRect(),pad=2*list.clientHeight;
+    if(!pad)return;
+    if(list.scrollHeight-list.scrollTop-list.clientHeight<pad+200)appendMore();
+    var rows=list.children,lo=0,hi=rows.length,now=new Map();
+    while(lo<hi){
+      var mid=(lo+hi)>>1;
+      if(rows[mid].getBoundingClientRect().bottom<=view.top-pad)lo=mid+1;
+      else hi=mid;
+    }
+    for(var i=lo;i<rows.length;i++){
+      var row=rows[i],rect=row.getBoundingClientRect();
+      if(rect.top>=view.bottom+pad)break;
+      var pkg=row.getAttribute('data-pkg');
+      if(!pkg)continue;
+      var key=pkg+'@'+row.getAttribute('data-icon-ver');
+      now.set(key,row);
+      if(row.style.getPropertyValue('--pic')||row.classList.contains('no-pic')||pending.has(key))continue;
+      var distance=Math.max(0,rect.top-view.bottom,view.top-rect.bottom);
+      queue.push({key:key,pkg:pkg,distance:distance});
+    }
+    near.forEach(function(row,key){if(now.get(key)!==row)row.style.removeProperty('--pic');});
+    near=now;
+    queue=queue.filter(function(item){
+      if(!cache.has(item.key))return true;
+      var data=cache.get(item.key);
+      cache.delete(item.key);cache.set(item.key,data);
+      paint(near.get(item.key),data);
+      return false;
     });
+    queue.sort(function(a,b){return a.distance-b.distance;});
     pump();
-  },{root:list});
-  function observe(row){
-    if(row.nodeType===1&&row.hasAttribute('data-pkg'))observer.observe(row);
   }
-  var changes=new MutationObserver(function(records){
-    records.forEach(function(m){
-      Array.prototype.forEach.call(m.removedNodes,function(row){
-        if(row.nodeType===1){observer.unobserve(row);visible.delete(row);}
-      });
-      Array.prototype.forEach.call(m.addedNodes,observe);
-    });
-  });
+  var changes=new MutationObserver(schedule);
+  var resize=window.ResizeObserver&&new ResizeObserver(schedule);
   function reset(){
-    generation++;cache.clear();visible.clear();
-    var on=!!(toggle.checked&&observer&&window.__listIcon);
+    generation++;queue=[];cache.clear();
+    near.forEach(function(row){row.style.removeProperty('--pic');row.classList.remove('no-pic');});
+    near.clear();
+    var on=!!(toggle.checked&&window.__listIcon);
     list.classList.toggle('pics',on);
     changes.disconnect();
-    if(observer)observer.disconnect();
-    Array.prototype.forEach.call(list.children,function(row){
-      row.style.removeProperty('--pic');row.classList.remove('no-pic');
-      if(on)observe(row);
-    });
-    list.removeEventListener('scroll',later);
+    if(resize)resize.disconnect();
+    list.removeEventListener('scroll',schedule);
     if(on){
       changes.observe(list,{childList:true});
-      list.addEventListener('scroll',later,{passive:true});
-      later();
+      if(resize)resize.observe(list);
+      list.addEventListener('scroll',schedule,{passive:true});
+      schedule();
     }
   }
   toggle.onchange=function(){localStorage.setItem('listPics',this.checked?'1':'0');reset();};
-  document.addEventListener('visibilitychange',pump);
+  window.addEventListener('resize',schedule);
+  document.addEventListener('visibilitychange',schedule);
   reset();
-  return reset;
 })();
 
 function grpHdrHtml(g){
@@ -4701,7 +4727,7 @@ function render(){
     // 先补铺到足够高，再把滚动位置还原
     var guard = 0;
     while (renderedCount < shownList.length
-           && list.scrollHeight < prevTop + list.clientHeight + 200 && guard++ < 100){
+           && list.scrollHeight < prevTop + list.clientHeight * 3 + 200 && guard++ < 100){
       appendMore();
     }
     list.scrollTop = prevTop;
@@ -4712,9 +4738,9 @@ function render(){
   if (aotBusy) aotTick();     // 重绘后把编译进度补回去
 }
 
-/* 快滚到底部时补下一批（留 800px 提前量，避免看到空白） */
+/* 开启图标时由预加载窗口提前补行，关闭图标时沿用原滚动阈值。 */
 document.getElementById('list').addEventListener('scroll', function(){
-  if (this.scrollTop + this.clientHeight > this.scrollHeight - 800) appendMore();
+  if (!this.classList.contains('pics') && this.scrollTop + this.clientHeight > this.scrollHeight - 800) appendMore();
 }, {passive:true});
 
 /* 上次打开时间：首次用到时拉一次，可强制刷新 */
@@ -4881,6 +4907,7 @@ function fmtOpTime(it){
 }
 
 function opModeText(m){
+  if(m==='?')return T('tUnknown');
   if (m === 'allow') return T('opsAllow');
   if (m === 'ignore' || m === 'deny' || m === 'errored') return T('opsDeny');
   if (m === 'foreground') return T('opsFg');
@@ -4931,46 +4958,83 @@ function openAppOps(pkg){
         var bCls = pv.mode === 'allow' ? ' allow'
                  : (pv.mode === 'ignore' || pv.mode === 'deny') ? ' deny'
                  : pv.mode === 'foreground' ? ' fg' : '';
-        h += '<div class="op-row">'
+        h += '<div class="op-row'+(pv.tri?' has-modes':'')+'">'
            +   '<div class="op-l"><div class="op-nm">' + escHtml(pLabel) + '</div>'
-           +     '<div class="op-tm">' + escHtml(fmtOpTime(pv)) + '</div></div>'
-           +   '<span class="op-badge' + bCls + '">' + escHtml(opModeText(pv.mode)) + '</span>'
-           + '</div>';
+           +     '<div class="op-tm">' + escHtml(pv.op==='SENSOR_ACCESS'?T('sensorNote'):fmtOpTime(pv)) + '</div></div>'
+           +   (pv.tri?'':pv.toggle?'<label class="switch"><input type="checkbox" data-private="1" data-op="'+escHtml(pv.op)+'"'
+             +(pv.mode==='ignore'?'':' checked')+'><span class="slider"></span></label>':
+             '<span class="op-badge' + bCls + '">' + escHtml(opModeText(pv.mode)) + '</span>');
+        if(pv.tri){
+          h+='<div class="op-modes" role="group" aria-label="'+escHtml(pLabel)+'" data-privacy="'+escHtml(pv.op)+'">';
+          var modes=['ignore','foreground','allow'],labels=[policyText('禁止','Block'),policyText('仅前台','In use'),T('opsAllow')];
+          for(var n=0;n<3;n++){
+            var checked=modes[n]===(pv.mode==='default'?'allow':pv.mode);
+            h+='<button type="button" class="seg'+(checked?' on':'')+'" data-mode="'+modes[n]+'" aria-pressed="'+checked+'"'
+              +(n===2&&!pv.canAllow?' disabled':'')+'>'+labels[n]+'</button>';
+          }
+          h+='</div>';
+        }
+        h+='</div>';
       }
       h += '<div class="info-note">' + T('opsNote') + '</div>';
       body.innerHTML = h;
       var settings=body.querySelector('#guardSettings');
       if(settings)settings.onclick=function(){openPolicySettings(pkg);};
+      body.querySelectorAll('.op-modes button').forEach(function(btn){
+        btn.onclick=function(){
+          var bar=btn.parentNode,mode=btn.dataset.mode;
+          if(bar.dataset.busy||btn.classList.contains('on'))return;
+          bar.dataset.busy='1';
+          function finish(d){
+            delete bar.dataset.busy;
+            if(!body.contains(bar))return;
+            if(d&&['ignore','foreground','allow','default'].indexOf(d.mode)>=0){
+              bar.querySelectorAll('button').forEach(function(button){
+                var on=button.dataset.mode===(d.mode==='default'?'allow':d.mode);
+                button.classList.toggle('on',on);button.setAttribute('aria-pressed',on);
+              });
+            }
+            permsData=null;
+            toast(d&&d.ok?T('updDone'):policyText('设置未生效','Setting not applied'));
+          }
+          fetch('/api/setop',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({pkg:pkg,op:bar.dataset.privacy,allow:mode==='allow',foreground:mode==='foreground'})})
+            .then(function(r){return r.json();}).then(finish,function(){finish(null);});
+        };
+      });
       var cbs = body.querySelectorAll('input[data-op]');
       for (var m = 0; m < cbs.length; m++){
         cbs[m].onchange = function(){
           var el = this;
           var opName = el.getAttribute('data-op');
+          var privacy=el.hasAttribute('data-private');
           var wantAllow = el.checked;
           el.disabled = true;
-          beginPolicy();
+          if(!privacy)beginPolicy();
           fetch('/api/setop', {method:'POST', headers:{'Content-Type':'application/json'},
                 body: JSON.stringify({pkg: pkg, op: opName, allow: wantAllow})})
             .then(function(r){ return r.json(); })
             .then(function(res){
-              endPolicy(); el.disabled = false;setTimeout(function(){load(true,true);},350);
+              if(!privacy){endPolicy();setTimeout(function(){load(true,true);},350);}
+              el.disabled=false;
               if (res && res.ok){
                 var actualAllow = (res.mode !== 'ignore' && res.mode !== 'deny');
                 el.checked = actualAllow;
-                toast(T2('opsSetOk', {op: T('op_' + opName) || opName, m: opModeText(res.mode)}), 2400);
+                toast(T('updDone'));
                 permsData = null;
                 if (rulesTab === 'perms' && document.getElementById('rules').classList.contains('show')){
                   setTimeout(function(){ loadPermsSummary(true); }, 300);
                 }
               } else {
                 el.checked = !wantAllow;
-                toast(T('updDone'));
+                toast(privacy?policyText('设置未生效','Setting not applied'):T('updDone'));
               }
             })
             .catch(function(err){
-              endPolicy();load(true,true); el.disabled = false;
+              if(!privacy){endPolicy();load(true,true);}
+              el.disabled=false;
               el.checked = !wantAllow;
-              toast(T2('opsSetFail', {m: String(err)}), 3600);
+              toast(policyText('未能确认设置','Could not verify the setting'));
             });
         };
       }
@@ -5442,7 +5506,6 @@ function fillNames(d,rev,epoch){
 }
 function applyBrief(d,rev,epoch){
   if(!d.adb_ok||!d.snapshot){applyData(d);return;}
-  resetListPics();
   var prev=new Map();
   apps.forEach(function(a){prev.set(a.pkg,a);});
   d.apps.forEach(function(a){

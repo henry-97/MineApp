@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.2.7"><img alt="v7.2.7 APKs under 370 KiB" src="https://img.shields.io/badge/v7.2.7%20APKs-%3C370%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.2.8"><img alt="v7.2.8 APKs under 380 KiB" src="https://img.shields.io/badge/v7.2.8%20APKs-%3C380%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/"><b>官网与使用说明</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>下载 APK</b></a> · <a href="https://www.bilibili.com/video/BV1XV2uz7EnK">视频教程</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>网盘仓库(所有版本&amp;档位明细库)</b></a>
 </p>
 
-[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.2.7/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.2.7/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.2.7/pkg-safety-v2.json.gz)
+[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询](https://www.mineapp.download/risk) · [离线 HTML](https://github.com/henry-97/MineApp/releases/download/v7.2.8/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.2.8/MineApp-Public-Risk-20261214.xlsx) · [原始 JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.2.8/pkg-safety-v2.json.gz)
 
 > **Mine App（应用管理器）可以限制后台活动、归档闲置应用，支持 Android 7.0 及以上系统。** 经典版无需 Root 或 Shizuku。
 >
-> - **安装包小。** [v7.2.7](https://github.com/henry-97/MineApp/releases/tag/v7.2.7) 经典版为 **353.4 KiB**，多通道版为 **369.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
+> - **安装包小。** [v7.2.8](https://github.com/henry-97/MineApp/releases/tag/v7.2.8) 经典版为 **357.4 KiB**，多通道版为 **369.4 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
 > - **Android 11+ 无线配对。** 在性能调优页点开「重启自恢复 ADB」，可查看配对、权限和上次恢复结果。两个版本分别配对。
 > - **精准解限。** 只恢复本版可核实的修改。刷新列表不会重新施加后台限制。
+> - **[7.2.8](docs/RELEASE-7.2.8.md)** · 增加敏感权限控制，预加载上下两屏图标，修复性能模式开关复位。
 > - **[7.2.7](docs/RELEASE-7.2.7.md)** · 按系统状态显示归档与限制，刷新时自动补回，新增交互式 ADB 终端。
 > - **[7.2.6](docs/RELEASE-7.2.6.md)** · 修复归档状态误报，支持跨版本还原，合并应用状态更新。
 > - **[7.2.5](docs/RELEASE-7.2.5.md)** · 应用列表新增图标，排版更紧凑。图标默认开启，设置中可关闭。
@@ -113,7 +114,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | 依赖 Shizuku | **否 ✓** | 否 | 是 | 是 |
 | 自带 ADB 客户端 | **是（含纯 Java 无线配对） ✓** | — | 否（走 Shizuku） | 否（走 Shizuku） |
 | 需要常驻后台服务 | **仅通知栏 ✓** | 否 | 是（Shizuku 常驻） | 是（Shizuku 常驻） |
-| APK 体积 | **353.4 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
+| APK 体积 | **357.4 KiB（经典版） ✓** | 系统自带 | 数 MB | 数 MB |
 | 批量冻结 / 解冻 | **支持** | — | 支持 | 支持 |
 | 桌面建标 + 自动回档 | **支持 ✓** | — | 部分支持 | 部分支持 |
 | 冻结后重启仍有效 | **是（支持重启自恢复通道） ✓** | 否 | 是 | 是 |
@@ -152,7 +153,7 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 | **防变砖红线、10 万+ 查询库 & 独家反馈**（6.1–6.5.1） | 内置本机桌面/输入法运行时保护 + 跨 ROM 防变砖红线（离线生效），并可按需下载公开识别库（105,096 款应用，SHA-256 校验，零遥测）；**下载后本地只保留本机已安装的应用，其余规则一概不保存，绝不白白占用存储**；内置「独家反馈机制」（`ExclusiveClient`，Keystore P-256 签名按包查询，人工核验持续更新），并原生适配 Android 7–17 系统返回手势 |
 | **实时电池功率 & 耗电排行**（6.1–7.0.2） | 原生 `BatteryManager` 直读实时功率（0 shell，熄屏跳过零开销，7.0.2 新增跨厂商 `µA/mA` 物理自校准兼容 ColorOS/三星等内核），温度后常显 `充电 x.xW` / `x.xW`，通知栏精简为 `功率` / `充电`；电池详情弹窗支持 0.6 秒按需查看应用耗电排行及持久化手动电池设计容量校准 |
 | **功率估算与列表显示**（7.0.4–7.0.5） | 可按应用的估算功率（W）排序。默认排序下，「已归档」和「已限制」两组可分别展开。长应用名显示不全时，可在「设置 → 规则与权限」中关闭「展示标签」，安全检查仍然生效。 |
-| **AppOps 权限开关 & 调用时间轴**（6.1） | 列表行内点击「权限」可按需微调 5 项后台/唤醒开关并审计 6 项敏感权限近期记录；「规则与权限 → 权限」页签按需读取 `dumpsys appops` 生成全机调用/拦截时间轴（零后台监听） |
+| **AppOps 权限开关 & 调用时间轴**（6.1） | 列表行内点击「权限」可按需微调 5 项后台/唤醒开关，按系统支持情况管理敏感权限和传感器访问；「规则与权限 → 权限」页签按需读取 `dumpsys appops` 生成全机调用/拦截时间轴（零后台监听） |
 | **四级归档（L1 → L2 → L3 → L4）** | 体检确认后与列表手动归档采用同一顺序。L1 先停用。仅符合条件的出厂预装包可尝试 L2、L3，移除当前用户实例并请求保留数据。普通应用与装有更新的系统应用跳过这两级。L4 尝试停止和暂停应用。每周任务只体检，归档和限制均需用户确认。 |
 | **桌面建标 & 建标亮屏保活**（6.0–7.0.1） | 给归档应用在桌面建带小锁头的快捷方式，点开即解冻并启动；退回桌面或锁屏后默认 30 秒自动重新归档（支持 1 秒–6 小时）。7.0.1 在性能调优新增 **「建标亮屏保活」**（默认关闭）：开启后亮屏期间不倒计时、始终保活（零前台轮询、无障碍零事件），直到息屏后才通过非精确单次闹钟开始倒计时归档，提前亮屏即刻撤销 |
 | **息屏后清理内存**（7.0.1） | 性能调优页新增独立开关（默认关闭，支持 `1–180` 分钟自定义等待，`1/5/10/30` 分钟快捷预设，默认 5 分钟）。仅在息屏后登记一次不精确闹钟，提前亮屏立即撤销；执行安全 `am kill-all` 清理后台缓存，绝不强停音乐、导航、VPN、闹钟、推送及 MineApp 自身，也不拉起无线调试弹窗或打断 AOT 编译 |
@@ -247,8 +248,8 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.2.7.apk` | 支持无线或本地 ADB，**353.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
-| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.2.7-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**369.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
+| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.2.8.apk` | 支持无线或本地 ADB，**357.4 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
+| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.2.8-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**369.4 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。

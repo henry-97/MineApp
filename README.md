@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.2.7"><img alt="v7.2.7 APKs under 370 KiB" src="https://img.shields.io/badge/v7.2.7%20APKs-%3C370%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.2.8"><img alt="v7.2.8 APKs under 380 KiB" src="https://img.shields.io/badge/v7.2.8%20APKs-%3C380%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1XV2uz7EnK">Video guide (Chinese)</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>Quark Drive (all versions &amp; risk library)</b></a>
 </p>
 
-[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.2.7/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.2.7/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.2.7/pkg-safety-v2.json.gz)
+[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.2.8/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.2.8/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.2.8/pkg-safety-v2.json.gz)
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
-> - **Small downloads.** In [v7.2.7](https://github.com/henry-97/MineApp/releases/tag/v7.2.7), Classic is **353.4 KiB** and Multi-Channel is **369.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
+> - **Small downloads.** In [v7.2.8](https://github.com/henry-97/MineApp/releases/tag/v7.2.8), Classic is **357.4 KiB** and Multi-Channel is **369.4 KiB**. Both use platform APIs and ship without native `.so` libraries.
 > - **Wireless pairing on Android 11+.** Expand **Auto-recover ADB on reboot** in Performance Tuning to review pairing, permissions and the last recovery. Pair each edition separately.
 > - **Safer restrictions.** Unrestrict restores only verified changes. A refresh never reapplies a background restriction.
+> - **[7.2.8](docs/RELEASE-7.2.8.md)** · New privacy controls, two-screen icon preloading in both directions and a fix for the performance switch.
 > - **[7.2.7](docs/RELEASE-7.2.7.md)** · Live archive and restriction status, automatic recovery on refresh and an interactive ADB terminal.
 > - **[7.2.6](docs/RELEASE-7.2.6.md)** · Fixed stale archive labels, added cross-edition restore and grouped app state updates.
 > - **[7.2.5](docs/RELEASE-7.2.5.md)** · App icons and a more compact list. Icons are on by default and can be hidden in Settings.
@@ -115,7 +116,7 @@ The refresh button updates the list and shows separate timings for the list and 
 | Requires Shizuku | **No ✓** | No | Yes | Yes |
 | Ships its own ADB client | **Yes (incl. pure-Java Wireless Pairing) ✓** | — | No (uses Shizuku) | No (uses Shizuku) |
 | Needs a background daemon | **Notification only ✓** | No | Yes (Shizuku running) | Yes (Shizuku running) |
-| APK size | **353.4 KiB Classic ✓** | Built in | Several MB | Several MB |
+| APK size | **357.4 KiB Classic ✓** | Built in | Several MB | Several MB |
 | Batch freeze / unfreeze | **Yes** | — | Yes | Yes |
 | Archive shortcuts + auto re-archive | **Yes ✓** | — | Partial | Partial |
 | Survives a reboot | **Yes (+ Boot Auto-Recover) ✓** | No | Yes | Yes |
@@ -156,7 +157,7 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 | **Anti-brick redlines, 105k DB & Exclusive Feedback** (6.1–6.5.1) | Built-in live Home/IME guard + cross-ROM anti-brick redlines (offline), plus an optional on-demand public DB (105,096 apps, SHA-256 verified, zero telemetry). **After download, the DB is pruned strictly to packages installed on this device** so un-installed rules waste zero storage. Includes **Exclusive User Feedback** (`ExclusiveClient`, Keystore P-256 signed per-package lookups, human-reviewed community overrides) and full Android 7–17 back-gesture support |
 | **Live battery power & drain ranking** (6.1–7.0.2) | Native `BatteryManager` live power readout (0 shell, skipped when screen is off, with 7.0.2 physics-based `µA/mA` auto-calibration for ColorOS/Oplus/Samsung HALs) shown beside temperature and in the notification (`Power / Chg / Full`); Battery details modal adds a ~0.6 s on-demand per-app power drain ranking and persistent custom design-capacity calibration |
 | **Power estimates and list controls** (7.0.4–7.0.5) | Sort running apps by estimated power in watts. In the default view, expand archived and restricted groups separately. Turn off **Show tags** in Settings → Rules & Perms to make room for long app names. Safety checks stay active. |
-| **AppOps controls & activity timeline** (6.1) | Tap inline **Perms** to toggle 5 background/wake ops and audit recent sensitive access; the **Rules & Perms → Perms** tab reads `dumpsys appops` on demand (~0.6 s, zero background cost) for a newest-first device-wide access/block timeline |
+| **AppOps controls & activity timeline** (6.1) | Tap inline **Perms** to toggle 5 background/wake ops and manage supported privacy and sensor controls. The **Rules & Perms → Perms** tab reads `dumpsys appops` on demand (~0.6 s, zero background cost) for a newest-first device-wide access/block timeline |
 | **Four archive tiers (L1 → L2 → L3 → L4)** | A confirmed check uses the same order as manual selection. L1 tries disabling. Only eligible factory preloads can proceed to L2 and L3, which remove the current user instance and request data retention. User apps and updated preloads skip those tiers. L4 tries stopping and suspending the app. Weekly checks only report suggestions. Changes require confirmation. |
 | **Archive Shortcut & Pin screen-on keep-alive** (6.0–7.0.1) | Pin a lock-badged shortcut for any archived app on your home screen; tap to thaw & launch; auto re-archives after leaving/locking (30 s default, configurable 1 s–6 h). Enable opt-in **Pin screen-on keep-alive** (7.0.1) under Performance Tuning to keep shortcut-launched apps awake while the screen is on (zero foreground polling / `MODE_IDLE`), starting the countdown only after screen off via inexact `AlarmManager.setAndAllowWhileIdle` and cancelling on early wake |
 | **Clean memory after screen off** (7.0.1) | Opt-in switch under Performance Tuning (OFF by default, customizable `1–180` min delay, presets `1m/5m/10m/30m`, default `5m`). Schedules one inexact alarm on screen off, cancels immediately on early wake, fires at most once per screen-off session via safe `am kill-all` (never kills music, navigation, VPN, alarms, push, or MineApp itself; never opens wireless-ADB prompts or interrupts AOT) |
@@ -255,8 +256,8 @@ As of December 25, 2026, Mine App had **400 stars** and **13,139 APK downloads**
 
 | Edition | Package / File | Highlights | Best for |
 |---|---|---|---|
-| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.2.7.apk` | Wireless or local ADB, **353.4 KiB** | Most users, including those without root or Shizuku |
-| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.2.7-multi.apk` | All Classic features plus optional Shizuku and root support, **369.4 KiB** | Users who already use Shizuku or root |
+| **Classic (recommended)** | `com.henry.appmanager`<br>`MineApp-7.2.8.apk` | Wireless or local ADB, **357.4 KiB** | Most users, including those without root or Shizuku |
+| **Multi-Channel** | `com.henry.appmanager.multi`<br>`MineApp-7.2.8-multi.apk` | All Classic features plus optional Shizuku and root support, **369.4 KiB** | Users who already use Shizuku or root |
 
    - Both editions share identical core features and version tags with separate package IDs; see "Extended edition" below for details.
 2. Or build it yourself from source (see below).

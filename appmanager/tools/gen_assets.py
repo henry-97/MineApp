@@ -108,7 +108,7 @@ SHIM = r"""
     else if (ep === 'safetysync') p = call(ep, body.clear ? 'clear' : '');
     else if (ep === 'safetybrowse') p = call(ep, (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
     else if (ep === 'appops' || ep === 'policycheck') p = call(ep, String(body.pkg || ''));
-    else if (ep === 'setop') p = call(ep, (body.pkg || '') + '|' + (body.op || '') + '|' + (body.allow ? '1' : '0'));
+    else if (ep === 'setop') p = call(ep, (body.pkg || '') + '|' + (body.op || '') + '|' + (body.foreground ? '2' : body.allow ? '1' : '0'));
     else if (ep === 'sharelog') p = call(ep, body.lang || 'zh');
     else if (ep === 'shareapk') p = call(ep, String(body.pkg || '') + '|' + String(body.lang || 'zh'));
     else if (ep === 'backupdir') p = call(ep, String(body.action || ''));

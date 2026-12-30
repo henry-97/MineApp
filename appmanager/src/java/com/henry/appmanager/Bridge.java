@@ -5657,7 +5657,7 @@ public class Bridge {
         });
     }
 
-    /** arg = "<pkg>|<OP>|<1|0>"：切换白名单内单项后台权限并回读确认 */
+    /** arg = "<pkg>|<OP>|<0|1|2>" (block, restore, foreground). */
     @JavascriptInterface
     public void setop(final int id, final String arg) {
         dispatchDiag(id, new Task() {
@@ -5665,8 +5665,8 @@ public class Bridge {
             public String run() {
                 String s = arg == null ? "" : arg;
                 String[] parts = s.split("\\|");
-                if (parts.length < 3) return "{\"ok\":false,\"msg\":\"bad_arg\"}";
-                return AppOpsPower.setAppOp(service, parts[0].trim(), parts[1].trim(), "1".equals(parts[2].trim()));
+                if (parts.length != 3) return "{\"ok\":false,\"msg\":\"bad_arg\"}";
+                return AppOpsPower.setAppOp(service, parts[0].trim(), parts[1].trim(), parts[2]);
             }
         });
     }

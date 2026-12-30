@@ -3468,10 +3468,13 @@ public class AdbService {
         try{return PowerModes.bit(android.provider.Settings.System.getString(ctx.getContentResolver(),k));}
         catch(RuntimeException ignored){return -1;}
     }
+    private static final String COMPAT_WANTED="perfSaverOptIn";
     static JSONObject modeDiagnostic(android.content.Context ctx)throws Exception{
         JSONObject o=new JSONObject().put("rom",PkgSafety.detectRom()).put("romEligible",supportsModes());
         android.content.SharedPreferences s=ctx.getSharedPreferences("app",0);
-        o.put("wanted",supportsModes()&&s.getBoolean("perfWanted",false));
+        boolean compatWanted=s.getBoolean(COMPAT_WANTED,false);
+        o.put("compatWanted",compatWanted).put("wanted",compatWanted||(supportsModes()&&s.getBoolean("perfWanted",false)));
+        SmartBoost.fields(o);
         o.put("paused",supportsModes()&&s.getBoolean("perfPaused",false));
         if(supportsModes()){
             for(int i=0;i<3;i++)o.put(new String[]{"perfKey","saveKey","balancedKey"}[i],localMode(ctx,MODE_KEYS[i]));
@@ -3510,17 +3513,15 @@ public class AdbService {
         }catch(RuntimeException ignored){return -1;}
     }
     private boolean controlConnected(){return isLive()||RootShell.active()||ShizukuShell.active();}
-    // Save only the current session's opt-in. Normal battery operation alone
-    // must never turn on the MineApp switch before the user's first request.
-    private volatile boolean saverOptIn;
+    // Persist only a verified, explicit compatibility choice. Reading the switch
+    // never writes system settings or starts a privileged boost session.
     private void compatibilityFields(JSONObject o)throws Exception{
         SmartBoost.fields(o);
         boolean active=o.optBoolean("boostOn");
         int saver=saverActive();
-        if(saver!=0)saverOptIn=false;
-        boolean compat=active||saverOptIn||!o.optBoolean("modeDirect");
+        boolean compat=active||!o.optBoolean("modeDirect");
         o.put("saverState",saver).put("compat",compat);
-        if(compat)o.put("perf",active||saverOptIn);
+        if(compat)o.put("perf",active||(saver==0&&appCtx.getSharedPreferences("app",0).getBoolean(COMPAT_WANTED,false)));
     }
     private String disableSaver(){
         String status=BatterySaverControl.disable(new BatterySaverControl.Device(){
@@ -3544,9 +3545,10 @@ public class AdbService {
     }
     private JSONObject compatibleMode(boolean on)throws Exception{
         JSONObject out=new JSONObject().put("modeDirect",false).put("modeRom",PkgSafety.detectRom());
+        android.content.SharedPreferences sp=appCtx.getSharedPreferences("app",0);
         String result="verified";
+        boolean fallback=false;
         if(!on){
-            saverOptIn=false;
             SmartBoost.change(appCtx,this,false);
         }else{
             // Only probe the selected channel on user action. No silent privilege prompt.
@@ -3559,12 +3561,19 @@ public class AdbService {
                 JSONObject boost=SmartBoost.change(appCtx,this,true);
                 int reason=boost.optInt("boostReason",-1);
                 if(!boost.optBoolean("boostOn")){
-                    if(reason==BoostPolicy.UNSUPPORTED || reason==BoostPolicy.NOT_ROOT)saverOptIn=true;
+                    if(reason==BoostPolicy.UNSUPPORTED || reason==BoostPolicy.NOT_ROOT)fallback=true;
                     else if(reason==BoostPolicy.HOT || reason==BoostPolicy.BATTERY)result="protected";
                     else if(reason==BoostPolicy.BUSY)result="busy";
                     else result="unverified";
                 }
-            }else saverOptIn=true;
+            }else fallback=true;
+        }
+        if(fallback&&saverActive()!=0)result="unverified";
+        if("verified".equals(result)){
+            // changeMode runs off the UI thread. Finish saving before reporting
+            // success, even if Android kills this process immediately afterwards.
+            if(!sp.edit().putBoolean(COMPAT_WANTED,fallback).remove("perfWanted")
+                    .remove("perfPaused").remove("perfReverts").remove("perf_keep").commit())result="unverified";
         }
         compatibilityFields(out);
         boolean ok="verified".equals(result)&&out.optBoolean("perf")==on;
@@ -3583,7 +3592,7 @@ public class AdbService {
         try{
             android.content.SharedPreferences sp=appCtx.getSharedPreferences("app",0);
             boolean manualPerf=!background&&"perf".equals(key);
-            if(manualPerf&&(!supportsModes()||saverOptIn||SmartBoost.fields(o).optBoolean("boostOn")))
+            if(manualPerf&&(!supportsModes()||SmartBoost.fields(o).optBoolean("boostOn")))
                 return compatibleMode(on);
             if(!supportsModes()||!PowerModes.mode(key)){
                 modeFields(o,new int[]{-1,-1,-1});
@@ -3615,8 +3624,8 @@ public class AdbService {
             int[] after=powerRead(true);
             boolean accepted=wrote&&PowerModes.matches(want,after);
             modeFields(o,after);
-            if(!background&&accepted&&"perf".equals(key)&&on)
-                sp.edit().putBoolean("perfWanted",true).apply();
+            if(!background&&accepted)
+                sp.edit().remove(COMPAT_WANTED).putBoolean("perfWanted","perf".equals(key)&&on).apply();
             opDiag("mode request="+key+" on="+on+" auto="+background+" channel="+currentChannelName()
                     +" write="+wrote+" before="+java.util.Arrays.toString(before)+" after="+java.util.Arrays.toString(after));
             return o.put("modeResult",accepted?"verified":"mismatch").put("on",o.optBoolean("perf")).put("adb_ok",accepted);
