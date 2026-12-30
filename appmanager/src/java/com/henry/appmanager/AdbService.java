@@ -166,7 +166,8 @@ public class AdbService {
     // 串行由 lock 保证；读命令在「流还没开起来」时自动重连重试一次，
     // 写命令不重试，避免 pm disable-user 被执行两遍。
 
-    private AdbClient conn;
+    private volatile AdbClient conn;
+    private volatile boolean switchingToTcp;
     private final Object lock = new Object();
 
     /** 无线调试（_adb-tls-connect）模式：走 TLS + 客户端证书，不再走 5555 明文 */
@@ -558,6 +559,7 @@ public class AdbService {
             }
         }
         conn = c;
+        if (c.isWirelessTransport()) Bridge.notifyTransportReady();
         if (DEBUG) Log.i(TAG, "新建 adbd 连接，后续命令复用这条 transport");
         return c;
     }
@@ -688,6 +690,7 @@ public class AdbService {
         AdbClient already = s.tryConnectTcpSilent(targetPort);
         if (already != null) {
             switchToTcpChannel(c, s, targetPort, already, keepChannel);
+            if (!keepChannel && knownWifiPort == 0) Bridge.notifyRecovered();
             Log.i(TAG, "本地 tcpip:" + targetPort + " 已就绪，"
                     + (keepChannel ? "已绑定为保活热备通道" : "直接切到持久本地 ADB 通道"));
             return true;
@@ -766,7 +769,7 @@ public class AdbService {
 
     /** 供常驻服务在空闲时把旧版遗留的无线 TLS 会话一次性静默升级为持久 tcpip:5555。 */
     public static void promoteIfWirelessIdle(android.content.Context ctx) {
-        if (idlePromoteTried || compilingPkg != null) return;
+        if (idlePromoteTried || compilingPkg != null || AutoPair.busy()) return;
         AdbService s = shared;
         if (s == null || !s.tlsMode || ctx == null) return;
         if (ShizukuShell.active() || RootShell.active()) return;
@@ -1005,10 +1008,17 @@ public class AdbService {
     private static void switchToTcpChannel(android.content.Context c, AdbService s,
                                            int tcpPort, AdbClient liveConn, boolean keepChannel) {
         synchronized (s.lock) {
-            s.drop();
-            s.tlsMode = false;
-            s.port = tcpPort;
-            s.conn = liveConn;
+            // A new TCP connection has already authenticated. Closing the old
+            // auxiliary sessions can wait for in-flight commands to finish.
+            s.switchingToTcp = true;
+            try {
+                s.drop();
+                s.tlsMode = false;
+                s.port = tcpPort;
+                s.conn = liveConn;
+            } finally {
+                s.switchingToTcp = false;
+            }
         }
         try {
             android.content.SharedPreferences.Editor ed = c.getSharedPreferences("app", 0).edit()
@@ -1018,6 +1028,7 @@ public class AdbService {
             if (!keepChannel) ed.putString("execChannel", "adb");
             ed.commit();
         } catch (Throwable ignored) { }
+        if (keepChannel) Bridge.notifyTransportReady();
         AdbAutoRecover.ensurePermissionAsync(c);
     }
 
@@ -1393,11 +1404,16 @@ public class AdbService {
      * 断网时一次阻塞 5 秒，设置页就卡住了。
      */
     public boolean isLive() {
-        try {
-            return conn != null && conn.isConnected();
-        } catch (Throwable t) {
-            return false;
-        }
+        AdbClient current = conn;
+        return current != null && current.isConnected();
+    }
+
+    // Snapshot the actual authenticated transport, not the requested mode or port.
+    String liveTransport() {
+        if (switchingToTcp) return "switching";
+        AdbClient current = conn;
+        if (current == null || !current.isConnected()) return switchingToTcp ? "switching" : "";
+        return current.isWirelessTransport() ? "wifi" : "adb";
     }
 
     /**

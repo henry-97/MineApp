@@ -246,7 +246,7 @@ final class AdbAutoRecover {
             try{dev="1".equals(svc.shellQuick("settings get global development_settings_enabled",2000).trim());}catch(Exception ignored){}
         }
         o.put("dev",dev);
-        o.put("phase",phase).put("probe",probe).put("wireless",wireless)
+        o.put("phase",phase).put("probe",probe).put("wireless",wireless).put("pairActive",AutoPair.busy())
          .put("verifiedAt",sp.getLong(VERIFIED,0L)).put("lastAt",sp.getLong(KEY_AT,0L))
          .put("hasFile",hasFile(ctx)).put("edition",BuildCfg.IS_MULTI?"multi":"main")
          .put("sdk",Build.VERSION.SDK_INT).put("version",BuildCfg.APP_VERSION)

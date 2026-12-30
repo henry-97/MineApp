@@ -52,7 +52,8 @@ final class AutoPair {
 
     private enum State { IDLE, OPEN_DEV, DEV_SCAN, WIRELESS_CLICKED, PAIRING, MANUAL, DONE }
 
-    private static State state = State.IDLE;
+    private static volatile State state = State.IDLE;
+    private static volatile boolean finishing;
     private static long lastActionAt, deadline;
     private static int scrollTries;
     private static String lastScrollSig;
@@ -99,7 +100,7 @@ final class AutoPair {
                     return;
                 }
                 try {
-                    onEvent(s, resolveRoot(s), "poll");
+                    onEvent(s, null, "poll");
                 } catch (Throwable t) {
                     Log.w(TAG, "poll 异常: " + t);
                 }
@@ -110,9 +111,11 @@ final class AutoPair {
     }
 
     static boolean running() { return state != State.IDLE && state != State.DONE; }
+    static boolean busy() { return running() || finishing; }
 
     /** 由 App 内按钮调用：跳到开发者选项并把状态机挂起来 */
     static void start(Context ctx) {
+        if (busy()) return;
         launchCtx = ctx;
         AdbAutoRecover.pairPhase(ctx,"pairing");
         startedAt = System.currentTimeMillis();
@@ -134,16 +137,15 @@ final class AutoPair {
         Log.i(TAG, "开始自动配对");
         A11yService.markUsed(ctx);
         A11yService.refreshEventFilter();
-        startPolling();
         startPairingToasts();
         // 延迟 600ms 再拉起设置页：MainActivity 自己的启动任务还没稳定时立刻
         // startActivity，会被任务栈顶回前台（2026-12-02 经典版冷启动实测）。
-        // lastOpenDevAt 初始化为 startedAt，避免 500ms 首轮 poll 抢发第二次 CLEAR_TASK
-        // 导致 HyperOS 15 过渡动画中止与无障碍窗口注册超时。
+        // 先请求打开系统页面，再启动兜底轮询。提前轮询会在主线程遍历本应用的 WebView。
         final Context c = ctx;
         H.postDelayed(new Runnable() {
             @Override public void run() {
                 if (state == State.OPEN_DEV) openDevSettings(c);
+                if (running()) startPolling();
             }
         }, 600);
     }
@@ -283,8 +285,11 @@ final class AutoPair {
             }
             return;
         }
+        // Only inspect pairing codes in Settings, never in our WebView or an unrelated app.
+        boolean settingsWindow = "com.android.settings".equals(String.valueOf(root.getPackageName()));
+        if (!settingsWindow && state != State.OPEN_DEV) return;
         // 用户手动进入配对对话框时，也要能从任意状态读取码和地址。
-        if (code == null) {
+        if (settingsWindow && code == null) {
             readPairInfo(root);
             if (state == State.DONE) return;
         }
@@ -303,13 +308,13 @@ final class AutoPair {
         try {
             switch (state) {
                 case OPEN_DEV:
-                    if (findAny(root, PAIR_ENTRY_LABELS) != null
-                            || hasAny(root, WIRELESS_SUBPAGE_HINTS)) { // 已经停在无线调试页
+                    if (settingsWindow && (findAny(root, PAIR_ENTRY_LABELS) != null
+                            || hasAny(root, WIRELESS_SUBPAGE_HINTS))) { // 已经停在无线调试页
                         state = State.WIRELESS_CLICKED;
                         Log.i(TAG, "已在无线调试子页，切换 WIRELESS_CLICKED");
                         break;
                     }
-                    if (hasAny(root, "开发者选项", "开启开发者选项", "Developer options",
+                    if (settingsWindow && hasAny(root, "开发者选项", "开启开发者选项", "Developer options",
                             "Use developer options", "启用开发者选项")) {
                         state = State.DEV_SCAN;
                         lastScrollSig = "";
@@ -460,6 +465,7 @@ final class AutoPair {
         host = gotHost;
         port = gotPort;
         Log.i(TAG,"已收到本机配对信息");
+        finishing = true;
         state = State.DONE;
         A11yService.refreshEventFilter();
         final AccessibilityService svc = (AccessibilityService) SvcHolder.svc;
@@ -468,10 +474,10 @@ final class AutoPair {
         final int p = port;
         new Thread(new Runnable() {
             @Override public void run() {
-                File dir = new File(SvcHolder.svc.getFilesDir(), "pair");
-                dir.mkdirs();
                 String err;
                 try {
+                    File dir = new File(svc.getFilesDir(), "pair");
+                    dir.mkdirs();
                     KeyPair kp = AdbKey.ensureKey(dir);
                     err = PairClient.pair(dir, h, p, c, (RSAPublicKey) kp.getPublic());
                 } catch (Throwable t) {
@@ -524,6 +530,8 @@ final class AutoPair {
     }
 
     private static void backToApp(final Context ctx, final String err) {
+        finishing = false;
+        launchCtx = null;
         stopPairingToasts();
         // MIUI 会拒绝 AccessibilityService 的后台 startActivity（日志里是
         // DeviceGuard: Permission Denied Activity）。配对后无线 ADB 通道已建立，

@@ -454,7 +454,15 @@ public class Bridge {
      * 才需要用户去系统设置里手动开一次。
      */
     @JavascriptInterface
-    public String wirelessPair() {
+    public void wirelessPair(final int id, String arg) {
+        // The accessibility readiness wait and shell checks must not block WebView.
+        dispatchDiag(id, new Task() {
+            public String run() { return beginWirelessPair(); }
+        });
+    }
+
+    private String beginWirelessPair() {
+        if (!FOREGROUND || AutoPair.busy()) return "{\"ok\":false,\"error\":\"pair_busy\"}";
         android.content.Context ctx = web.getContext();
         if (android.os.Build.VERSION.SDK_INT < 30) {
             return "{\"ok\":false,\"error\":\"wireless_unsupported\"}";
@@ -463,7 +471,6 @@ public class Bridge {
             return "{\"ok\":false,\"error\":\"wifi_off\"}";
         }
 
-        if(AutoPair.running())return "{\"ok\":false,\"error\":\"pair_busy\"}";
         boolean ready = fixA11y(2500);
         boolean enabled = A11yService.configured(ctx);
         android.util.Log.i("Bridge", "wirelessPair a11y ready=" + ready
@@ -472,6 +479,8 @@ public class Bridge {
             return "{\"ok\":false,\"error\":\"a11y_off\"}";
         }
         try {
+            if (!FOREGROUND || AutoPair.busy() || Thread.currentThread().isInterrupted())
+                return "{\"ok\":false,\"error\":\"pair_busy\"}";
             AutoPair.start(ctx);
             return "{\"ok\":true}";
         } catch (Throwable t) {
@@ -3762,9 +3771,9 @@ public class Bridge {
             RootShell.enabled = isMulti() && "root".equals(c);
             // 本地 ADB 与无线 ADB 用的是同一套 AdbClient，区别只在 tlsMode
             android.content.Context ctx = web.getContext();
-            if ("wifi".equals(c)) {
+            if ("wifi".equals(c) && !service.isTlsMode()) {
                 AdbService.enableWirelessMode(ctx);
-            } else if ("adb".equals(c)) {
+            } else if ("adb".equals(c) && service.isTlsMode()) {
                 AdbService.disableWireless(ctx);
             } else if ("shizuku".equals(c) && ShizukuShell.enabled) {
                 AdbService.promoteFromShizukuAsync(ctx, false);
@@ -3876,10 +3885,11 @@ public class Bridge {
             // 「已配对」= 本地有密钥 **且** 设备侧认它。只看密钥文件会在用户
             // 「清除配对的设备」后误报已配对（连接一直被拒），所以以 adb_pair_ok 为准。
             android.content.Context ctx = web.getContext();
+            String live = service == null ? "" : service.liveTransport();
+            o.put("transport", live);
             o.put("paired",AdbAutoRecover.hasPairKey(ctx));
-            // 已连接 = 现在真有一条活着的 transport。设置页据此决定显示
-            // 「已连接 / 未连接」以及要不要给「配对」按钮。
-            o.put("connected", service != null && service.isLive());
+            o.put("pairActive",AutoPair.busy());
+            o.put("connected", "wifi".equals(live) || "adb".equals(live));
             o.put("wifiPort", ctx.getSharedPreferences("app", 0).getInt("wifi_port", 0));
         } catch (Exception ignored) { }
         replyNow(id, o.toString());
@@ -3889,8 +3899,15 @@ public class Bridge {
     @JavascriptInterface
     public void setchan(final int id, String arg) {
         final String v = arg == null ? "" : arg.trim();
+        dispatch(id, new Task() {
+            public String run() { return selectChannel(v); }
+        });
+    }
+
+    private String selectChannel(String v) {
         JSONObject o = new JSONObject();
         try {
+            if (AutoPair.busy() || Thread.currentThread().isInterrupted()) return "{\"ok\":false}";
             String c = ("root".equals(v) || "shizuku".equals(v) || "wifi".equals(v)) ? v : "adb";
             // 经典版只有「ADB / 无线 ADB」两条通道，不允许落到 root/shizuku
             if (!isMulti() && ("root".equals(c) || "shizuku".equals(c))) c = "adb";
@@ -3903,7 +3920,7 @@ public class Bridge {
             o.put("chan", c);
             o.put("shizuku", ShizukuShell.granted());
         } catch (Exception ignored) { }
-        replyNow(id, o.toString());
+        return o.toString();
     }
 
     /** 立即尝试通过 WRITE_SECURE_SETTINGS + 无线配对密钥恢复本地 ADB 5555。
@@ -3987,13 +4004,22 @@ public class Bridge {
     static volatile boolean FOREGROUND = false;
 
     static void notifyRecovered() {
+        notifyAdbState("window.__onAdbRecovered&&window.__onAdbRecovered()");
+    }
+
+    static void notifyTransportReady() {
+        notifyAdbState("window.__onTransportReady&&window.__onTransportReady()");
+    }
+
+    private static void notifyAdbState(final String callback) {
         if (!FOREGROUND) return;
         final WebView w = (LIVE_WEB == null) ? null : LIVE_WEB.get();
         if (w == null) return;
         w.post(new Runnable() {
             @Override public void run() {
                 try {
-                    w.evaluateJavascript("window.__onAdbRecovered&&window.__onAdbRecovered()", null);
+                    if (FOREGROUND && LIVE_WEB != null && LIVE_WEB.get()==w)
+                        w.evaluateJavascript(callback, null);
                 } catch (Throwable ignored) { }
             }
         });

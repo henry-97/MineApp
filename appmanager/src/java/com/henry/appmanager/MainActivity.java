@@ -651,9 +651,9 @@ public class MainActivity extends Activity {
         if (web != null && bridge != null) {
             web.postDelayed(new Runnable() {
                 @Override public void run() {
-                    if (web != null) {
+                    if (web != null && Bridge.FOREGROUND) {
                         web.evaluateJavascript(
-                                "(typeof load === 'function') && load(true)", null);
+                                "window.__onHostResume && window.__onHostResume()", null);
                     }
                 }
             }, 500);

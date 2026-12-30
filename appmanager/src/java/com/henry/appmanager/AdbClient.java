@@ -66,7 +66,7 @@ public class AdbClient {
         }
     }
 
-    private boolean connected;
+    private volatile boolean connected;
 
     // 命令字：ASCII 小端读作 int
     static final int A_CNXN = 0x4e584e43; // "CNXN"
@@ -576,6 +576,10 @@ public class AdbClient {
 
     public boolean isConnected() {
         return connected && socket != null && !socket.isClosed();
+    }
+
+    boolean isWirelessTransport() {
+        return socket instanceof SSLSocket;
     }
 
     public void close() {

@@ -1621,7 +1621,7 @@ var I18N = {
     cfmShortcutPerm: '系统拦截了桌面快捷方式创建，请先开启「桌面快捷方式」权限。\n\n是否立即前往本应用权限页开启？',
     tPickRestrict: '请先勾选要限制的应用',
     tPickUnrestrict: '请先勾选要解除限制的应用',
-    cfmArchive: '归档所选的 {n} 个应用？\n\n优先停用。若失败，仅对符合条件的预装应用尝试移除当前用户实例并请求保留数据，最后尝试强停和暂停。还原后部分设置或权限可能改变。',
+    cfmArchive: '归档所选的 {n} 个应用？\n\n还原后，大多数个人应用可保留全部数据和登录状态。少数系统应用可能需要重新登录。',
     cfmRestrict: '将限制 {n} 个应用的后台运行。可能影响通知、后台服务和唤醒。仅撤销可核验的本次修改。',
     cfmUnrestrict: '按记录恢复 {n} 个应用。原有设置保留，历史原值未知或冲突时不覆盖。',
     cfmRelease: '还原 {n} 个应用？',
@@ -2053,7 +2053,7 @@ var I18N = {
     cfmShortcutPerm: 'Shortcut creation was blocked by the system. Please enable the "Home screen shortcuts" permission for Mine App.\n\nOpen app permission settings now?',
     tPickRestrict: 'Select apps to restrict first',
     tPickUnrestrict: 'Select apps to unrestrict first',
-    cfmArchive: 'Archive {n} selected apps?\n\nMineApp tries disabling first. If needed, eligible preloads may be removed for this user with data retention requested. The last resort is to stop and suspend. Some permissions or settings may change after restore.',
+    cfmArchive: 'Archive {n} selected apps?\n\nMost personal apps keep all your data and stay signed in after you restore them. Some system apps may ask you to sign in again.',
     cfmRestrict: 'Restrict {n} apps? Background services, wake locks and alerts may be affected.',
     cfmUnrestrict: 'Restore recorded settings for {n} apps? Pre-existing, unknown or conflicting settings are preserved.',
     cfmRelease: 'Restore {n} apps?',
@@ -2261,30 +2261,42 @@ if (_mqDark) {
 }
 
 /* 无障碍读取通道：只显示状态 + 一个跳转按钮，开关本身必须用户去系统设置里打开 */
-/* 通道行的「状态文案 + 动作按钮」统一由 paintChanRow 画：
-   无线 ADB 未配对 → 「无线 ADB 未配对」+「配对」；Shizuku 未授权 → 「Shizuku 未授权」+「授权」。
-   两个按钮指向同一件事：把当前通道真正接通。 */
+/* 配对记录和当前管理连接分别判断。切回本机 ADB 后仍可保留无线配对。 */
+var chanSeq=0, chanSwitch='', pairStarting=false, wifiRetry=false, wifiConnecting=false;
 var lastChan = null;   // 最近一次 /api/chanstate
 var lastSz = null;     // 最近一次 /api/shizukustate
 
 function paintChanRow(){
   if (!lastChan) return;
   var cur = lastChan.chan || 'adb';
-  var name = {root: 'Root', shizuku: 'Shizuku', adb: 'ADB', wifi: '无线 ADB'};
+  var name = {root: 'Root', shizuku: 'Shizuku', adb: 'ADB', wifi: policyText('无线 ADB','Wireless ADB')};
   var lb = document.getElementById('chanState');
   if (lb) lb.textContent = name[cur] || cur;
 
   var text = '', color = 'var(--ink3)', actText = '', actFn = null;
-  if (cur === 'wifi'){
-    if (!lastChan.paired){
-      text = '无线 ADB 未配对'; actText = '配对'; actFn = startPairing;
-    } else if (!lastChan.connected){
-      // 配过对但当前没连上（无线调试被关、端口变了、换了网）：仍然给「配对」，
-      // 它会把系统设置里的开关和配对码重走一遍，比让用户自己找原因省事。
-      text = '无线 ADB 未连接'; actText = '配对'; actFn = startPairing;
+  var tx=policyText, live=lastChan.transport;
+  if (pairStarting || lastChan.pairActive || bootPoll){
+    text=tx('配对中…','Pairing…');
+  } else if (live==='switching' && (cur==='wifi'||cur==='adb')){
+    text=tx('切换至本机…','Switching…');
+  } else if (chanSwitch || (wifiConnecting && cur==='wifi' && !live)){
+    text=tx('连接中…','Connecting…');
+  } else if (cur === 'wifi'){
+    if (live==='wifi'){
+      text=tx('已连接','Connected'); color='var(--green)';
+    } else if (!lastChan.paired){
+      text=tx('未配对','Not paired'); actText=tx('配对','Pair'); actFn=startPairing;
+    } else if (live==='adb'){
+      text=tx('已配对 · 本机连接','Paired · Local ADB'); color='var(--green)';
     } else {
-      text = '无线 ADB 已连接'; color = 'var(--green)';
+      text=tx('已配对 · 未连接','Paired · Offline');
+      actText=wifiRetry?tx('重新配对','Pair again'):tx('重连','Retry');
+      actFn=wifiRetry?startPairing:function(){switchChan('wifi');};
     }
+  } else if (cur==='adb' && lastChan.paired){
+    text=live==='adb'?tx('无线已配对 · 本机已连接','Paired · Local ADB'):
+      live==='wifi'?tx('无线已连接','Wireless connected'):tx('无线已配对','Wireless paired');
+    if(live)color='var(--green)';
   } else if (cur === 'shizuku'){
     var g = !!(lastSz && lastSz.granted);
     var u = !!(lastSz && lastSz.usable);
@@ -2310,16 +2322,19 @@ function paintChanRow(){
 /* 启动无线 ADB 配对：代点系统设置 → 读 6 位码 → SPAKE2 → 发现连接端口 → 切 TLS。
    成功与否由 AutoPair 在后台推进，这里只负责发起 + 轮询刷新状态。 */
 function startPairing(){
-  var ok = false, err = '';
-  try {
-    var r = (window.Bridge && window.Bridge.wirelessPair)
-        ? window.Bridge.wirelessPair() : '';
-    var j = r ? JSON.parse(r) : {ok: false};
-    ok = !!j.ok; err = j.error || '';
-  } catch (e) { err = '' + e; }
-  if (!ok){
-
-    if(err==='pair_busy'){toast(T('tBusy'));return false;}
+  if (pairStarting || bootPoll || chanSwitch) return;
+  pairStarting=true; paintChanRow();
+  fetch('/api/wirelessPair',{method:'POST'}).then(function(r){return r.json();}).then(function(j){
+    pairStarting=false;
+    if(j&&j.ok){
+      wifiRetry=false;
+      watchPair();paintChanRow();
+      toast(policyText('已开始配对，请按屏幕提示完成','Follow the pairing instructions'));
+      return;
+    }
+    paintChanRow();
+    var err=j&&j.error;
+    if(err==='pair_busy'){renderChan();return;}
     if (err === 'wifi_off'){
       toast(T('bannerWifiOffToast'), 6000);
       fetch('/api/wifisettings', {method:'POST'});
@@ -2329,21 +2344,20 @@ function startPairing(){
       openA11yForPairing();
       return false;
     }
-    toast('启动配对失败：' + err);
-    return false;
-  }
-  toast('已开始配对，请按屏幕提示完成');
-  watchPair();
-  return true;
+    toast(T('connFail'));
+  }).catch(function(){pairStarting=false;paintChanRow();toast(T('connFail'));});
 }
 
 function renderChan(){
   var row = document.getElementById('chanRow');
   if (!row) return Promise.resolve(null);
+  var seq=++chanSeq;
   return fetch('/api/chanstate', {method:'POST'})
     .then(function(r){ return r.json(); })
     .then(function(d){
-      if (!d) { row.style.display = 'none'; return null; }
+      if(seq!==chanSeq||!d||!d.ok)return null;
+      if(d.transport||d.chan!=='wifi'||!d.paired)wifiRetry=false;
+      if(d.pairActive&&!bootPoll)watchPair();
       row.style.display = 'flex';
       var box = document.getElementById('chanBtns');
       if (!box) return null;
@@ -2353,7 +2367,7 @@ function renderChan(){
       // 经典版只有「ADB / 无线 ADB」两条通道；多通道版再加 Shizuku / Root。
       // 「无线 ADB」= TLS（_adb-tls-connect），不需要 USB；「ADB」= 本机 5555 明文。
       var cur = d.chan || 'adb';
-      var name = {root: 'Root', shizuku: 'Shizuku', adb: 'ADB', wifi: '无线 ADB'};
+      var name = {root: 'Root', shizuku: 'Shizuku', adb: 'ADB', wifi: policyText('无线 ADB','Wireless ADB')};
       var keys = d.multi ? ['adb', 'wifi', 'shizuku', 'root'] : ['adb', 'wifi'];
       keys.forEach(function(k){
         var b = document.createElement('button');
@@ -2366,8 +2380,9 @@ function renderChan(){
           b.style.borderColor = '#0f6e56';
         }
         b.onclick = function(){
-          // 无线 ADB 必须先配对（否则端口未知、必然连不上）：当场引导配对
-          if (k === 'wifi' && !d.paired) {
+          if(pairStarting||bootPoll||chanSwitch||d.transport==='switching'||(wifiConnecting&&k==='wifi'))return;
+          if(k===cur && k==='wifi' && d.transport==='wifi'){renderChan();return;}
+          if (k === 'wifi' && !d.paired && d.transport!=='wifi') {
             startPairing();
             return;
           }
@@ -2375,8 +2390,9 @@ function renderChan(){
         };
         box.appendChild(b);
       });
-      // 拉一次 Shizuku 授权状态，再由 paintChanRow 统一决定右侧显示什么
-      return renderShizuku();
+      if(cur==='shizuku')return renderShizuku();
+      paintChanRow();
+      return d;
     })
     .catch(function(){ return null; });
 }
@@ -2404,23 +2420,33 @@ function triggerRecoverAdb(btn){
     });
 }
 
+// TLS is ready before the potentially slow package list. Only refresh the channel row.
+window.__onTransportReady = function(){
+  if(!document.hidden && document.getElementById('settings').classList.contains('show'))renderChan();
+};
 window.__onAdbRecovered = function(){
   renderChan(); if(tuneData)bootQuery('state');
-  if (!adbOk) load(true);
+  if (!adbOk && !bootPoll && !chanSwitch) load(true);
 };
 
 /* 切换执行通道并立刻重判连接状态 */
 function switchChan(k){
+  if(chanSwitch||bootPoll||pairStarting)return;
+  chanSwitch=k; ++chanSeq; paintChanRow();
+  wifiRetry=k==='wifi' && lastChan && lastChan.chan==='wifi';
   fetch('/api/setchan', {method:'POST', headers:{'Content-Type':'application/json'},
                          body: JSON.stringify({chan: k})})
     .then(function(r){ return r.json(); })
-    .then(function(){
+    .then(function(d){
+      if(!d||!d.ok)throw Error('channel');
+      chanSwitch='';
+      wifiConnecting=k==='wifi';
       renderChan();
       readPower();
       // 切完通道主界面的「调试未连接」必须立刻重判 —— 不然要杀进程重启
       // App 才会变成已连接（用户反馈过这个坑）
       invalidatePolicy();load(true,true);
-    });
+    }).catch(function(){chanSwitch='';renderChan();toast(T('connFail'));});
 }
 
 /* Shizuku 状态：仅多通道版显示。服务未运行 / 未授权 / 已授权 三态。
@@ -2512,9 +2538,6 @@ function openSettings(){
   updateIdxAt();                // 先用缓存值填上，别等列表刷新
   iconExpanded = false;         // 图标网格每次进来都是收起的
   renderSettings();
-  // 🔴 通道行必须每次进来都重查：以前只在页面加载时渲染一次，
-  //    用户在 Shizuku 里撤销授权后再进设置，仍显示上一次的「已授权」。
-  renderChan();
   document.getElementById('settings').classList.add('show');
 }
 
@@ -5538,20 +5561,20 @@ function spinStart(){
 }
 function spinFinish(){ if (spinOn) spinStop = true; }
 
-/* 🔴 回到前台要刷新一次：索引是在后台跑的，用户碰屏幕打断后回到 App，
-   页面还停留在离开前的旧列表 —— 引导条不会出现、定位按钮也不会更新
-   （实测「打断了索引但没看到引导条」，其实是没刷新，手动下拉刷新就出来了）。
-   15 秒内不重复拉，避免来回切应用时空转。 */
+/* WebView 可见和 Activity 恢复常相隔 500ms。配对中由终态负责刷新。 */
 var lastLoadAt = 0;
-document.addEventListener('visibilitychange', function(){
-  if (document.hidden) return;
+window.__onHostResume=function(){
+  if (document.hidden || pairStarting || chanSwitch) return;
+  if (bootPoll){bootQuery('state');return;}
+  if (loadBusy || policyWrites || Date.now()-lastLoadAt<1200)return;
   // 通道不可用（横幅亮着）时不走 15 秒节流：用户很可能刚去 Shizuku App 或
   // 系统弹窗里点了允许，切回来必须立刻核对一次，否则要等 15 秒或手动刷新。
   // 这是用户主动切回触发的，不是常驻轮询，没有额外功耗。
   if (!adbOk){ load(true); return; }
-  if (loadBusy || statsBusy || policyWrites || Date.now() - lastLoadAt < 15000) return;
+  if (statsBusy || Date.now() - lastLoadAt < 15000) return;
   load(true);
-});
+};
+document.addEventListener('visibilitychange',window.__onHostResume);
 
 var loadRetry = 0;
 var loadBusy = false, loadQueued = false, loadStartedAt = 0;
@@ -5565,6 +5588,7 @@ function finishLoad(){
     load(true);
     return;   // 保持转圈不中断，下一轮 load() 会接续同一动画
   }
+  if(wifiConnecting){wifiConnecting=false;paintChanRow();}
   var btn = document.getElementById('btnRefresh');
   if (btn) btn.disabled = false;
   spinFinish();
@@ -5606,6 +5630,11 @@ function load(force, mustRefresh){
   fetch(HAS_BRIDGE?'/api/list?phase=base':'/api/list?pss=1').then(function(r){ return r.json(); }).then(function(d){
     if(policyWrites||requestedAt!==policyEpoch){finishLoad();return;}
     if(!d||!Array.isArray(d.apps)||d.bridgeError||(HAS_BRIDGE&&typeof d.adb_ok!=='boolean'))throw Error('list');
+    // The list request actually opens the transport. Discard the pre-connect snapshot.
+    if(HAS_BRIDGE && document.getElementById('settings').classList.contains('show')){
+      wifiConnecting=false;
+      renderChan();
+    }
     var wasOk = adbOk;
     if(HAS_BRIDGE)applyBrief(d,rev,requestedAt);else{saveCache(d);applyData(d);}
     // 手动刷新（force）、首次连通或刚从「未连接」恢复时，同步一次设备真实 AOT 状态；
@@ -6820,12 +6849,13 @@ function bootQuery(action){
       bootResult=s.quiet===(action==='quiet')?bootState(s):policyText('开关未保存','Not saved');
       load(true,true);
     }
-    if(bootPoll&&s.phase!==bootSeen){
+    if(bootPoll && !s.pairActive && ['complete','permission','verified','retry','mdns_timeout','pair_failed','revoked'].indexOf(s.phase)>=0){
+      clearInterval(bootPoll);bootPoll=0;bootResult=recoveryWord(s.phase);
+      renderChan();
+      if(s.paired || s.connected)load(true);
+    } else if(bootPoll&&s.phase!==bootSeen){
       bootSeen=s.phase;
-      if(s.phase)toast(recoveryWord(s.phase),2500);
-      if(['complete','permission','retry','mdns_timeout','pair_failed','revoked'].indexOf(s.phase)>=0){
-        clearInterval(bootPoll);bootPoll=0;bootResult=recoveryWord(s.phase);renderChan();load(true,true);
-      }
+      if(s.phase && s.phase!=='retry')toast(recoveryWord(s.phase),2500);
     }
     paintBoot();
     if(bootPendingRefresh)bootQuery('state');
@@ -6835,7 +6865,7 @@ function watchPair(){
   clearInterval(bootPoll);bootSeen='';bootResult=recoveryWord('pairing');
   var until=Date.now()+170000;
   bootPoll=setInterval(function(){
-    if(Date.now()>until){clearInterval(bootPoll);bootPoll=0;}
+    if(Date.now()>until){clearInterval(bootPoll);bootPoll=0;renderChan();return;}
     if(!document.hidden)bootQuery('state');
   },1800);
 }
@@ -6870,7 +6900,7 @@ function wireBoot(d){
 document.addEventListener('visibilitychange',function(){
   if(document.hidden)return;
   var el=document.getElementById('tune');
-  if(bootPoll||(el&&el.classList.contains('show')))bootQuery('state');
+  if(!bootPoll&&el&&el.classList.contains('show'))bootQuery('state');
 });
 
 function tunePost(k){

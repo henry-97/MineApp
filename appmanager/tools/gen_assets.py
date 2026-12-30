@@ -37,7 +37,7 @@ SHIM = r"""
       var timeout = /^(optimize|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method) ? 600000 : 120000;
       var task = pending[id] = {resolve:resolve,reject:reject};
       if (method==='perf'||(method==='tune'&&/^(powerState$|(perf|save|balanced)=)/.test(arg))) timeout=30000;
-      if (/^(perf|tune|opensetting|optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
+      if (/^(wirelessPair|chanstate|setchan|perf|tune|opensetting|optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
         task.timer = setTimeout(function(){
         delete pending[id]; reject(new Error(method+" timeout"));
       }, timeout);
@@ -45,7 +45,7 @@ SHIM = r"""
       catch (e) { clearTimeout(task.timer); delete pending[id]; reject(e); }
     });
   }
-  var NOARG = {requestapproval:1,bootcopy:1,usage:1,aotsync:1,aotstate:1,chanstate:1,recoveradb:1,rebootdev:1,
+  var NOARG = {wirelessPair:1,requestapproval:1,bootcopy:1,usage:1,aotsync:1,aotstate:1,chanstate:1,recoveradb:1,rebootdev:1,
     shizukustate:1,shizukuask:1,a11ystate:1,a11ygrant:1,appinfo:1,a11ysettings:1,wifisettings:1,
     refreshstat:1,riskok:1,riskagree:1,historyclear:1,history:1,relaylist:1,pickapk:1,update:1,
     notice:1,keepalive:1,installprogress:1,safetystatus:1,exstatus:1,powernow:1,powerstats:1,
