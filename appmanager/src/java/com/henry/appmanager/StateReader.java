@@ -11,7 +11,7 @@ import java.util.Map;
 
 /** Read-only helper for the selected management channel. No AppOps history or dump. */
 public final class StateReader {
-    private static final String[] NAMES={"RUN_ANY_IN_BACKGROUND","RUN_IN_BACKGROUND","START_FOREGROUND","WAKE_LOCK"};
+    private static final String[] NAMES=RestrictionPolicy.BACKGROUND.toArray(new String[0]);
 
     private static List<?> packages()throws Exception{
         Object pm=Class.forName("android.app.AppGlobals").getMethod("getPackageManager").invoke(null);
