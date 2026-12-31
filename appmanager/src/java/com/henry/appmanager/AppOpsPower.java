@@ -646,7 +646,8 @@ public final class AppOpsPower {
                 return o.toString();
             }
             String raw = svc.policyRead("cmd appops get --user 0 "+pkg);
-            JSONObject audit=svc.policy().inspect(pkg);
+            JSONObject controls=new JSONObject();
+            JSONObject audit=svc.policy().inspect(pkg,controls);
             JSONObject privacy=svc.policy().privacy(pkg);
             o.put("policy",audit);
             Map<String, OpState> parsed = parseAppOpsOutput(raw);
@@ -665,12 +666,14 @@ public final class AppOpsPower {
                 String group=OP_GROUPS.get(op);
                 JSONObject item=new JSONObject().put("op",op).put("group",group);
                 boolean bg="bg".equals(group);
-                JSONObject access=privacy.optJSONObject(op);
+                JSONObject access=(bg?controls:privacy).optJSONObject(op);
+                if(bg&&access==null)continue;
                 if(RestrictionPolicy.SENSOR.equals(op)&&access==null)continue;
-                item.put("toggle",bg||(access!=null&&access.optBoolean("toggle")));
+                item.put("toggle",access!=null&&access.optBoolean("toggle"));
+                if(access!=null&&access.has("checked"))item.put("checked",access.optBoolean("checked"));
                 if(access!=null&&access.optBoolean("tri"))
                     item.put("tri",true).put("canAllow",access.optBoolean("canAllow"));
-                item.put("mode",bg?audit.optString(op,"?"):access!=null?access.optString("mode","?"):st==null?"?":st.mode);
+                item.put("mode",access!=null?access.optString("mode","?"):st==null?"?":st.mode);
                 item.put("access", st == null ? "" : st.accessAgo);
                 item.put("reject", st == null ? "" : st.rejectAgo);
                 item.put("dur", st == null ? "" : st.duration);

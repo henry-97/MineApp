@@ -16,6 +16,11 @@ final class RestrictionPolicy {
     static final String[] OPS={"RUN_ANY_IN_BACKGROUND","RUN_IN_BACKGROUND","START_FOREGROUND","WAKE_LOCK","SCHEDULE_EXACT_ALARM"};
     // SCHEDULE_EXACT_ALARM is an individual permission, never a bulk restriction.
     private static final List<String> BACKGROUND=Collections.unmodifiableList(Arrays.asList(OPS).subList(0,4));
+    private static final String ALARM=OPS[4], UID="uid.";
+    private static boolean reversible(String mode){
+        return "allow".equals(mode)||"default".equals(mode)||"foreground".equals(mode);
+    }
+    private static boolean uidKey(String key){return key.startsWith(UID)&&BACKGROUND.contains(key.substring(UID.length()));}
     private static boolean supported(String op){
         return "WAKE_LOCK".equals(op)||Build.VERSION.SDK_INT>=("RUN_IN_BACKGROUND".equals(op)?26:28);
     }
@@ -46,7 +51,7 @@ final class RestrictionPolicy {
         boolean uid=false;
         for(String line:raw.split("[\\r\\n~]+")){
             String t=line.trim();
-            if(t.startsWith("Uid mode:")){
+            if(t.regionMatches(true,0,"Uid mode:",0,9)){
                 uid=true;t=t.substring(9).trim();
                 if(t.isEmpty())continue;
             }
@@ -97,10 +102,13 @@ final class RestrictionPolicy {
     }
     String identity(String p)throws Exception{return identity(p,false);}
     // ROM visibility filters can omit the target from getPackagesForUid().
-    // Recheck only the affected UID via the authorized channel. Background limits stay package-only.
+    // Recheck only the affected UID via the authorized channel.
     private String[] peers(PackageManager pm,int uid,String p,boolean fallback)throws Exception{
         String[] names=pm.getPackagesForUid(uid);
         if(!fallback||!OptimizationRules.ownerUid(uid)||(names!=null&&Arrays.asList(names).contains(p)))return names;
+        return shellMembers(uid,p);
+    }
+    private String[] shellMembers(int uid,String p)throws Exception{
         StringBuilder query=new StringBuilder();
         append(query,"members","cmd package list packages -U --user 0 --uid "+uid);
         String rows=field(read(query),"members");
@@ -114,6 +122,16 @@ final class RestrictionPolicy {
             found.add(member);
         }
         return found.contains(p)?found.toArray(new String[0]):null;
+    }
+    // A scoped fallback may never change another package. Fail closed on filtered membership.
+    private boolean soleOwner(String p,String id){
+        try{
+            if(Build.VERSION.SDK_INT<29||!packageCandidate(p)||!id.equals(privateId(p)))return false;
+            int uid=Integer.parseInt(id.substring(0,id.indexOf('/')));
+            if(uid<10000||uid>19999)return false;
+            String[] members=shellMembers(uid,p);
+            return members!=null&&members.length==1&&p.equals(members[0]);
+        }catch(Exception unavailable){return false;}
     }
     private String identity(String p,boolean scoped)throws Exception{
         return identity(p,scoped,null);
@@ -190,7 +208,17 @@ final class RestrictionPolicy {
         final Map<String,String> v=new HashMap<>();
         final Map<String,Reading> parsed=new HashMap<>();
         String level=UNKNOWN;
-        String get(String k){String s=v.get(k);return s==null?UNKNOWN:s;}
+        String get(String k){
+            if(uidKey(k)){
+                Reading r=parsed.get(k.substring(UID.length()));
+                if(r==null)return UNKNOWN;
+                // These four AppOps default to allow. A removed UID override can leave
+                // a package record in the output; never interpret it as a UID mode.
+                if(!r.uid.isEmpty())return r.uid;
+                return known(r.value())?"allow":UNKNOWN;
+            }
+            String s=v.get(k);return s==null?UNKNOWN:s;
+        }
         boolean systemBlocked(){return "background_restricted".equals(level)||"hibernation".equals(level);}
         // Android can report a sibling's background level for the entire shared UID.
         boolean imposed(boolean scoped){return (!scoped&&systemBlocked())||blocked(get(OPS[0]));}
@@ -255,8 +283,10 @@ final class RestrictionPolicy {
             String b="45".equals(v)?"restricted":"40".equals(v)?"rare":"30".equals(v)?"frequent":"20".equals(v)?"working_set":"active";
             return "am set-standby-bucket --user 0 "+p+" "+b;
         }
-        if(!Arrays.asList(OPS).contains(k)||!v.matches("ignore|allow|default"))throw new IllegalArgumentException();
-        return "cmd appops set --user 0 "+p+" "+k+" "+v;
+        boolean uid=uidKey(k);
+        if(uid)k=k.substring(UID.length());
+        if(!Arrays.asList(OPS).contains(k)||!("ignore".equals(v)||reversible(v)))throw new IllegalArgumentException();
+        return "cmd appops set --user 0 "+(uid?"--uid ":"")+p+" "+k+" "+v;
     }
     private Set<String> legacy(){
         Set<String> set=new HashSet<>(db.getStringSet("restrictedTrackedPkgs",Collections.<String>emptySet()));
@@ -280,7 +310,11 @@ final class RestrictionPolicy {
         if(t.hasEvidence(scoped))return "partial";
         return known(t.get(OPS[0]))?"clear":"unknown";
     }
-    JSONObject inspect(String p)throws Exception{
+    JSONObject inspect(String p)throws Exception{return inspect(p,null);}
+    private static JSONObject snapshot(String p,Sample t,String state)throws Exception{
+        return t.json().put("state",state).put("at",System.currentTimeMillis()).put("pkg",p);
+    }
+    JSONObject inspect(String p,JSONObject controls)throws Exception{
         synchronized(WRITER){
             Sample t=readOne(p);
             JSONObject j=entry(p);
@@ -294,6 +328,29 @@ final class RestrictionPolicy {
             catch(IdentityError e){reason=e.reason;}
             catch(Exception e){reason="unverifiedIdentity";}
             if(!own&&!reason.isEmpty())scoped=true;
+            if(controls!=null){
+                Target who=null;
+                try{if(packageCandidate(p))who=targetFor(p,true);}catch(Exception unavailable){}
+                if(who!=null&&(!own||who.id.equals(j.optString("id"))))reason="";
+                else who=null;
+                Boolean sole=null;
+                for(String op:BACKGROUND){
+                    if(!supported(op))continue;
+                    String key=liveKey(t,op);
+                    String mode=t.get(key);
+                    boolean edit=who!=null&&(reversible(mode)||"ignore".equals(mode));
+                    if(edit&&uidKey(key)){
+                        if(sole==null)sole=!who.scoped&&soleOwner(p,who.id);
+                        edit=sole;
+                    }
+                    controls.put(op,new JSONObject().put("mode",mode).put("toggle",edit));
+                }
+                JSONObject alarm=alarmControl(p,t);
+                if(alarm!=null){
+                    if(who==null)alarm.put("toggle",false);
+                    controls.put(ALARM,alarm);
+                }
+            }
             String state=status(t,scoped);
             if(own){
                 try{
@@ -310,8 +367,7 @@ final class RestrictionPolicy {
                 }catch(Exception ex){state="conflict";}
             }else if(historic||t.uidOverride())state="legacy";
             else if(t.hasEvidence(scoped))state="external";
-            return t.json().put("state",state).put("reason",fg&&reason.isEmpty()?"systemUid":reason).put("managed",own).put("legacy",historic)
-                    .put("at",System.currentTimeMillis()).put("pkg",p);
+            return snapshot(p,t,state).put("reason",fg&&reason.isEmpty()?"systemUid":reason).put("managed",own).put("legacy",historic);
         }
     }
 
@@ -322,11 +378,12 @@ final class RestrictionPolicy {
     private String write(String p,String id,Map<String,String> changes,boolean scoped)throws Exception{
         if(changes.isEmpty())return "";
         if(!id.equals(identity(p,scoped)))throw new Exception("identity changed");
-        if(scoped)for(Map.Entry<String,String> e:changes.entrySet()){
-            if(!BACKGROUND.contains(e.getKey())||
-                    !("allow".equals(e.getValue())||"ignore".equals(e.getValue())))
-                throw new IdentityError("systemUid");
+        boolean uid=false;
+        for(String key:changes.keySet()){
+            if(scoped&&!BACKGROUND.contains(key)&&!ALARM.equals(key))throw new IdentityError("systemUid");
+            uid|=uidKey(key);
         }
+        if(uid&&!soleOwner(p,id))throw new IdentityError("sharedUid");
         StringBuilder s=new StringBuilder();
         for(String k:changes.keySet())append(s,k,command(p,k,changes.get(k)));
         String raw=svc.shWrite(s.append("echo @END").toString(),30000);
@@ -336,13 +393,14 @@ final class RestrictionPolicy {
     private Sample readBack(String p,Map<String,String> requested)throws Exception{
         Sample t=null;
         try{t=readOne(p);}catch(Exception ex){if(requested.isEmpty())throw ex;}
-        boolean retry=t==null;
-        if(t!=null)for(String k:requested.keySet()){
-            if(!requested.get(k).equals(t.get(k))){retry=true;break;}
-        }
-        if(retry){
-            SystemClock.sleep(240);
-            return readOne(p);
+        for(int wait:new int[]{240,540}){
+            boolean retry=t==null;
+            if(t!=null)for(String k:requested.keySet()){
+                if(!requested.get(k).equals(t.get(k))){retry=true;break;}
+            }
+            if(!retry)break;
+            SystemClock.sleep(wait);
+            t=readOne(p);
         }
         return t;
     }
@@ -374,16 +432,15 @@ final class RestrictionPolicy {
         Map<String,String> requested=new LinkedHashMap<>();
         for(String op:BACKGROUND){
             Reading r=before.parsed.get(op);
+            if(!scoped&&"ignore".equals(r.uid)&&soleOwner(p,id))requested.put(UID+op,"allow");
             if(!explicitBlock(r))continue;
-            // These four package operations are the ones changed to ignore by apply().
-            // Never replace a UID override or an unrelated exact-alarm permission.
             if("ignore".equals(r.pkg)||platformAllows(Collections.singleton(op)))requested.put(op,"allow");
         }
         boolean restrictedBucket=!scoped&&Build.VERSION.SDK_INT>=31&&"45".equals(before.get(BUCKET));
         if(requested.isEmpty()&&!restrictedBucket)return result("settings",false);
         Sample check=readOne(p);
         for(String k:requested.keySet()){
-            if(!explicitBlock(check.parsed.get(k))||!before.get(k).equals(check.get(k)))return result("changed",false);
+            if(!before.get(k).equals(check.get(k))||(!uidKey(k)&&!explicitBlock(check.parsed.get(k))))return result("changed",false);
         }
         if(db.contains(PREFIX+p))return result("conflict",false);
         String raw=write(p,id,requested,scoped);
@@ -451,23 +508,26 @@ final class RestrictionPolicy {
             if(Build.VERSION.SDK_INT>=31&&t.get(BUCKET).matches("10|20|30|40")&&"no".equals(t.get(WHITE)))
                 values.put(BUCKET,target(BUCKET));
         }
-        for(String op:BACKGROUND)if("allow".equals(t.get(op))&&t.parsed.get(op).uid.isEmpty()
-                &&(prior==null||"allow".equals(prior.optString(op))))values.put(op,target(op));
+        for(String op:BACKGROUND){
+            if(!supported(op))continue;
+            String k=prior!=null&&prior.has(UID+op)?UID+op:op;
+            if(reversible(t.get(k))&&(prior==null||prior.optString(k).equals(t.get(k))))values.put(k,target(k));
+        }
         if(prior!=null)values.keySet().retainAll(keys(prior));
         return values;
     }
 
     // The same peer check protects package-only writes and refresh repairs.
     // Only a fully rolled back first attempt can discard its new journal.
-    private boolean scopeIntact(String p,String id,String peer,Map<String,String> changes,Sample after,boolean first)throws Exception{
+    private boolean scopeIntact(String p,String id,String peer,Map<String,String> changes,Sample before,Sample after,boolean first)throws Exception{
         String actual=null;
         try{actual=peerState(p);}catch(Exception ignored){}
         if(peer.equals(actual))return true;
         Map<String,String> revert=new LinkedHashMap<>();
-        for(String k:changes.keySet())if("ignore".equals(after.get(k)))revert.put(k,"allow");
+        for(String k:changes.keySet())if("ignore".equals(after.get(k))&&reversible(before.get(k)))revert.put(k,before.get(k));
         write(p,id,revert,true);
         Sample restored=readBack(p,revert);
-        for(String k:changes.keySet())if(!"allow".equals(restored.get(k)))return false;
+        for(String k:changes.keySet())if(!before.get(k).equals(restored.get(k)))return false;
         if(first&&id.equals(identity(p,true)))save(p,null);
         return false;
     }
@@ -487,9 +547,37 @@ final class RestrictionPolicy {
             return new Target(identity(p,true),true);
         }
     }
+    // Never infer success from a command receipt. Record only modes and return status.
+    private static void trace(String p,Sample before,Sample after,Map<String,String> changes,String raw){
+        StringBuilder b=new StringBuilder("ops pkg=").append(p);
+        for(String k:changes.keySet()){
+            b.append(' ').append(k).append('=').append(before.get(k)).append('>')
+                .append(changes.get(k)).append('/').append(after.get(k)).append(':');
+            int i=raw.indexOf("@MA:"+k+"\n"),e=i<0?-1:raw.indexOf("@RC:",i);
+            if(field(raw,k)!=null)b.append("ok");
+            else if(e<0)b.append("missing");
+            else{
+                String reason=raw.substring(i,e).toLowerCase(Locale.ROOT);
+                b.append(reason.contains("permission")||reason.contains("securityexception")?"denied":
+                    reason.contains("unknown")?"unsupported":"error");
+            }
+        }
+        AdbService.opDiag(b.toString());
+    }
+    private static boolean needsUid(Sample t,String op){
+        Reading r=t.parsed.get(op);
+        return r!=null&&reversible(r.uid)&&!blocked(r.pkg);
+    }
+    private static String liveKey(Sample t,String op){
+        return t.parsed.get(op).uid.isEmpty()?op:UID+op;
+    }
     private JSONObject apply(String p,boolean undo,boolean resetAllowed,boolean manualPackage)throws Exception{
+        return apply(p,undo,resetAllowed,manualPackage,null);
+    }
+    private JSONObject apply(String p,boolean undo,boolean resetAllowed,boolean manualPackage,String only)throws Exception{
+        boolean one=only!=null;
         if(manualPackage&&!packageCandidate(p))return result("conflict",false).put("reason","identity");
-        if(undo&&db.contains(INITIAL+p))db.edit().remove(INITIAL+p).apply();
+        if(undo&&!one&&db.contains(INITIAL+p))db.edit().remove(INITIAL+p).apply();
         JSONObject j=entry(p);
         if(undo&&resetAllowed&&!j.has("before"))return resetBackground(p);
         boolean oldFg=j.optBoolean("foregroundOnly");
@@ -499,52 +587,108 @@ final class RestrictionPolicy {
         String id=target.id;
         JSONObject original=j.optJSONObject("before");
         if(original!=null&&!id.equals(j.optString("id")))return result("conflict",false).put("reason","installChanged");
-        if(undo&&original==null)return result("legacy",false);
+        if(undo&&original==null&&!one)return result("legacy",false);
         if(undo && resetAllowed)return result("conflict",false);
-        if(!undo && original!=null)return result("pending",false);
+        if(!undo && original!=null&&!one)return result("pending",false);
+        if(one&&original!=null&&(scoped!=j.optBoolean("packageOnly")||oldFg||j.optBoolean("stopRepair")))
+            return result("conflict",false);
+        boolean fresh=original==null;
+        if(fresh)original=new JSONObject();
         String peers=null;
         if(scoped){
             if(!undo){
-                if(db.contains(PREFIX+p)||legacy().contains(p))return result("conflict",false);
+                if(!one&&(db.contains(PREFIX+p)||legacy().contains(p)))return result("conflict",false);
                 peers=peerState(p);
                 if(peers==null)return result("settings",false).put("reason","scopeUnavailable");
                 j.put("packageOnly",true);
             }else{
                 for(String op:keys(original))if(!BACKGROUND.contains(op)||
-                        (oldFg&&!OPS[2].equals(op))||!"allow".equals(original.optString(op)))return result("conflict",false);
+                        (oldFg&&!OPS[2].equals(op))||!reversible(original.optString(op)))return result("conflict",false);
             }
         }
         Sample t=readOne(p);
-        Map<String,String> changes;
+        Map<String,String> changes=new LinkedHashMap<>();
+        String singleKey=one?liveKey(t,only):"";
+        if(one&&undo&&!original.has(singleKey)){
+            Reading reading=t.parsed.get(only);
+            if(!explicitBlock(reading)&&!(uidKey(singleKey)&&!scoped&&"ignore".equals(reading.uid)&&soleOwner(p,id)))
+                return result("changed",false);
+            if(!"ignore".equals(t.get(singleKey))&&!platformAllows(Collections.singleton(only)))return result("conflict",false);
+            original.put(singleKey,"allow");
+        }
         if(!undo){
-            if(legacy().contains(p)&&t.hasEvidence(scoped))return result("legacy",false);
-            original=new JSONObject();
+            if(!one&&legacy().contains(p)&&t.hasEvidence(scoped))return result("legacy",false);
             changes=plan(t,scoped,null);
-            if(changes.isEmpty())return result(t.hasEvidence(scoped)?"external":"unknown",false);
-            for(String k:changes.keySet())original.put(k,t.get(k));
-            j.put("id",id).put("snapshot",t.json()).put("before",original).put("created",System.currentTimeMillis())
-             .put("level",t.level).put("primary",t.get(OPS[0]));
+            if(one)changes.keySet().retainAll(Collections.singleton(only));
+            if(manualPackage&&!scoped){
+                for(String op:BACKGROUND)if((!one||only.equals(op))&&needsUid(t,op)&&soleOwner(p,id))
+                    changes.put(UID+op,"ignore");
+            }
+            if(changes.isEmpty()){
+                StringBuilder modes=new StringBuilder();
+                for(String op:BACKGROUND)modes.append(' ').append(op).append('=').append(t.get(liveKey(t,op)));
+                AdbService.opDiag("policy no transitions pkg="+p+" scoped="+scoped+modes);
+                return result(t.hasEvidence(scoped)?"external":"unknown",false);
+            }
+            for(String k:changes.keySet())if(!original.has(k))original.put(k,t.get(k));
         }else{
-            changes=new LinkedHashMap<>();
-            // Never undo a setting that changed outside the operation.
+            // Never undo a setting changed outside this operation.
             for(String k:keys(original)){
+                if(one&&!singleKey.equals(k))continue;
                 if(target(k).equals(t.get(k)))changes.put(k,original.getString(k));
             }
+            if(one&&changes.isEmpty())return result("changed",false);
             // Android 14 may retain restricted_bucket if bucket is restored before RUN_ANY.
             if(changes.containsKey(BUCKET)){changes.remove(BUCKET);changes.put(BUCKET,original.getString(BUCKET));}
             if(changes.containsKey(WHITE)){changes.remove(WHITE);changes.put(WHITE,"user");}
         }
-        if(scoped&&!undo){
+        if(fresh)j.put("id",id).put("snapshot",t.json()).put("before",original).put("created",System.currentTimeMillis())
+            .put("level",t.level).put("primary",t.get(OPS[0]));
+        if(scoped&&!undo||one&&undo){
             Sample recheck=readOne(p);
-            for(String k:changes.keySet())if(!"allow".equals(recheck.get(k)))return result("changed",false);
+            for(String k:changes.keySet())if(!t.get(k).equals(recheck.get(k)))return result("changed",false);
         }
-        if(undo)j.put("stopRepair",true);
+        if(undo&&!one)j.put("stopRepair",true);
         save(p,j.put("phase",undo?"undo":"apply"));
         String raw=write(p,id,changes,scoped);
         Sample after=readBack(p,changes);
         if(!identity(p,scoped).equals(id))return result("conflict",false);
-        if(scoped&&!undo&&!scopeIntact(p,id,peers,changes,after,true))
+        trace(p,t,after,changes,raw);
+        // A successful package command can be a no-op on an OEM build. Escalate only
+        // unchanged, readable modes, once, for a confirmed single-package app UID.
+        if(manualPackage&&!undo&&!scoped){
+            Map<String,String> fallback=new LinkedHashMap<>();
+            for(String k:changes.keySet())if(BACKGROUND.contains(k)&&field(raw,k)!=null&&
+                    reversible(t.get(k))&&t.get(k).equals(after.get(k))&&after.parsed.get(k).uid.isEmpty())
+                fallback.put(UID+k,"ignore");
+            if(!fallback.isEmpty()&&soleOwner(p,id)){
+                for(String k:fallback.keySet()){
+                    String op=k.substring(UID.length());
+                    changes.remove(op);original.remove(op);
+                    original.put(k,after.get(k));changes.put(k,"ignore");
+                    if(one)singleKey=k;
+                }
+                save(p,j);
+                String retry=write(p,id,fallback,false);
+                Sample reread=readBack(p,fallback);
+                trace(p,after,reread,fallback,retry);
+                if(!id.equals(identity(p)))return result("conflict",false);
+                after=reread;raw+=retry;
+            }
+        }
+        if(scoped&&!undo&&!scopeIntact(p,id,peers,changes,t,after,fresh))
             return result("conflict",false).put("reason","scopeUnavailable").put("managed",db.contains(PREFIX+p));
+        if(one){
+            String finalMode=after.get(singleKey);
+            boolean ok=changes.get(singleKey).equals(finalMode);
+            if(undo&&ok){
+                original.remove(singleKey);
+                forgetInitialOp(p,only);
+            }else if(!undo&&finalMode.equals(t.get(singleKey)))original.remove(singleKey);
+            save(p,original.length()==0?null:j.put("phase",ok?"verified":"pending").put("partial",true));
+            return result(ok?"verified":"pending",ok).put("packageOnly",scoped).put("mode",finalMode)
+                .put("actual",snapshot(p,after,status(after,scoped)));
+        }
         boolean uncertain=false,conflict=false;
         int hits=0;
         for(String k:keys(original)){
@@ -569,7 +713,7 @@ final class RestrictionPolicy {
             boolean primary="allow".equals(j.optString("primary"));
             boolean leftover=!scoped&&after.systemBlocked()&&!"background_restricted".equals(j.optString("level"))
                      &&!"hibernation".equals(j.optString("level"));
-            if(!scoped&&primary&&!"allow".equals(after.get(OPS[0])))uncertain=true;
+            if(!scoped&&primary&&blocked(after.get(OPS[0])))uncertain=true;
             if(!scoped&&"adaptive_bucket".equals(j.optString("level"))&&"restricted_bucket".equals(after.level))uncertain=true;
             if(!scoped&&!UNKNOWN.equals(j.optString("level")) && UNKNOWN.equals(after.level))uncertain=true;
             ok=original.length()==0&&!uncertain&&!conflict&&!leftover;
@@ -592,6 +736,19 @@ final class RestrictionPolicy {
         }
         return result(state,ok).put("packageOnly",scoped).put("managed",db.contains(PREFIX+p))
             .put("backgroundResidual",after.backgroundEvidence(scoped)).put("residual",after.hasEvidence(scoped)).put("actual",after.json());
+    }
+    private void forgetInitialOp(String p,String op){
+        String key=INITIAL+p;
+        if(!db.contains(key))return;
+        String text=db.getString(key,"");
+        int sep=text.indexOf('|');
+        if(sep<1)return;
+        try{
+            int bits=Integer.parseInt(text.substring(0,sep))&~(1<<BACKGROUND.indexOf(op));
+            SharedPreferences.Editor e=db.edit();
+            if(bits==0)e.remove(key);else e.putString(key,bits+text.substring(sep));
+            e.apply();
+        }catch(NumberFormatException ignored){}
     }
     static JSONObject result(String status,boolean ok)throws Exception{
         return new JSONObject().put("state",status).put("ok",ok);
@@ -742,23 +899,63 @@ final class RestrictionPolicy {
             return "2".equals(choice)?result("unknown",false):single(p,op,"1".equals(choice));
         }
     }
+    // Exact alarms are a separate special access. Do not infer them from a bulk
+    // restriction or from MODE_DEFAULT alone. Only a declared schedule op is editable.
+    private JSONObject alarmControl(String p,Sample t)throws Exception{
+        if(Build.VERSION.SDK_INT<31)return null;
+        PackageManager pm=ctx.getPackageManager();
+        PackageInfo info;
+        try{info=pm.getPackageInfo(p,PackageManager.GET_PERMISSIONS);}catch(Exception unavailable){return null;}
+        if(info.applicationInfo==null||info.requestedPermissions==null||info.applicationInfo.targetSdkVersion<31)return null;
+        List<String> declared=Arrays.asList(info.requestedPermissions);
+        String use="android.permission.USE_EXACT_ALARM";
+        boolean fixed=Build.VERSION.SDK_INT>=33&&declared.contains(use)&&pm.checkPermission(use,p)==PackageManager.PERMISSION_GRANTED;
+        if(!fixed&&!declared.contains("android.permission.SCHEDULE_EXACT_ALARM"))return null;
+        String path=info.applicationInfo.sourceDir;
+        fixed|="user".equals(t.get(WHITE))||"system".equals(t.get(WHITE))||
+            pm.checkSignatures(p,"android")==PackageManager.SIGNATURE_MATCH||path!=null&&path.contains("/priv-app/");
+        String mode=t.get(ALARM);
+        boolean def="default".equals(mode);
+        boolean on=fixed||"allow".equals(mode)||(def&&(Build.VERSION.SDK_INT<34||info.applicationInfo.targetSdkVersion<33));
+        return new JSONObject().put("mode",fixed?"allow":mode).put("checked",on)
+            .put("toggle",!fixed&&(def||"allow".equals(mode)||"ignore".equals(mode)||"deny".equals(mode)||"errored".equals(mode)));
+    }
+    private JSONObject setAlarm(String p,boolean allow)throws Exception{
+        Target who=targetFor(p,true);
+        Sample before=readOne(p);
+        JSONObject control=alarmControl(p,before);
+        if(control==null||!control.optBoolean("toggle"))return result("unavailable",false);
+        String dbKey=privateKey(p,ALARM);
+        String key=who.id+"|";
+        String saved=db.getString(dbKey,"");
+        String old=before.get(ALARM),wanted=allow?"allow":"ignore";
+        if(allow==control.optBoolean("checked")&&!"default".equals(old))
+            return result("verified",true).put("mode",old).put("checked",allow);
+        // Preserve the actual default when undoing a verified change.
+        boolean restore=saved.equals(key+old+"|default");
+        if(restore)wanted="default";
+        if("default".equals(old)&&!db.edit().putString(dbKey,key+wanted+"|default").commit())return result("pending",false);
+        Map<String,String> change=Collections.singletonMap(ALARM,wanted);
+        String raw=write(p,who.id,change,who.scoped);
+        Sample after=readBack(p,change);
+        trace(p,before,after,change,raw);
+        JSONObject view=alarmControl(p,after);
+        boolean ok=view!=null&&view.optBoolean("toggle")&&who.id.equals(identity(p,who.scoped))&&
+                wanted.equals(after.get(ALARM))&&view.optBoolean("checked")==allow;
+        if(restore&&ok||"default".equals(after.get(ALARM)))db.edit().remove(dbKey).apply();
+        return result(ok?"verified":"pending",ok).put("mode",after.get(ALARM)).put("checked",view!=null&&view.optBoolean("checked"))
+            .put("actual",snapshot(p,after,status(after,who.scoped)));
+    }
     JSONObject single(String p,String op,boolean allow)throws Exception{
         synchronized(WRITER){
-            String id;
-            try{id=identity(p);}
-            catch(IdentityError e){return result("conflict",false).put("reason",e.reason);}
-            if(!Arrays.asList(OPS).contains(op))return result("unknown",false);
-            Sample t=readOne(p);
-            String old=t.get(op),wanted=allow?"allow":"ignore";
-            if(!known(old)||"foreground".equals(old)||"errored".equals(old))return result("unknown",false);
-            if(old.equals(wanted))return result("verified",true).put("mode",old);
-            JSONObject j=entry(p);
-            if(j.has("before")&&j.getJSONObject("before").has(op))return result("conflict",false);
-            String raw=write(p,id,Collections.singletonMap(op,wanted));
-            Sample after=readOne(p);
-            boolean ok=id.equals(identity(p))&&field(raw,op)!=null&&wanted.equals(after.get(op));
-            if(OPS[0].equals(op)&&allow&&after.systemBlocked())ok=false;
-            return result(ok?"verified":"pending",ok).put("mode",after.get(op));
+            if(!packageCandidate(p))return result("conflict",false);
+            try{
+                if(ALARM.equals(op))return setAlarm(p,allow);
+                if(!BACKGROUND.contains(op)||!supported(op))return result("unknown",false);
+                JSONObject answer=apply(p,allow,false,true,op);
+                if(answer.optBoolean("ok"))answer.put("checked",allow);
+                return answer;
+            }catch(IdentityError e){return result("conflict",false).put("reason",e.reason);}
         }
     }
 
@@ -810,7 +1007,8 @@ final class RestrictionPolicy {
                 observed=Integer.parseInt(data[0]);
             }
             if(!id.equals(identity(p,scoped)))return false;
-            Map<String,String> needed=plan(readOne(p),scoped,prior);
+            Sample before=readOne(p);
+            Map<String,String> needed=plan(before,scoped,prior);
             if(prior==null){
                 needed.remove(WHITE);
                 for(int i=0;i<BACKGROUND.size();i++)if((observed&(1<<i))==0)needed.remove(OPS[i]);
@@ -821,7 +1019,7 @@ final class RestrictionPolicy {
             if(peer==null)return false;
             String raw=write(p,id,needed,scoped);
             Sample after=readBack(p,needed);
-            if(scoped&&!scopeIntact(p,id,peer,needed,after,false)){
+            if(scoped&&!scopeIntact(p,id,peer,needed,before,after,false)){
                 AdbService.opDiag("repair restriction pkg="+p+" peer conflict");
                 return true;
             }
@@ -856,6 +1054,11 @@ final class RestrictionPolicy {
         if(Build.VERSION.SDK_INT>=31)
             append(s,"standby","am get-standby-bucket --user 0");
         if(whiteCheck)append(s,"idle","cmd deviceidle whitelist");
+        // query-op omits UID-only entries on some Android versions. Filter on device;
+        // never parse a Package block or another user's modes as an owner UID override.
+        if(Build.VERSION.SDK_INT>=29)append(s,"uids","dumpsys appops | awk '/^  Uid /{u=$2;next} /^    Package /{u=\"\"} "+
+            "u~/^u0a[0-9]+:$/ && $1~/^(RUN_ANY_IN_BACKGROUND|RUN_IN_BACKGROUND|START_FOREGROUND|WAKE_LOCK):$/ && "+
+            "$2~/^mode=(ignore|deny|errored)$/{print u,$1}'");
         String raw="";
         try{raw=read(s);}catch(Exception ignored){}
         for(int i=0;i<BACKGROUND.size();i++)for(String m:new String[]{"ignore","deny"}){
@@ -871,6 +1074,25 @@ final class RestrictionPolicy {
                     x.found.add(p);
                 }else if(!p.isEmpty()){x.snapshotReady=false;if(i<2)x.complete=false;}
             }
+        }
+        String overrides=field(raw,"uids");
+        if(overrides!=null&&!overrides.isEmpty())for(String line:overrides.split("\n")){
+            String[] v=line.split(": ");
+            if(v.length!=2||!v[0].matches("u0a[0-9]{1,4}")||!v[1].endsWith(":"))continue;
+            int i=BACKGROUND.indexOf(v[1].substring(0,v[1].length()-1));
+            if(i<0)continue;
+            int uid=10000+Integer.parseInt(v[0].substring(3));
+            try{
+                PackageManager pm=ctx.getPackageManager();
+                String[] names=pm.getPackagesForUid(uid);
+                if(names==null||names.length!=1||!packageCandidate(names[0]))continue;
+                String p=names[0];
+                PackageInfo pi=pm.getPackageInfo(p,0);
+                if(pi.applicationInfo==null||pi.applicationInfo.uid!=uid||pi.sharedUserId!=null)continue;
+                x.found.add(p);
+                if(i==0)x.primary.add(p);
+                if(checkLoss)mask.put(p,(mask.containsKey(p)?mask.get(p):0)|(1<<i));
+            }catch(Exception unavailable){/* No inferred target without package ownership. */}
         }
         if(!x.complete){
             // Older Android lacks query-op. Keep evidence for user 0 only.
@@ -916,7 +1138,7 @@ final class RestrictionPolicy {
                 if(checkLoss&&x.complete&&!"conflict".equals(tag)&&wants(j)){
                     int bits=mask.containsKey(p)?mask.get(p):0;
                     JSONObject before=j.getJSONObject("before");
-                    for(int i=0;i<BACKGROUND.size();i++)if(before.has(OPS[i])&&(bits&(1<<i))==0)x.repair.add(p);
+                    for(int i=0;i<BACKGROUND.size();i++)if((before.has(OPS[i])||before.has(UID+OPS[i]))&&(bits&(1<<i))==0)x.repair.add(p);
                     if(before.has(BUCKET)&&standby!=null&&(bits&16)==0)x.repair.add(p);
                     if(before.has(WHITE)&&idle!=null&&("\n"+idle).contains("\nuser,"+p+","))x.repair.add(p);
                 }

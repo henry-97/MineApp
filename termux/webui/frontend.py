@@ -4907,9 +4907,7 @@ function openAppOps(pkg){
       }
       var ops = d.ops || [];
       var h = '<div class="sf-pkg" style="margin:2px 0 6px">' + escHtml(pkg) + '</div>';
-      if(d.policy)h+=policyCard(d.policy);
-      var guard=d.policy&&restrictionReason(d.policy.reason);
-      if(guard)h+='<button type="button" class="choice-btn" id="guardSettings">'+policyText('系统设置','App settings')+'</button>';
+      if(d.policy)h+='<div class="ops-audit">'+policyCard(d.policy)+'</div>';
       if (d.safe === 'u'){
         h += '<div class="sf-adv u">' + T('opsCritWarn') + '</div>';
       }
@@ -4917,13 +4915,14 @@ function openAppOps(pkg){
       for (var i = 0; i < ops.length; i++){
         var it = ops[i];
         if (it.group !== 'bg') continue;
-        var allowed = it.mode==='allow'||it.mode==='default';
+        var allowed = typeof it.checked==='boolean'?it.checked:it.mode==='allow'||it.mode==='foreground'||it.mode==='default';
         var label = T('op_' + it.op) || it.op;
         h += '<div class="op-row">'
            +   '<div class="op-l"><div class="op-nm">' + escHtml(label) + '</div>'
-           +     '<div class="op-tm">' + escHtml(fmtOpTime(it)) + '</div></div>'
-           +   '<label class="switch"><input type="checkbox" data-op="' + escHtml(it.op) + '"'
-           + (allowed?' checked':'')+(guard||it.mode==='?'?' disabled':'') + '><span class="slider"></span></label>'
+           +     '<div class="op-tm">' + escHtml(it.op==='SCHEDULE_EXACT_ALARM'&&it.mode==='default'?T('opsDefault'):fmtOpTime(it)) + '</div></div>'
+           + (it.toggle===false||it.mode==='?'?'<span class="op-badge">'+escHtml(opModeText(it.mode))+'</span>':
+             '<label class="switch"><input type="checkbox" data-op="' + escHtml(it.op) + '"'
+             + (allowed?' checked':'') + '><span class="slider"></span></label>')
            + '</div>';
       }
       h += '<div class="op-sec">' + T('opsSecPriv') + '</div>';
@@ -4954,8 +4953,6 @@ function openAppOps(pkg){
       }
       h += '<div class="info-note">' + T('opsNote') + '</div>';
       body.innerHTML = h;
-      var settings=body.querySelector('#guardSettings');
-      if(settings)settings.onclick=function(){openPolicySettings(pkg);};
       body.querySelectorAll('.op-modes button').forEach(function(btn){
         btn.onclick=function(){
           var bar=btn.parentNode,mode=btn.dataset.mode;
@@ -4993,8 +4990,16 @@ function openAppOps(pkg){
             .then(function(res){
               if(!privacy){endPolicy();setTimeout(function(){load(true,true);},350);}
               el.disabled=false;
+              if(!privacy&&body.contains(el)&&res&&res.actual&&res.actual.pkg===pkg){
+                var audit=body.querySelector('.ops-audit');
+                if(audit)audit.innerHTML=policyCard(res.actual);
+                if(opName==='SCHEDULE_EXACT_ALARM'){
+                  var alarm=ops.find(function(item){return item.op===opName;});
+                  el.closest('.op-row').querySelector('.op-tm').textContent=res.mode==='default'?T('opsDefault'):fmtOpTime(alarm);
+                }
+              }
               if (res && res.ok){
-                var actualAllow = (res.mode !== 'ignore' && res.mode !== 'deny');
+                var actualAllow = typeof res.checked==='boolean'?res.checked:!['ignore','deny','errored'].includes(res.mode);
                 el.checked = actualAllow;
                 toast(T('updDone'));
                 permsData = null;
@@ -5002,8 +5007,8 @@ function openAppOps(pkg){
                   setTimeout(function(){ loadPermsSummary(true); }, 300);
                 }
               } else {
-                el.checked = !wantAllow;
-                toast(privacy?policyText('设置未生效','Setting not applied'):T('updDone'));
+                el.checked = res&&typeof res.checked==='boolean'?res.checked:!wantAllow;
+                toast(policyText('设置未生效','Setting not applied'));
               }
             })
             .catch(function(err){
