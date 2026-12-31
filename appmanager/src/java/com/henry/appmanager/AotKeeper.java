@@ -308,10 +308,10 @@ final class AotKeeper {
         }
     }
 
-    /** 一次批量读取全机 dexopt 的主 ABI 编译状态（<1s）；失败返回 null。 */
+    /** Prefer the ART shell interface. Avoid a PackageManager dump on Android 14+. */
     static Map<String,String> queryAllDexoptStatus(AdbService svc) {
-        return DexoptStatus.all(svc.shellSlow(
-                "dumpsys package dexopt | grep -E '^  \\[|\\[status='",30000));
+        String cmd = android.os.Build.VERSION.SDK_INT >= 34 ? "pm art dump" : "dumpsys package dexopt";
+        return DexoptStatus.all(svc.shellSlow(cmd + " | grep -E '^ *\\[|\\[status='",30000));
     }
 
     private static Map<String, Long> installedUserAppVersions(Context app) {

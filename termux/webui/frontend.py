@@ -1154,6 +1154,17 @@ function saveAot(){ localStorage.setItem('aot', JSON.stringify(Array.from(aotDon
    重装 / pm clear 后本地记录会清空，但设备上的编译结果还在 —— 不同步就会全显示「未开启」。 */
 var aotSynced = false;
 var aotSyncing = false;
+function scheduleAot(valid){
+  if (aotSyncing || aotSynced || document.hidden) return;
+  var age = Date.now() - Number(localStorage.getItem('aotCheckedAt') || 0);
+  if (age >= 0 && age < 6*3600000) return;
+  setTimeout(function(){
+    if (!valid() || busy || document.hidden || aotSynced || aotSyncing || !adbOk) return;
+    if (Date.now() - aotAt < 120000) return;
+    aotAt = Date.now();
+    syncAot();
+  },4000);
+}
 function syncAot(){
   if (aotSyncing || !adbOk) return;
   aotSyncing = true;
@@ -1162,7 +1173,6 @@ function syncAot(){
     .then(function(m){
       aotSyncing = false;
       if (!m || typeof m !== 'object' || m.__err) return;
-      aotSynced = true;
       // 🔴 以设备状态为准「重建」，不再只增不删：
       //    OTA / 系统清理 / 手动 verify 都会把 speed 降回 speed-profile，
       //    只增的话界面会长期显示「已编译」，与实际不符（2026-12-01 修）。
@@ -1184,6 +1194,8 @@ function syncAot(){
       var changed = fresh.size !== aotDone.size;
       if (!changed){ aotDone.forEach(function(k){ if (!fresh.has(k)) changed = true; }); }
       if (changed){ aotDone = fresh; saveAot(); render(); }
+      aotSynced = true;
+      if (HAS_BRIDGE) localStorage.setItem('aotCheckedAt', String(Date.now()));
     })
     .catch(function(){ aotSyncing = false; });
 }
@@ -1332,8 +1344,6 @@ var I18N = {
     tNameOk: '名称已更新，桌面图标稍后刷新', tNameFail: '已保存，桌面名称未能修改',
     tuneTitle: '性能调优',
     tunePerf: '性能模式', tunePerfSub: '提速省电',
-    tuneSave: '省电模式', tuneSaveSub: '限制后台活动以延长续航',
-    tuneBal: '均衡模式', tuneBalSub: '默认的功耗与性能折中',
     tunePinScreenKeep: '建标亮屏保活',
     tunePinScreenKeepSub: '亮屏期间暂不计时、始终保活，息屏后才按建标保活时长（{s}s）倒计时归档',
     tunePinScreenKeepOn: '已开启建标亮屏保活（亮屏常保活，息屏 {s}s 后归档）',
@@ -1756,8 +1766,6 @@ var I18N = {
     tNameOk: 'Name updated, launcher label refreshes shortly', tNameFail: 'Saved, but launcher label could not change',
     tuneTitle: 'Performance tuning',
     tunePerf: 'Performance mode', tunePerfSub: 'Speed and battery life',
-    tuneSave: 'Battery saver', tuneSaveSub: 'Limit background activity to extend battery life',
-    tuneBal: 'Balanced mode', tuneBalSub: 'Default power/performance trade-off',
     tunePinScreenKeep: 'Pin screen-on keep-alive',
     tunePinScreenKeepSub: 'Keep pinned apps awake while screen is on; start {s}s archive countdown only after screen off',
     tunePinScreenKeepOn: 'Pin screen-on keep-alive enabled (archives {s}s after screen off)',
@@ -5444,7 +5452,9 @@ function runStats(d,rev,epoch){
     progressLabel(s.with_pss?policyText('列表 ','List ')+(base/1000).toFixed(1)+'s · '+policyText('全部 ','All ')+(total/1000).toFixed(1)+'s':policyText('部分统计不可用','Partial data'));
     setTimeout(function(){if(valid()&&!busy)updateStat();},3500);
     setTimeout(function(){if(valid())saveCache(d);},50);
-    if(!aotSynced||Date.now()-aotAt>120000){aotAt=Date.now();syncAot();}
+    // An all-package dexopt check is independent of a list refresh. The
+    // versioned keys already invalidate individual apps after an update.
+    scheduleAot(valid);
   }).catch(function(){
     if(rev!==listGeneration)return;
     clearInterval(statTimer);statsBusy=false;
@@ -6929,10 +6939,6 @@ function renderTune(){
   if(!HAS_BRIDGE||d.modeDirect===true||d.compat===true){
     h += trowSwitch('perf',T('tunePerf'),T('tunePerfSub'),d.perf);
     h += '<div class="info-note" style="border-top:0;margin:2px 0 0;padding:0 0 12px;border-bottom:0.5px solid var(--line)">'+T('perfNote')+'</div>';
-    if(!d.compat){
-      h += trowSwitch('save', T('tuneSave'), T('tuneSaveSub'), d.save);
-      h += trowSwitch('balanced', T('tuneBal'), T('tuneBalSub'), d.balanced);
-    }
   }
   var pinSec = parseInt(d.shortcut_keep_sec, 10);
   if (!pinSec || pinSec < 1) pinSec = 30;
@@ -7229,7 +7235,7 @@ document.getElementById('tuneBody').addEventListener('change', function(e){
   if (!cb) return;
   var key = cb.getAttribute('data-tune');
   if(key==='boot_recover'){bootQuery(cb.checked?'on':'off');return;}
-  if(key==='perf'||key==='save'||key==='balanced'){setPower(key,cb,true);return;}
+  if(key==='perf'){setPower(key,cb,true);return;}
   cb.disabled = true;
   tunePost(key + '=' + (cb.checked ? '1' : '0')).then(function(d){
     tuneData = d;

@@ -3595,7 +3595,7 @@ public class Bridge {
      *
      * 前端把「哪些包已 AOT」记在 localStorage（pkg@ver），pm clear / 重装后这份记录就没了，
      * 但设备上的编译结果还在 —— 于是界面全显示「未开启」，与实际不符。
-     * 这里用 `dumpsys package dexopt` 一次性把所有包的 compiler status 取回来，
+     * 复用 AotKeeper 批量读取实际编译状态，
      * 前端据此把 status=speed 的包标成已开启。
      */
     @JavascriptInterface

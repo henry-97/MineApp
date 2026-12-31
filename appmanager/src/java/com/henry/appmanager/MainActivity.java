@@ -355,9 +355,7 @@ public class MainActivity extends Activity {
                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 100);
             }
-            Intent it = new Intent(this, KeepAliveService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(it);
-            else startService(it);
+            KeepAliveService.fromUser(this);
         } catch (Exception e) {
             // 通知服务起不来不应影响主功能
         }

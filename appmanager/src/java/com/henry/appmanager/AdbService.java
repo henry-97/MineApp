@@ -2354,25 +2354,47 @@ public class AdbService {
         }
     }
 
-    private Set<String> getSuspendedShell() {
-        Set<String> out = new HashSet<String>();
-        try {
-            String dump = shR("dumpsys package packages | grep -E 'Package \\[|User 0:.*suspended=true'");
-            if (dump == null || dump.isEmpty()) return out;
-            String curPkg = null;
-            for (String raw : dump.split("\n")) {
-                String s = raw.trim();
-                if (s.startsWith("Package [")) {
-                    int end = s.indexOf(']');
-                    if (end > 9) curPkg = s.substring(9, end).trim();
-                } else if (curPkg != null && s.contains("User 0:") && s.contains("suspended=true")) {
-                    out.add(curPkg);
-                }
+    private static final class StateRows {
+        final Set<String> suspended=new HashSet<>();
+        final StringBuilder overrides=new StringBuilder();
+        boolean uidComplete;
+    }
+    // Read a fixed set of fields. Never fall back to a system-wide service dump.
+    private StateRows stateRows(boolean includeOps,int expected) {
+        String apk=resolveSelfApkPath();
+        if(apk==null)return null;
+        try{
+            String raw=policyRead("CLASSPATH='"+apk+"' /system/bin/app_process /system/bin "+
+                StateReader.class.getName()+(includeOps?" all":" suspended"));
+            if(raw==null)return null;
+            raw=raw.replace("\r","").trim();
+            int start=raw.indexOf("@MINE ");
+            if(start<0||!raw.endsWith("\n@DONE"))return null;
+            String[] lines=raw.substring(start).split("\n");
+            String[] header=lines[0].split(" ");
+            if(header.length!=3||Integer.parseInt(header[1])<expected)return null;
+            StateRows out=new StateRows();
+            out.uidComplete="1".equals(header[2]);
+            for(int i=1;i<lines.length-1;i++){
+                String row=lines[i];
+                if(row.startsWith("s/")&&RestrictionPolicy.valid(row.substring(2)))
+                    out.suspended.add(row.substring(2));
+                else if(includeOps&&out.uidComplete&&row.startsWith("pkg/"))out.overrides.append(row).append('\n');
+                else return null;
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "shell 读取暂停应用失败: " + t);
+            return out;
+        }catch(Exception unavailable){return null;}
+    }
+    private Set<String> getSuspendedShell(){
+        StateRows rows=stateRows(false,1);
+        if(rows!=null)return rows.suspended;
+        Set<String> local=getSuspendedLocal(0,null);
+        if(local==null)local=new HashSet<>();
+        // On unusual ROMs recheck only known suspended targets; no sweeping dumpsys package.
+        for(String p:recordedSuspendedPackages())if(!local.contains(p)&&RestrictionPolicy.packageCandidate(p)){
+            try{if(ownerState(p).suspended)local.add(p);}catch(Exception ignored){}
         }
-        return out;
+        return local;
     }
 
     /** 返回本应用已安装 APK 的绝对路径，供 L3 app_process 作为 CLASSPATH 加载 BinderUninstaller。 */
@@ -2806,18 +2828,8 @@ public class AdbService {
         }
     }
 
-    /** 常驻通知用的精简状态：电池 + 归档数 + 限制数。 */
-    /**
-     * 常驻通知用的摘要。
-     *
-     * @param full true = 完整取数（电池 + 归档/限制计数 + 内存）；
-     *             false = **只读内存**，用于高频刷新。
-     *
-     * 常驻通知每 3 秒刷一次内存，但电池段要跑 `dumpsys battery` 加
-     * `dumpsys batterystats | grep`（后者输出很大、解析也慢），归档/限制还要
-     * 再跑 4 条 pm / appops。这些数据本来几十秒才变一次，没必要每 3 秒全跑一遍 ——
-     * 拆成「3 秒只读 /proc/meminfo、60 秒全量」后，高频路径只剩一条极轻的命令。
-     */
+    // The notification never owns a package scan. Counts come from a verified
+    // foreground read; after invalidation the next list refresh publishes new totals.
     JSONObject summary(boolean full,JSONObject power) {
         JSONObject o = new JSONObject();
         try {
@@ -2826,17 +2838,6 @@ public class AdbService {
             // Lightweight ticks never query packages. Pick up a newer Home result
             // immediately instead of waiting for the next full notification tick.
             Totals counts=latestTotals;
-            if(full&&(counts==null||clock()-counts.at>=90000L)){
-                synchronized(listGate){
-                    counts=latestTotals;
-                    if(counts==null||clock()-counts.at>=90000L){
-                        long revision=inventory.generation();
-                        Packages view=new Packages();
-                        counts=view.totals(policy().index().found);
-                        if(revision==inventory.generation())latestTotals=counts;
-                    }
-                }
-            }
             if(counts!=null)o.put("archived",counts.archived).put("restricted",counts.restricted);
         } catch (Exception e) {
             Log.w(TAG, "summary 失败: " + e);
@@ -3959,7 +3960,6 @@ public class AdbService {
     private volatile Totals latestTotals;
     private static final class Totals {
         final int archived,restricted;
-        final long at=clock();
         Totals(int archived,int restricted){this.archived=archived;this.restricted=restricted;}
     }
 
@@ -3967,12 +3967,20 @@ public class AdbService {
     private final class Packages {
         final Set<String> active,all,system,disabled,suspended;
         final int rawDisabled;
+        final StateRows state;
+        String uidRows(){return state==null||!state.uidComplete?null:state.overrides.toString();}
         private final Map<String,Integer> modes=new HashMap<>();
         Packages() throws Exception {
             List<Set<String>> group=packageGroups();
             active=group.get(0);all=group.get(1);system=group.get(2);
             disabled=new HashSet<>(group.get(3));rawDisabled=disabled.size();
-            suspended=getSuspended(active.size(),disabled);
+            state=android.os.Build.VERSION.SDK_INT>=29?stateRows(true,active.size()):null;
+            if(state==null)suspended=getSuspended(active.size(),disabled);
+            else{
+                suspended=state.suspended;
+                Set<String> local=getSuspendedLocal(active.size(),disabled);
+                if(local!=null)suspended.addAll(local);
+            }
             for(String p:disabled)modes.put(p,disabledMode(p));
         }
         int mode(String p){Integer m=modes.get(p);return m==null?0:m;}
@@ -4260,7 +4268,8 @@ public class AdbService {
         long pkgMs = android.os.SystemClock.elapsedRealtime();
         long r0 = android.os.SystemClock.elapsedRealtime();
         RestrictionPolicy manager=policy();
-        RestrictionPolicy.Index policies=manager.index(repair||initial);
+        String uidRows=view.uidRows();
+        RestrictionPolicy.Index policies=manager.index(repair||initial,uidRows);
         if(initial&&Bridge.FOREGROUND&&optimizerChannel.get()==null)
             captureInitial(view,tempAwake,policies);
         boolean touched=false;
@@ -4276,7 +4285,8 @@ public class AdbService {
             }
         }
         if(touched){
-            RestrictionPolicy.Index checked=manager.index(true);
+            StateRows updated=stateRows(true,active.size());
+            RestrictionPolicy.Index checked=manager.index(true,updated!=null&&updated.uidComplete?updated.overrides.toString():null);
             if(checked.complete)for(String p:policies.repair){
                 if(!checked.repair.contains(p))deferredRepairs.remove("r"+p);
             }
@@ -4413,7 +4423,7 @@ public class AdbService {
             " hits="+namePlan.hits+" missing="+namePlan.pending()+" missingLabels="+uninstalledSys.size()+
             " archived="+frozen+" disabledOnly="+disabledOnly+" disabledRaw="+view.rawDisabled+
             " activeOverride="+conflicts+" suspended="+suspended.size()+" temp="+tempAwake.size()+
-            " pmRows="+verCache.size()+" launcherRows="+(shortcutableSet==null?0:shortcutableSet.size());
+            " uidRead="+(uidRows==null?"unavailable":uidRows.isEmpty()?"empty":"present")+" pmRows="+verCache.size()+" launcherRows="+(shortcutableSet==null?0:shortcutableSet.size());
         opDiag(timing);Log.i(TAG,timing);
         return out.toString();
     }

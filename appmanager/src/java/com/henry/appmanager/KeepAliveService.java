@@ -35,6 +35,14 @@ public class KeepAliveService extends Service {
     private static boolean starting;
     private volatile boolean automatic=true;
     private static volatile boolean waiting;
+    private volatile Notification currentNotice;
+    // A service already running after an update or accessibility reconnect
+    // does not get a second onCreate. Do not start a second FGS timeout.
+    static void fromUser(android.content.Context app){
+        Intent i=new Intent(app,KeepAliveService.class);
+        if(Build.VERSION.SDK_INT>=26&&sHandler==null)app.startForegroundService(i);
+        else app.startService(i);
+    }
     static void channelReady(){
         if(waiting)requestRefreshNow();
     }
@@ -71,12 +79,9 @@ public class KeepAliveService extends Service {
         }
     }
     /**
-     * 通知刷新节奏：**3 秒小刷新 / 60 秒大刷新**。
+     * 亮屏时小刷新更新内存和功率，低频刷新补充电池数据。
      *
-     * 小刷新只跑 `cat /proc/meminfo`（极轻），用来让「内存」这一行实时跳动；
-     * 电池、归档数、限制数这些几十秒才变一次的数据，每 20 次（=60 秒）才全量取一次。
-     * 原来每次刷新都跑一遍 `dumpsys battery` + `dumpsys batterystats`（输出很大）
-     * 加 4 条 pm/appops，高频下纯属浪费。
+     * 应用计数由首页刷新提供，通知线程不独立扫描应用和权限。
      */
     private static final long TICK_MS = 3000L;
     /** 全量刷新（电池健康 / 归档 / 限制）的间隔：亮屏 3 分钟、熄屏 30 分钟 */
@@ -201,7 +206,8 @@ public class KeepAliveService extends Service {
         waiting=false;
         try{
             createChannel();
-            startForeground(NOTICE_ID, buildNotification(appLabel(), "正在读取状态…"));
+            currentNotice=buildNotification(appLabel(), "正在读取状态…");
+            startForeground(NOTICE_ID,currentNotice);
         }catch(RuntimeException denied){
             AdbAutoRecover.startEvent(this,"status","failed_"+denied.getClass().getSimpleName());
             stopSelf();
@@ -408,7 +414,8 @@ public class KeepAliveService extends Service {
             text = "读取状态失败";
         }
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (nm != null) nm.notify(NOTICE_ID, buildNotification(title, text));
+        currentNotice=buildNotification(title,text);
+        if (nm != null) nm.notify(NOTICE_ID,currentNotice);
     }
 
     /**
@@ -487,6 +494,14 @@ public class KeepAliveService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if(!running)return START_NOT_STICKY;
+        if(startId>1&&Build.VERSION.SDK_INT>=26){
+            try{startForeground(NOTICE_ID,currentNotice);}
+            catch(RuntimeException denied){
+                AdbAutoRecover.startEvent(this,"status","renew_"+denied.getClass().getSimpleName());
+                stopSelfResult(startId);
+                return START_NOT_STICKY;
+            }
+        }
         if(intent!=null&&!intent.getBooleanExtra(AUTO,false)&&automatic){
             automatic=false;
             if(waiting)requestRefreshNow();

@@ -53,12 +53,7 @@ public class LaunchProxyActivity extends Activity {
 
     private static void ensureKeepAliveRunning(Context app) {
         try {
-            Intent svc = new Intent(app, KeepAliveService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                app.startForegroundService(svc);
-            } else {
-                app.startService(svc);
-            }
+            KeepAliveService.fromUser(app);
         } catch (Throwable ignored) { }
     }
 

@@ -1085,7 +1085,8 @@ final class RestrictionPolicy {
         boolean complete=true,snapshotReady=true;
     }
     Index index(){return index(false);}
-    Index index(boolean checkLoss) {
+    Index index(boolean checkLoss){return index(checkLoss,null);}
+    Index index(boolean checkLoss,String overrides) {
         Index x=new Index();
         Map<String,Integer> mask=x.mask;
         Map<String,?> records=db.getAll();
@@ -1102,12 +1103,8 @@ final class RestrictionPolicy {
         if(Build.VERSION.SDK_INT>=31)
             append(s,"standby","am get-standby-bucket --user 0");
         if(whiteCheck)append(s,"idle","cmd deviceidle whitelist");
-        // Supplement query-op using the same dump. Only explicit modes, never
-        // access/reject times. Keep package rows distinct from UID overrides.
-        if(Build.VERSION.SDK_INT>=29)append(s,"uids","dumpsys appops | awk '/^  Uid /{u=$2;p=\"\";next} /^    Package /{p=$2;next} "+
-            "u~/^u0[as][0-9]+:$/ && $1~/^(RUN_ANY_IN_BACKGROUND|RUN_IN_BACKGROUND|START_FOREGROUND|WAKE_LOCK):?$/ {"+
-            "op=$1;sub(/:$/,\"\",op);if(p==\"\" && $2~/^mode=(ignore|deny|errored)$/)print u,op \":\";"+
-            "else if(p!=\"\" && $2~/^(\\((ignore|deny|errored)\\):|mode=(ignore|deny|errored))$/)print \"pkg/\" p,op \":\"}'");
+        // Package query-op stays targeted. UID-only modes arrive with the same
+        // read-only package snapshot, never via a dump of the system AppOps history.
         String raw="";
         try{raw=read(s);}catch(Exception ignored){}
         for(int i=0;i<BACKGROUND.size();i++)for(String m:new String[]{"ignore","deny"}){
@@ -1124,46 +1121,16 @@ final class RestrictionPolicy {
                 }else if(!p.isEmpty()){x.snapshotReady=false;if(i<2)x.complete=false;}
             }
         }
-        String overrides=field(raw,"uids");
+        if(Build.VERSION.SDK_INT>=29&&overrides==null)x.snapshotReady=false;
         if(overrides!=null&&!overrides.isEmpty())for(String line:overrides.split("\n")){
             String[] v=line.split(": ");
-            if(v.length!=2||!v[1].endsWith(":"))continue;
+            if(v.length!=2||!v[0].startsWith("pkg/")||!v[1].endsWith(":"))continue;
             int i=BACKGROUND.indexOf(v[1].substring(0,v[1].length()-1));
-            if(i<0)continue;
-            if(v[0].startsWith("pkg/")){
-                String p=v[0].substring(4);
-                if(!valid(p))continue;
-                x.found.add(p);
-                if(i==0)x.primary.add(p);
-                if(checkLoss)mask.put(p,(mask.containsKey(p)?mask.get(p):0)|(1<<i));
-                continue;
-            }
-            if(!v[0].matches("u0a[0-9]{1,4}"))continue;
-            int uid=10000+Integer.parseInt(v[0].substring(3));
-            try{
-                PackageManager pm=ctx.getPackageManager();
-                String[] names=pm.getPackagesForUid(uid);
-                if(names==null||names.length!=1||!packageCandidate(names[0]))continue;
-                String p=names[0];
-                PackageInfo pi=pm.getPackageInfo(p,0);
-                if(pi.applicationInfo==null||pi.applicationInfo.uid!=uid||pi.sharedUserId!=null)continue;
-                x.found.add(p);
-                if(i==0)x.primary.add(p);
-                if(checkLoss)mask.put(p,(mask.containsKey(p)?mask.get(p):0)|(1<<i));
-            }catch(Exception unavailable){/* No inferred target without package ownership. */}
-        }
-        if(!x.complete){
-            // Older Android lacks query-op. Keep evidence for user 0 only.
-            try{
-                String dump=svc.policyRead("dumpsys appops | grep -E '^[[:space:]]*(Uid |Package |RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND|START_FOREGROUND|WAKE_LOCK)'");
-                String pkg=null;boolean owner=false;
-                for(String rawLine:dump.split("\n")){
-                    String l=rawLine.trim();
-                    if(l.startsWith("Uid ")){owner=l.startsWith("Uid u0");pkg=null;}
-                    else if(l.startsWith("Package ")&&l.endsWith(":"))pkg=l.substring(8,l.length()-1).trim();
-                    else if(owner&&valid(pkg)&&l.matches("(RUN_(ANY_)?IN_BACKGROUND|START_FOREGROUND|WAKE_LOCK):.*(ignore|deny|mode=1\\b).*"))x.found.add(pkg);
-                }
-            }catch(Exception ignored){}
+            String p=v[0].substring(4);
+            if(i<0||!packageCandidate(p))continue;
+            x.found.add(p);
+            if(i==0)x.primary.add(p);
+            if(checkLoss)mask.put(p,(mask.containsKey(p)?mask.get(p):0)|(1<<i));
         }
         String standby=field(raw,"standby");
         if(Build.VERSION.SDK_INT>=31&&standby==null)x.snapshotReady=false;
@@ -1200,7 +1167,7 @@ final class RestrictionPolicy {
                 if(checkLoss&&x.complete&&!"conflict".equals(tag)&&wants(j)){
                     int bits=mask.containsKey(p)?mask.get(p):0;
                     JSONObject before=j.getJSONObject("before");
-                    for(int i=0;i<BACKGROUND.size();i++)if((before.has(OPS[i])||before.has(UID+OPS[i]))&&(bits&(1<<i))==0)x.repair.add(p);
+                    for(int i=0;i<BACKGROUND.size();i++)if((before.has(OPS[i])||overrides!=null&&before.has(UID+OPS[i]))&&(bits&(1<<i))==0)x.repair.add(p);
                     if(before.has(BUCKET)&&standby!=null&&(bits&16)==0)x.repair.add(p);
                     if(before.has(WHITE)&&idle!=null&&("\n"+idle).contains("\nuser,"+p+","))x.repair.add(p);
                 }
