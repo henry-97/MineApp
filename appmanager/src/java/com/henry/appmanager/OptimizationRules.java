@@ -96,10 +96,15 @@ final class OptimizationRules {
     private static void add(Map<String,Rule> m,String group,String action,String... pkgs){
         for(String p:pkgs)if(m.put(p,new Rule(group,action))!=null)throw new IllegalStateException(p);
     }
-    // A boot dependency may still use reversible package AppOps. Never send it through L1-L4.
+    // The execution channel targets user 0. A reserved appId is not proof of a boot dependency.
+    static boolean ownerUid(int uid){return uid>=0&&uid<100000;}
+    static boolean ordinaryUid(int uid){return ownerUid(uid)&&uid>=10000;}
+    static boolean manager(String pkg){
+        return "com.henry.appmanager".equals(pkg)||"com.henry.appmanager.multi".equals(pkg);
+    }
     static boolean archiveProtected(String pkg,String grade,int uid,boolean persistent){
-        return "android".equals(pkg)||"u".equals(grade)||persistent||uid<10000||uid>=100000
-            ||"com.henry.appmanager".equals(pkg)||"com.henry.appmanager.multi".equals(pkg);
+        if(!ownerUid(uid)||manager(pkg)||"android".equals(pkg)||"u".equals(grade))return true;
+        return !archiveLevel(grade)&&(persistent||!ordinaryUid(uid));
     }
     static boolean archiveLevel(String level){
         return "r".equals(level)||"a".equals(level);
@@ -122,7 +127,7 @@ final class OptimizationRules {
     static String identityGuard(int uid,boolean shared,boolean persistent){
         if(uid==1000)return "systemUid";
         if(uid==1001)return "phoneUid";
-        if(uid<10000||uid>=100000)return "systemScope";
+        if(!ordinaryUid(uid))return "systemScope";
         if(shared)return "sharedUid";
         if(persistent)return "persistent";
         return "";

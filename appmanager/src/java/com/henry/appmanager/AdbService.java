@@ -353,7 +353,7 @@ public class AdbService {
             android.content.pm.ApplicationInfo ai=appCtx.getPackageManager().getApplicationInfo(p,0);
             String path=ai.sourceDir;
             String[] peers=appCtx.getPackageManager().getPackagesForUid(ai.uid);
-            return p.equals(ai.packageName)&&ai.uid>=10000&&ai.uid<100000&&peers!=null&&peers.length==1&&p.equals(peers[0])
+            return p.equals(ai.packageName)&&OptimizationRules.ordinaryUid(ai.uid)&&peers!=null&&peers.length==1&&p.equals(peers[0])
                 &&(ai.flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0
                 &&(ai.flags&(android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP|android.content.pm.ApplicationInfo.FLAG_PERSISTENT))==0
                 &&path!=null&&path.matches("/(system|product|vendor|system_ext|odm)/.+[.]apk");
@@ -4608,7 +4608,7 @@ public class AdbService {
      *   L4: stop and suspend. A lost reply must not trigger another write.
      */
     private synchronized boolean freezeOne(String p,String preferredMode)throws Exception{
-        if(appCtx==null||!RestrictionPolicy.packageCandidate(p))return false;
+        if(appCtx==null||android.os.Process.myUid()/100000!=0||!RestrictionPolicy.packageCandidate(p))return false;
         if(optimizerChannel.get()!=null&&preferredMode!=null)return false;
         android.content.pm.ApplicationInfo ai=appCtx.getPackageManager().getApplicationInfo(p,0);
         PkgSafety.ensureLoaded(appCtx);
