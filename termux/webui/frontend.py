@@ -569,7 +569,6 @@ display:flex;flex-direction:column}
 #info .i-mem b{color:var(--ink2)}
 body.has-sel #info .i-mem{font-size:12px}
 @media(max-width:380px){body.has-sel footer{padding-left:12px;padding-right:12px}}
-#restrictionNote{font-size:13px;line-height:1.45;color:var(--ink2);margin-top:5px}
 #battery{flex:1;line-height:1.4}
 .btns{display:flex;gap:8px;margin-top:10px;max-height:60px;opacity:1;
 transform:translateY(0);overflow:hidden;
@@ -719,7 +718,7 @@ padding:2px 0 10px}
 padding-top:10px;border-top:0.5px solid var(--line)}
 .risk-btns{display:flex;gap:10px}
 .risk-btns button{flex:1}
-.modal-btns button{flex:1}
+.modal-btns button{flex:1;min-width:0;padding-inline:6px;white-space:normal;overflow-wrap:anywhere}
 
 .br-box{border-bottom:0.5px solid var(--line)}
 .br-head,.br-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -772,7 +771,6 @@ html.dark .br-cell .br-wait{color:#f2bb62}
 <div class="empty" id="empty" data-t="empty" style="display:none">没有匹配的应用</div>
 <footer>
   <div id="info"></div>
-  <div id="restrictionNote" role="status" hidden></div>
   <div class="btns">
     <button class="ghost" id="btnFreezeSel" data-t="archive">归档</button>
     <button class="ghost" id="btnUnfreeze" data-t="release">还原</button>
@@ -1528,9 +1526,9 @@ var I18N = {
     safeSyncNone: '识别库已下载；本机未匹配到公开信源条目，未覆盖现有离线词典',
     safeSyncIncomplete: '本机应用列表读取不完整，已保留现有词典；请确认 ADB 已连接后重试',
     safeCleared: '已清除离线识别库，保留内置防变砖红线',
-    sfWarnIntro: '本次选中了高危或需谨慎处理的系统组件，归档后可能导致黑屏、卡开机或核心功能失效：',
+    sfWarnIntro: '归档以下应用可能导致系统功能失效或无法开机。仍要继续吗？',
+    sfContinue: '继续归档',
     sfWarnRestIntro: '本次选中了核心系统红线组件，限制后台可能影响桌面、来电、权限或 ADB 通道：',
-    sfWarnMore: '… 其余 {n} 项省略',
     opsBtn: '权限',
     opsTitle: '后台权限与行为',
     opsLoading: '正在读取系统 AppOps 记录…',
@@ -1647,7 +1645,7 @@ var I18N = {
     cfmShortcutPerm: '系统拦截了桌面快捷方式创建，请先开启「桌面快捷方式」权限。\n\n是否立即前往本应用权限页开启？',
     tPickRestrict: '请先勾选要限制的应用',
     tPickUnrestrict: '请先勾选要解除限制的应用',
-    cfmArchive: '归档所选的 {n} 个应用？\n\n还原后，大多数个人应用可保留全部数据和登录状态。少数系统应用可能需要重新登录。',
+    cfmArchive: '归档所选的 {n} 个应用？\n\n归档不备份数据。还原后部分数据或登录状态可能丢失。',
     cfmRestrict: '将限制 {n} 个应用的后台运行。可能影响通知、后台服务和唤醒。仅撤销可核验的本次修改。',
     running: '正在处理 {n} 个…',
     tDone: '{w}完成：成功 {ok} 个',
@@ -1953,9 +1951,9 @@ var I18N = {
     safeSyncNone: 'The DB downloaded, but no installed package matched; the existing offline DB was left unchanged',
     safeSyncIncomplete: 'The installed-app list is incomplete; the existing DB was kept. Connect ADB and retry.',
     safeCleared: 'Offline Safety DB cleared; built-in redlines remain active',
-    sfWarnIntro: 'Your selection includes critical or high-risk system packages. Archiving them may cause a bootloop or break core functions:',
+    sfWarnIntro: 'Archiving these apps may break system functions or prevent startup. Continue?',
+    sfContinue: 'Continue',
     sfWarnRestIntro: 'Your selection includes critical system components. Restricting them may disrupt core services or ADB:',
-    sfWarnMore: '… and {n} more',
     opsBtn: 'Perms',
     opsTitle: 'Background Ops & Activity',
     opsLoading: 'Reading Android AppOps…',
@@ -2072,7 +2070,7 @@ var I18N = {
     cfmShortcutPerm: 'Shortcut creation was blocked by the system. Please enable the "Home screen shortcuts" permission for Mine App.\n\nOpen app permission settings now?',
     tPickRestrict: 'Select apps to restrict first',
     tPickUnrestrict: 'Select apps to unrestrict first',
-    cfmArchive: 'Archive {n} selected apps?\n\nMost personal apps keep all your data and stay signed in after you restore them. Some system apps may ask you to sign in again.',
+    cfmArchive: 'Archive {n} selected apps?\n\nArchiving does not back up data. Some data or sign-ins may be lost.',
     cfmRestrict: 'Restrict {n} apps? Background services, wake locks and alerts may be affected.',
     running: 'Working on {n}…',
     tDone: '{w}: {ok} succeeded',
@@ -2990,7 +2988,7 @@ window.__onBackupPicked = function(d){
     var a = appByPkg[p];
     if (!a){ ma++; continue; }
     if (a.frozen){ ea++; continue; }
-    if (!canArchive(a)){protectedArchive++;continue;}
+    if (!canArchive(a)||archiveNeedsConsent(a)){protectedArchive++;continue;}
     toFreeze.push(p);
   }
   var toRestrict = [], er = 0, mr = 0;
@@ -3184,7 +3182,7 @@ document.addEventListener('touchstart', function(){
   }
 }, {passive:true});
 
-function askConfirm(msg, onOk, opt){
+function askConfirm(msg, onOk, opt, okText){
   var m = document.getElementById('modal');
   document.getElementById('modal-msg').textContent = msg;
   var cancel = document.getElementById('modal-cancel');
@@ -3206,7 +3204,7 @@ function askConfirm(msg, onOk, opt){
   ok.style.flex = '';
   ok.disabled = false;
   cancel.disabled = false;
-  ok.textContent = T('confirm');
+  ok.textContent = okText||T('confirm');
   m.classList.add('show');
   ok.onclick = function(){
     m.classList.remove('show');
@@ -3465,9 +3463,13 @@ function sysTag(a){
 var SF_KEY = {u: 'sfU', e: 'sfE', a: 'sfA', r: 'sfR'};
 var SAFE_TAGS = 'safeShowTags';
 function isSafeTagsOn(){ return localStorage.getItem(SAFE_TAGS) !== '0'; }
+function listGrade(a){
+  var grade=a&&(a.safe||a.safety);
+  return grade&&SF_KEY[grade]?grade:(a&&a.system?'e':'a');
+}
 function safeTag(a){
   if (!a || !a.pkg || !isSafeTagsOn()) return '';
-  var lv = (a.safe && SF_KEY[a.safe]) ? a.safe : (a.system ? 'e' : 'a');
+  var lv = listGrade(a);
   return '<span class="tag sf sf-' + lv + '" data-safe="' + escHtml(a.pkg) + '" role="button">'
        + T(SF_KEY[lv]) + '</span>';
 }
@@ -4163,7 +4165,7 @@ function openSafetyInfo(pkg, allowEx){
     .then(function(r){ return r.json(); })
     .then(function(d){
       var hasPub = !!(d && d.ok && d.level && SF_KEY[d.level]);
-      var lv = hasPub ? d.level : ((app && app.system) ? 'e' : 'a');
+      var lv = hasPub ? d.level : listGrade(app);
       var up = lv.toUpperCase();
       var lvTitle = hasPub ? T('sfTitle' + up) : T('sfUnlistedTitle');
       var srcMap = {
@@ -5178,10 +5180,10 @@ function updateMemOnly(){
      限制   —— 勾选非空，且都不是已归档、也都不是已限制
      解限   —— 勾选非空，且都不是已归档、且全部已限制
    空选 / 断连 / 忙 一律全灰。 */
-function archiveBlocked(a){
-  return a.archiveProtected||a.safe==='u'||a.safety==='u';
+function archiveNeedsConsent(a,level){
+  return a.archiveNeedsConsent||a.archiveProtected||[level,listGrade(a)].some(function(v){return v==='e'||v==='u';});
 }
-function canArchive(a){return !a.unverified&&!a.frozen&&!archiveBlocked(a);}
+function canArchive(a){return !a.unverified&&!a.frozen;}
 function canRestore(a){return !a.unverified&&(a.frozen||a.awake);}
 function canShortcut(a){return !a.unverified&&a.frozen&&!a.disabledOnly&&a.has_icon;}
 function canLimit(a){return !a.unverified&&!a.frozen&&!a.restricted&&!(HAS_BRIDGE&&a.managed);}
@@ -5206,9 +5208,6 @@ function updateActions(){
   var sel = selectedApps();
   var any=sel.length>0;
   var shortcut=any&&sel.every(function(a){return a.frozen;});
-  var note=document.getElementById('restrictionNote');
-  note.hidden=!sel.some(function(a){return canLimit(a)&&archiveBlocked(a);});
-  if(!note.hidden)note.textContent=policyText('含受保护组件，不能归档。','Protected apps cannot be archived.');
   F.textContent=T(shortcut?'pinShortcut':'archive');
   F.setAttribute('data-mode',shortcut?'shortcut':'archive');
   var blocked=!any||busy||!adbOk||policyWrites>0;
@@ -6415,17 +6414,20 @@ function confirmSelection(sel,archive){
         pkgs.every(function(p){return keep.has(p);})&&now.every(archive?canArchive:canLimit);
     }
     if(!stillValid())return;
-    var warning=sel.filter(function(a){
-      var grade=levels[a.pkg]||a.safe;
-      return grade==='u'||a.safe==='u'||(archive&&(grade==='e'||a.safe==='e'));
+    var warning=selectedApps().filter(function(a){
+      return archive?archiveNeedsConsent(a,levels[a.pkg]):levels[a.pkg]==='u'||a.safe==='u';
     });
     var msg=T2(archive?'cfmArchive':'cfmRestrict',{n:pkgs.length});
+    var confirmed=archive?warning.map(function(a){return a.pkg;}):[];
     if(warning.length){
-      var names=warning.slice(0,6).map(function(a){return a.label||a.pkg;});
-      if(warning.length>6)names.push(T2('sfWarnMore',{n:warning.length-6}));
+      var names=warning.map(function(a){return a.label||a.pkg;});
       msg+='\n\n'+T(archive?'sfWarnIntro':'sfWarnRestIntro')+'\n'+names.join(', ');
     }
-    askConfirm(msg,function(){if(stillValid())run(archive?'/api/freeze':'/api/restrict',pkgs);});
+    askConfirm(msg,function(){
+      if(!stillValid())return;
+      if(archive&&selectedApps().some(function(a){return archiveNeedsConsent(a)&&confirmed.indexOf(a.pkg)<0;}))return;
+      run(archive?'/api/freeze':'/api/restrict',pkgs,null,confirmed);
+    },null,confirmed.length?T('sfContinue'):null);
   }
   if(!HAS_BRIDGE){prompt({});return;}
   checkingSelection=true;
@@ -6433,7 +6435,13 @@ function confirmSelection(sel,archive){
     .then(function(r){return r.json();}).then(function(d){
       if(!d||!d.levels)throw Error('grades');
       prompt(d.levels);
-    }).catch(function(){checkingSelection=false;toast(T('updDone'));});
+    }).catch(function(){
+      if(archive){
+        var unknown=Object.create(null);
+        pkgs.forEach(function(p){unknown[p]='e';});
+        prompt(unknown);
+      }else{checkingSelection=false;toast(T('updDone'));}
+    });
 }
 
 function runShortcut(pkgs){
@@ -6503,7 +6511,7 @@ document.getElementById('btnUnfreeze').addEventListener('click', function(){
   if(sel.length)run('/api/unfreeze',sel.map(function(a){return a.pkg;}));
 });
 
-function run(url,pkgs,defaults){
+function run(url,pkgs,defaults,confirmed){
   if(busy||!pkgs.length)return;
   var undo=url==='/api/unrestrict',policy=undo||url==='/api/restrict';
   var targets=new Set(pkgs);
@@ -6513,7 +6521,7 @@ function run(url,pkgs,defaults){
   beginPolicy();busy=true;setBusy(true);
   document.getElementById('stat').textContent=T2('running',{n:pkgs.length});
   fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({pkgs:pkgs,defaults:defaults||[]})})
+    body:JSON.stringify({pkgs:pkgs,defaults:defaults||[],confirmed:confirmed})})
     .then(function(r){return r.json();})
     .then(function(d){
       if(!checkedBatch(d,pkgs,policy,undo))throw Error('invalid batch');

@@ -14,7 +14,7 @@ public final class BinderRestore {
 
     // UNAVAILABLE is reserved for failures before the write. Do not replay an uncertain write.
     static String enable(String pkg,IBinder remote,int uid) {
-        if(!RestrictionPolicy.packageCandidate(pkg) || (uid!=2000 && uid!=0))return DENIED;
+        if(!RestrictionPolicy.archiveCandidate(pkg) || (uid!=2000 && uid!=0))return DENIED;
         String detail=" uid="+uid+" user=0";
         boolean sent=false;
         try {

@@ -72,6 +72,8 @@ SHIM = r"""
     else if(ep==='bootsetup') p=call(ep,(body.action||'')+'|'+(body.lang==='en'?'en':'zh'));
     else if(ep==='bootcheck') p=call(ep,body.action||'state');
     else if (NOARG[ep]) p = call(ep, '');
+    else if (ep==='freeze' && Array.isArray(body.confirmed) && body.confirmed.length)
+      p=call(ep,JSON.stringify({pkgs:body.pkgs,confirmed:body.confirmed}));
     else if (ep==='unrestrict' && Array.isArray(body.defaults) && body.defaults.length)
       p=call(ep,JSON.stringify({pkgs:body.pkgs,defaults:body.defaults}));
     else if (ep==='policysettings') p=call(ep,String(body.pkg||''));

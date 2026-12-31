@@ -102,9 +102,11 @@ final class OptimizationRules {
     static boolean manager(String pkg){
         return "com.henry.appmanager".equals(pkg)||"com.henry.appmanager.multi".equals(pkg);
     }
-    static boolean archiveProtected(String pkg,String grade,int uid,boolean persistent){
-        if(!ownerUid(uid)||manager(pkg)||"android".equals(pkg)||"u".equals(grade))return true;
-        return !archiveLevel(grade)&&(persistent||!ordinaryUid(uid));
+    // Risk controls consent for a manual selection; unattended callers never inherit it.
+    static boolean archiveNeedsConsent(String pkg,String grade,int uid,boolean persistent,boolean system){
+        if(!ownerUid(uid)||manager(pkg)||"android".equals(pkg)||"u".equals(grade)||"e".equals(grade))return true;
+        // The list presents unlisted system packages as Caution even without a dictionary.
+        return !archiveLevel(grade)&&(system||persistent||!ordinaryUid(uid));
     }
     static boolean archiveLevel(String level){
         return "r".equals(level)||"a".equals(level);

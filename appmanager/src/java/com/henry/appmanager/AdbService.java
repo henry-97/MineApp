@@ -299,55 +299,6 @@ public class AdbService {
     private String archiveKey(String p)throws Exception{
         return policy().archiveIdentity(p);
     }
-    private String archiveOwner(String p) throws Exception {
-        String id=policy().identity(p);
-        // install-existing can update firstInstallTime. Match UID, signer and factory version.
-        String[] words=id.split("/",3);
-        return words[0]+"/"+words[2]+"/"+appCtx.getPackageManager().getPackageInfo(p,0).versionCode;
-    }
-    private android.content.SharedPreferences archiveBaseline(){
-        return appCtx.getSharedPreferences("optimizer_archive_restore",0);
-    }
-    private boolean rememberArchiveState(String p)throws Exception{
-        String owner=archiveOwner(p);
-        String idle=archiveRead("cmd deviceidle whitelist");
-        String user=archiveRead("dumpsys package "+p+" | grep 'User 0:'");
-        if(!idle.contains("system,")||!user.contains("installed=true")||!user.contains("stopped="))return false;
-        boolean white=false;
-        for(String l:idle.split("\n"))if(l.startsWith("user,"+p+","))white=true;
-        JSONObject data=new JSONObject().put("owner",owner).put("white",white)
-            .put("started",user.contains("stopped=false"));
-        return archiveBaseline().edit().putString(p,data.toString()).commit();
-    }
-    private boolean finishArchiveRestore(String p)throws Exception{
-        String saved=archiveBaseline().getString(p,null);
-        if(saved==null)return true;
-        JSONObject data=new JSONObject(saved);
-        String owner=data.getString("owner");
-        if(!factorySystemPackage(p)||!archiveOwner(p).equals(owner)){
-            // A store update must not block a successful enable/unsuspend, nor
-            // should old whitelist settings be applied to a different install.
-            opDiag("restore pkg="+p+" old baseline skipped");
-            return archiveBaseline().edit().remove(p).commit();
-        }
-        if(data.getBoolean("white")){
-            String prefix="user,"+p+",";
-            String idle=shR("cmd deviceidle whitelist");
-            if(idle==null||!idle.contains("system,"))return false;
-            if(!("\n"+idle).contains("\n"+prefix)){
-                shDiag("cmd deviceidle whitelist +"+p,15000,false);
-                if(!("\n"+shR("cmd deviceidle whitelist")).contains("\n"+prefix))return false;
-            }
-        }
-        if(data.getBoolean("started")&&android.os.Build.VERSION.SDK_INT>=35){
-            String q="dumpsys package "+p+" | grep 'User 0:'";
-            if(shR(q).contains("stopped=true")){
-                shDiag("cmd package unstop --user 0 "+p,15000,false);
-                if(!shR(q).contains("stopped=false"))return false;
-            }
-        }
-        return archiveBaseline().edit().remove(p).commit();
-    }
     private boolean factorySystemPackage(String p) {
         try {
             android.content.pm.ApplicationInfo ai=appCtx.getPackageManager().getApplicationInfo(p,0);
@@ -4399,8 +4350,8 @@ public class AdbService {
                 String safeLvl = PkgSafety.levelOf(appCtx, pkg);
                 if (!safeLvl.isEmpty()) a.put("safe", safeLvl);
                 Integer uid=uidLookup.get(pkg);
-                if(OptimizationRules.archiveProtected(pkg,safeLvl,uid==null?10000:uid,persistentLookup.contains(pkg)))
-                    a.put("archiveProtected",true);
+                if(OptimizationRules.archiveNeedsConsent(pkg,safeLvl,uid==null?10000:uid,persistentLookup.contains(pkg),system.contains(pkg)))
+                    a.put("archiveNeedsConsent",true);
             } catch (Exception ignored) { }
             apps.add(a);
         }
@@ -4564,13 +4515,14 @@ public class AdbService {
         boolean archive="freeze".equals(action)||"unfreeze".equals(action);
         try{
             JSONArray in;
-            if(undo&&pkgsJson.trim().startsWith("{")){
+            boolean manualArchive=manual&&"freeze".equals(action);
+            if((undo||manualArchive)&&pkgsJson.trim().startsWith("{")){
                 JSONObject request=new JSONObject(pkgsJson);
                 in=request.getJSONArray("pkgs");
-                JSONArray flags=request.getJSONArray("defaults");
+                JSONArray flags=request.getJSONArray(manualArchive?"confirmed":"defaults");
                 for(int i=0;i<flags.length();i++){
                     String p=flags.getString(i);
-                    if(!RestrictionPolicy.packageCandidate(p))throw new IllegalArgumentException();
+                    if(!(manualArchive?RestrictionPolicy.archiveCandidate(p):RestrictionPolicy.packageCandidate(p)))throw new IllegalArgumentException();
                     options.add(p);
                 }
             }else in=new JSONArray(pkgsJson);
@@ -4608,18 +4560,27 @@ public class AdbService {
      *   L4: stop and suspend. A lost reply must not trigger another write.
      */
     private synchronized boolean freezeOne(String p,String preferredMode)throws Exception{
-        if(appCtx==null||android.os.Process.myUid()/100000!=0||!RestrictionPolicy.packageCandidate(p))return false;
+        return freezeOne(p,preferredMode,false);
+    }
+    private synchronized boolean freezeOne(String p,String preferredMode,boolean confirmed)throws Exception{
+        if(appCtx==null||android.os.Process.myUid()/100000!=0||!RestrictionPolicy.archiveCandidate(p))return false;
         if(optimizerChannel.get()!=null&&preferredMode!=null)return false;
         android.content.pm.ApplicationInfo ai=appCtx.getPackageManager().getApplicationInfo(p,0);
         PkgSafety.ensureLoaded(appCtx);
-        if(OptimizationRules.archiveProtected(p,PkgSafety.levelOf(appCtx,p),ai.uid,
-                (ai.flags&android.content.pm.ApplicationInfo.FLAG_PERSISTENT)!=0))return false;
+        if(!OptimizationRules.ownerUid(ai.uid))return false;
+        boolean risk=OptimizationRules.archiveNeedsConsent(p,PkgSafety.levelOf(appCtx,p),ai.uid,
+                (ai.flags&android.content.pm.ApplicationInfo.FLAG_PERSISTENT)!=0,
+                (ai.flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0);
+        if(risk&&(!confirmed||preferredMode!=null||optimizerChannel.get()!=null))return false;
+        // Recheck the selected package before acting on a possibly stale row.
+        if(confirmed&&!ownerState(p).available())return false;
         String key=null;
-        try{key=archiveKey(p);}catch(Exception ignored){}
+        if(!risk)try{key=archiveKey(p);}catch(Exception ignored){}
         String tier=applyArchive(p,preferredMode);
         if(tier!=null){
             recordArchiveTier(p,tier);
-            if(key!=null)archiveTargets().edit().putString(p,tier+"|"+key).apply();
+            if(risk)archiveTargets().edit().remove(p).apply();
+            else if(key!=null)archiveTargets().edit().putString(p,tier+"|"+key).apply();
         }
         logArchiveResult("freeze",p,tier!=null,tier==null?"failed":tier);
         return tier!=null;
@@ -4639,10 +4600,8 @@ public class AdbService {
                 return ArchiveShortcut.MODE_DISABLE;
             }
             if(!ArchiveShortcut.MODE_DISABLE.equals(preferredMode)&&factorySystemPackage(p)){
-                if(!rememberArchiveState(p))return null;
                 if(removeFactoryInstance(p,false))return ArchiveShortcut.MODE_UNINSTALL;
                 if(removeFactoryInstance(p,true))return ArchiveShortcut.MODE_BINDER;
-                archiveBaseline().edit().remove(p).commit();
             }
         }
         if(!archiveAllowed(p))return null;
@@ -4787,7 +4746,7 @@ public class AdbService {
     // Both editions read fresh state even when no local archive journal exists.
     // A shortcut may only undo a state it can put back on leaving the app.
     private synchronized String restoreOne(String p,boolean temporary){
-        if(!RestrictionPolicy.packageCandidate(p))return null;
+        if(!RestrictionPolicy.archiveCandidate(p))return null;
         if(!temporary)archiveTargets().edit().remove(p).apply();
         String step="probe";
         try{
@@ -4808,8 +4767,7 @@ public class AdbService {
                 restoreStep(p,route,step,command+p);
                 s=ownerState(p);
                 if(!s.installed)return blockedRestore(p,step);
-                mode=ArchiveShortcut.MODE_BINDER.equals(getArchiveTier(p))
-                    ?ArchiveShortcut.MODE_BINDER:ArchiveShortcut.MODE_UNINSTALL;
+                mode=ArchiveShortcut.MODE_UNINSTALL;
             }
             if(s.hidden){
                 if(temporary)return null;
@@ -4838,7 +4796,6 @@ public class AdbService {
             }
             step="verify";
             if(!s.available()||!archiveListed(p,"-e"))return blockedRestore(p,s.suspended?"suspended":step);
-            if(!finishArchiveRestore(p))return blockedRestore(p,"baseline");
             if(!temporary)clearArchiveTier(p);
             logArchiveResult("unfreeze",p,true,mode);
             return mode;
@@ -4853,7 +4810,7 @@ public class AdbService {
     boolean doOne(String p,String action,JSONObject results,Set<String> options){
         boolean ok;
         try{
-            if("freeze".equals(action))ok=freezeOne(p,null);
+            if("freeze".equals(action))ok=freezeOne(p,null,options.contains(p));
             else if("unfreeze".equals(action))ok=restoreOne(p,false)!=null;
             else if("restrict".equals(action)||"unrestrict".equals(action)){
                 boolean undo="unrestrict".equals(action);

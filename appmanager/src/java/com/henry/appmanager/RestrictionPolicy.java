@@ -100,6 +100,9 @@ final class RestrictionPolicy {
     static boolean packageCandidate(String p){
         return valid(p)&&!OptimizationRules.manager(p);
     }
+    static boolean archiveCandidate(String p){
+        return valid(p)&&!(BuildCfg.IS_MULTI?"com.henry.appmanager.multi":"com.henry.appmanager").equals(p);
+    }
     String identity(String p)throws Exception{return identity(p,false);}
     // ROM visibility filters can omit the target from getPackagesForUid().
     // Recheck only the affected UID via the authorized channel.
@@ -212,10 +215,9 @@ final class RestrictionPolicy {
             if(uidKey(k)){
                 Reading r=parsed.get(k.substring(UID.length()));
                 if(r==null)return UNKNOWN;
-                // These four AppOps default to allow. A removed UID override can leave
-                // a package record in the output; never interpret it as a UID mode.
                 if(!r.uid.isEmpty())return r.uid;
-                return known(r.value())?"allow":UNKNOWN;
+                // A package row never proves what a missing UID row means.
+                return v.containsKey(k)?v.get(k):UNKNOWN;
             }
             String s=v.get(k);return s==null?UNKNOWN:s;
         }
@@ -263,19 +265,53 @@ final class RestrictionPolicy {
             t.parsed.put(op,r);t.v.put(op,r.value());
         }
         t.v.put(BUCKET,bucket(field(raw,BUCKET)));
-        String whitelist=field(raw,WHITE);
-        String w=UNKNOWN;
-        if(whitelist!=null && whitelist.contains("system,")){
-            w="no";
-            for(String l:whitelist.split("\n")){
-                if(l.startsWith("system,"+p+",")){w="system";break;}
-                if(l.startsWith("user,"+p+","))w="user";
-            }
-        }
-        t.v.put(WHITE,w);
+        t.v.put(WHITE,whiteMode(field(raw,WHITE),p));
         String lev=field(raw,"level");
         if(lev!=null&&lev.matches("background_restricted|restricted_bucket|adaptive_bucket|unrestricted|exempted|hibernation"))t.level=lev;
         return t;
+    }
+    private static String whiteMode(String whitelist,String p){
+        if(whitelist==null||!(whitelist.startsWith("system,")||whitelist.contains("\nsystem,")))return UNKNOWN;
+        if(whitelist.startsWith("system,"+p+",")||whitelist.contains("\nsystem,"+p+","))return "system";
+        if(whitelist.startsWith("user,"+p+",")||whitelist.contains("\nuser,"+p+","))return "user";
+        return "no";
+    }
+    private static boolean whiteRemoved(JSONObject j,String current){
+        JSONObject before=j.optJSONObject("before");
+        return wants(j)&&before!=null&&"user".equals(before.optString(WHITE))&&"no".equals(current);
+    }
+    // Only for a verified sole owner. Ask about the numeric UID directly where
+    // the package response omitted its UID line. Never synthesize "allow".
+    private void readUidModes(String p,Sample t,Set<String> keys){
+        try{readUidModesChecked(p,t,keys);}
+        catch(Exception unavailable){AdbService.opDiag("uid read unavailable pkg="+p);}
+    }
+    private void readUidModesChecked(String p,Sample t,Set<String> keys)throws Exception{
+        StringBuilder s=new StringBuilder();
+        int uid=-1;
+        for(String key:keys){
+            if(!uidKey(key)||known(t.get(key)))continue;
+            String op=key.substring(UID.length());
+            if(s.length()==0){
+                uid=ctx.getPackageManager().getPackageInfo(p,0).applicationInfo.uid;
+                if(uid<10000||uid>19999)return;
+            }
+            append(s,key,"cmd appops get --user 0 "+uid+" "+op);
+        }
+        if(s.length()==0)return;
+        String raw=read(s);
+        StringBuilder evidence=new StringBuilder();
+        for(String key:keys)if(uidKey(key)&&!known(t.get(key))){
+            String op=key.substring(UID.length());
+            Reading direct=parse(field(raw,key),op);
+            Reading current=t.parsed.get(op);
+            if(known(direct.uid))current.uid=direct.uid;
+            else if(known(direct.def))t.v.put(key,direct.def);
+            else if(known(direct.pkg))current.uid=direct.pkg;
+            if(known(current.uid))t.v.put(op,UNKNOWN);
+            evidence.append(' ').append(op).append('=').append(t.get(key));
+        }
+        AdbService.opDiag("uid read pkg="+p+evidence);
     }
     private static String command(String p,String k,String v){
         if(WHITE.equals(k))return "cmd deviceidle whitelist "+("user".equals(v)?"+":"-")+p;
@@ -360,7 +396,7 @@ final class RestrictionPolicy {
                     else if("partial".equals(j.optString("phase"))&&t.hasEvidence(scoped))state="partial";
                     else if(!"verified".equals(j.optString("phase")))state="pending";
                     else if(fg)state="ignore".equals(t.get(OPS[2]))?"fg_limited":"changed";
-                    else if(j.optBoolean("partial"))state="partial";
+                    else if(j.optBoolean("partial"))state=t.hasEvidence(scoped)||whiteRemoved(j,t.get(WHITE))?"partial":"changed";
                     else for(String k:keys(j.getJSONObject("before"))){
                         if(!target(k).equals(t.get(k))){state=known(t.get(k))?"changed":"pending";break;}
                     }
@@ -402,6 +438,7 @@ final class RestrictionPolicy {
             SystemClock.sleep(wait);
             t=readOne(p);
         }
+        readUidModes(p,t,requested.keySet());
         return t;
     }
     static boolean explicitBlock(Reading r){
@@ -439,6 +476,7 @@ final class RestrictionPolicy {
         boolean restrictedBucket=!scoped&&Build.VERSION.SDK_INT>=31&&"45".equals(before.get(BUCKET));
         if(requested.isEmpty()&&!restrictedBucket)return result("settings",false);
         Sample check=readOne(p);
+        readUidModes(p,check,requested.keySet());
         for(String k:requested.keySet()){
             if(!before.get(k).equals(check.get(k))||(!uidKey(k)&&!explicitBlock(check.parsed.get(k))))return result("changed",false);
         }
@@ -607,6 +645,7 @@ final class RestrictionPolicy {
             }
         }
         Sample t=readOne(p);
+        if(!fresh&&!scoped)readUidModes(p,t,new HashSet<>(keys(original)));
         Map<String,String> changes=new LinkedHashMap<>();
         String singleKey=one?liveKey(t,only):"";
         if(one&&undo&&!original.has(singleKey)){
@@ -662,6 +701,12 @@ final class RestrictionPolicy {
                     reversible(t.get(k))&&t.get(k).equals(after.get(k))&&after.parsed.get(k).uid.isEmpty())
                 fallback.put(UID+k,"ignore");
             if(!fallback.isEmpty()&&soleOwner(p,id)){
+                readUidModes(p,after,fallback.keySet());
+                for(String k:new ArrayList<>(fallback.keySet())){
+                    if(!reversible(after.get(k)))fallback.remove(k);
+                }
+            }else fallback.clear();
+            if(!fallback.isEmpty()){
                 for(String k:fallback.keySet()){
                     String op=k.substring(UID.length());
                     changes.remove(op);original.remove(op);
@@ -731,11 +776,13 @@ final class RestrictionPolicy {
             // must not hide a change already confirmed on this package.
             ok=hits>0;
             state=full?"limited":ok?"partial":conflict?"conflict":uncertain?"pending":"unknown";
-            AdbService.opDiag("policy pkg="+p+" hits="+hits+" conflict="+conflict+" uncertain="+uncertain);
+            AdbService.opDiag("policy pkg="+p+" hits="+hits+" conflict="+conflict+" uncertain="+uncertain+
+                    " scope="+(scoped?"package":"regular")+" finalWhite="+after.get(WHITE)+" bucket="+after.get(BUCKET));
             save(p,original.length()==0?null:j.put("phase",conflict||uncertain?state:"verified").put("partial",!full));
         }
         return result(state,ok).put("packageOnly",scoped).put("managed",db.contains(PREFIX+p))
-            .put("backgroundResidual",after.backgroundEvidence(scoped)).put("residual",after.hasEvidence(scoped)).put("actual",after.json());
+            .put("backgroundResidual",after.backgroundEvidence(scoped)).put("residual",after.hasEvidence(scoped)||
+                (!undo&&ok&&whiteRemoved(j,after.get(WHITE)))).put("actual",after.json());
     }
     private void forgetInitialOp(String p,String op){
         String key=INITIAL+p;
@@ -1008,6 +1055,7 @@ final class RestrictionPolicy {
             }
             if(!id.equals(identity(p,scoped)))return false;
             Sample before=readOne(p);
+            if(prior!=null)readUidModes(p,before,new HashSet<>(keys(prior)));
             Map<String,String> needed=plan(before,scoped,prior);
             if(prior==null){
                 needed.remove(WHITE);
@@ -1046,7 +1094,7 @@ final class RestrictionPolicy {
         boolean whiteCheck=false;
         for(Map.Entry<String,?> item:records.entrySet())if(item.getKey().startsWith(PREFIX)){
             x.managed.add(item.getKey().substring(PREFIX.length()));
-            if(checkLoss&&String.valueOf(item.getValue()).contains("\"white\":\"user\""))whiteCheck=true;
+            if(String.valueOf(item.getValue()).contains("\"white\":\"user\""))whiteCheck=true;
         }
         StringBuilder s=new StringBuilder();
         for(int i=0;i<BACKGROUND.size();i++)for(String m:new String[]{"ignore","deny"})
@@ -1054,11 +1102,12 @@ final class RestrictionPolicy {
         if(Build.VERSION.SDK_INT>=31)
             append(s,"standby","am get-standby-bucket --user 0");
         if(whiteCheck)append(s,"idle","cmd deviceidle whitelist");
-        // query-op omits UID-only entries on some Android versions. Filter on device;
-        // never parse a Package block or another user's modes as an owner UID override.
-        if(Build.VERSION.SDK_INT>=29)append(s,"uids","dumpsys appops | awk '/^  Uid /{u=$2;next} /^    Package /{u=\"\"} "+
-            "u~/^u0a[0-9]+:$/ && $1~/^(RUN_ANY_IN_BACKGROUND|RUN_IN_BACKGROUND|START_FOREGROUND|WAKE_LOCK):$/ && "+
-            "$2~/^mode=(ignore|deny|errored)$/{print u,$1}'");
+        // Supplement query-op using the same dump. Only explicit modes, never
+        // access/reject times. Keep package rows distinct from UID overrides.
+        if(Build.VERSION.SDK_INT>=29)append(s,"uids","dumpsys appops | awk '/^  Uid /{u=$2;p=\"\";next} /^    Package /{p=$2;next} "+
+            "u~/^u0[as][0-9]+:$/ && $1~/^(RUN_ANY_IN_BACKGROUND|RUN_IN_BACKGROUND|START_FOREGROUND|WAKE_LOCK):?$/ {"+
+            "op=$1;sub(/:$/,\"\",op);if(p==\"\" && $2~/^mode=(ignore|deny|errored)$/)print u,op \":\";"+
+            "else if(p!=\"\" && $2~/^(\\((ignore|deny|errored)\\):|mode=(ignore|deny|errored))$/)print \"pkg/\" p,op \":\"}'");
         String raw="";
         try{raw=read(s);}catch(Exception ignored){}
         for(int i=0;i<BACKGROUND.size();i++)for(String m:new String[]{"ignore","deny"}){
@@ -1078,9 +1127,18 @@ final class RestrictionPolicy {
         String overrides=field(raw,"uids");
         if(overrides!=null&&!overrides.isEmpty())for(String line:overrides.split("\n")){
             String[] v=line.split(": ");
-            if(v.length!=2||!v[0].matches("u0a[0-9]{1,4}")||!v[1].endsWith(":"))continue;
+            if(v.length!=2||!v[1].endsWith(":"))continue;
             int i=BACKGROUND.indexOf(v[1].substring(0,v[1].length()-1));
             if(i<0)continue;
+            if(v[0].startsWith("pkg/")){
+                String p=v[0].substring(4);
+                if(!valid(p))continue;
+                x.found.add(p);
+                if(i==0)x.primary.add(p);
+                if(checkLoss)mask.put(p,(mask.containsKey(p)?mask.get(p):0)|(1<<i));
+                continue;
+            }
+            if(!v[0].matches("u0a[0-9]{1,4}"))continue;
             int uid=10000+Integer.parseInt(v[0].substring(3));
             try{
                 PackageManager pm=ctx.getPackageManager();
@@ -1135,6 +1193,10 @@ final class RestrictionPolicy {
                     tag=x.tags.containsKey(p)?"partial":"pending";
                 else if("verified".equals(j.optString("phase"))&&x.complete)
                     tag=x.primary.contains(p)?"limited":x.found.contains(p)?"partial":"changed";
+                if(!"conflict".equals(tag)&&j.has("before")&&j.getJSONObject("before").has(WHITE)&&whiteRemoved(j,whiteMode(idle,p))){
+                    x.found.add(p);
+                    if(!x.primary.contains(p))tag="partial";
+                }
                 if(checkLoss&&x.complete&&!"conflict".equals(tag)&&wants(j)){
                     int bits=mask.containsKey(p)?mask.get(p):0;
                     JSONObject before=j.getJSONObject("before");
