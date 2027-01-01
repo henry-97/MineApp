@@ -1292,14 +1292,55 @@ public class AdbService {
      */
     public boolean isLive() {
         AdbClient current = conn;
+        if (current != null && current.isConnected()) return true;
+        current = slowConn;
+        if (current != null && current.isConnected()) return true;
+        current = longConn;
         return current != null && current.isConnected();
+    }
+
+    /**
+     * Background status service only: try one non-interactive reconnect using
+     * the already trusted key. Never prompts and never runs mDNS/TLS fallback.
+     * Plain tcpip:5555 is the persistent keep-alive channel; TLS is left to
+     * the foreground recovery path because its handshake timeout is too long
+     * for a status tick.
+     */
+    boolean ensureLiveQuiet() {
+        if (isLive()) return true;
+        if (tlsMode || appCtx == null || port < PORT_MIN || port > PORT_MAX) return false;
+        synchronized (lock) {
+            if (isLive()) return true;
+            AdbClient c = new AdbClient(log);
+            try {
+                applyTcpKeys(c);
+                connectQuiet(c);
+                AdbClient old = conn;
+                conn = c;
+                if (old != null && old != c) {
+                    try { old.close(); } catch (Throwable ignored) { }
+                }
+                Log.i(TAG, "后台静默重连成功 port=" + port);
+                return true;
+            } catch (Throwable failed) {
+                try { c.close(); } catch (Throwable ignored) { }
+                return false;
+            }
+        }
     }
 
     // Snapshot the actual authenticated transport, not the requested mode or port.
     String liveTransport() {
         if (switchingToTcp) return "switching";
-        AdbClient current = conn;
-        if (current == null || !current.isConnected()) return switchingToTcp ? "switching" : "";
+        String t = transportOf(conn);
+        if (!t.isEmpty()) return t;
+        t = transportOf(slowConn);
+        if (!t.isEmpty()) return t;
+        return transportOf(longConn);
+    }
+
+    private static String transportOf(AdbClient current) {
+        if (current == null || !current.isConnected()) return "";
         return current.isWirelessTransport() ? "wifi" : "adb";
     }
 
@@ -1578,7 +1619,7 @@ public class AdbService {
      * adbd 支持多条 transport，用同一把已授权的密钥再开一条专供长任务，
      * 普通命令立刻就能执行；密钥已在手机上「一律允许」，新连接不会再弹框。
      */
-    private AdbClient longConn;
+    private volatile AdbClient longConn;
     private final Object longLock = new Object();
 
     /**
@@ -1594,7 +1635,7 @@ public class AdbService {
      * 不复用 `longLock`：那条连接给 `input tap/swipe` 触摸监听用，
      * 让点击排在批量查询后面 15 秒是不可接受的。
      */
-    private AdbClient slowConn;
+    private volatile AdbClient slowConn;
     private final Object slowLock = new Object();
 
     /** 给外部（如 aotsync 等只读重查询）用的独立重查询入口，不与 AOT 编译抢 longLock。 */

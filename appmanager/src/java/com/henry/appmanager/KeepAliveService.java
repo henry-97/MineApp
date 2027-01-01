@@ -138,8 +138,13 @@ public class KeepAliveService extends Service {
                     // 亮屏 3 分钟一次，熄屏 30 分钟一次。以前用 tickCount % 20，
                     // 改间隔时周期会被一起放大，后台一度变成 5 分钟。
                     boolean on = DevicePower.interactive(KeepAliveService.this);
-                    if(automatic&&!Bridge.FOREGROUND&&(RootShell.enabled||
-                            (ShizukuShell.enabled?!ShizukuShell.active():!service.isLive()))){
+                    boolean channelDown=false;
+                    if(automatic&&!Bridge.FOREGROUND){
+                        if(RootShell.enabled)channelDown=true;
+                        else if(ShizukuShell.enabled)channelDown=!ShizukuShell.active();
+                        else channelDown=service==null||(!service.isLive()&&!service.ensureLiveQuiet());
+                    }
+                    if(channelDown){
                         if(!waiting){
                             waiting=true;
                             NotificationManager nm=getSystemService(NotificationManager.class);

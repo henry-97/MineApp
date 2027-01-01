@@ -989,7 +989,6 @@ public class Bridge {
         return null;
     }
 
-    /** 收集当前页所有文件夹的中心坐标 */
     /**
      * 这个节点是不是桌面文件夹。
      *
@@ -1018,24 +1017,8 @@ public class Bridge {
         return false;
     }
 
-    private static java.util.List<int[]> findFolders(String xml) {
-        java.util.List<int[]> out = new java.util.ArrayList<int[]>();
-        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
-        while (m.find()) {
-            String tag = m.group();
-            String desc = nodeAttr(tag, "content-desc");
-            if (desc == null || desc.isEmpty()) continue;
-            if (!isFolderNode(tag, desc)) continue;
-            int[] bd = parseBounds(nodeAttr(tag, "bounds"));
-            if (bd == null) continue;
-            if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;
-            out.add(new int[]{(bd[0] + bd[2]) / 2, (bd[1] + bd[3]) / 2});
-        }
-        return out;
-    }
-
     /**
-     * 带名字的文件夹列表：{x, y, 文件夹名}。
+     * 带名字与 bounds 的文件夹列表：{x, y, 显示名, class, text, bounds, 原始描述}。
      *
      * 定位时要靠它「直接打开目标文件夹」，而不是逐个点开试 ——
      * 每个文件夹一次 dump 约 2.3 秒，桌面有 6 个文件夹就是十几秒，
@@ -1051,30 +1034,122 @@ public class Bridge {
      * @param pageFolders 打开前该页的文件夹数量
      * @return 文件夹内容树；超时没打开返回 null
      */
-    private String waitFolderView(int pageFolders) {
+    private String waitFolderView(String beforeXml, Object[] targetFolder, int pageFolders) {
         if (!A11yService.ready()) {
             // 经典路径：一次 dump 就要 2~3 秒，轮询没有意义，保持原来的固定等待
             try { Thread.sleep(450); } catch (InterruptedException ignored) { }
             return dumpHome(false);
         }
-        for (int i = 0; i < 6; i++) {
+        int[] beforePager = beforeXml == null || beforeXml.isEmpty()
+                ? new int[]{-1, -1} : parsePager(beforeXml);
+        java.util.Set<String> knownLabels = indexLabels;
+        if (knownLabels == null || knownLabels.isEmpty()) knownLabels = installedLauncherLabels();
+        java.util.List<Object[]> beforeApps = visibleAppNodes(beforeXml, knownLabels);
+        int lastFolders = -1, lastNewApps = 0;
+        boolean lastSameTile = true, lastPagerMoved = false, lastPagerGone = false;
+        for (int i = 0; i < 7; i++) {
             try { Thread.sleep(i == 0 ? 220 : 150); } catch (InterruptedException ignored) { }
             String ax = A11yService.dumpXml();
             if (ax == null || ax.length() < 800 || !ax.contains("<hierarchy")) continue;
-            if (findFoldersNamed(ax).size() < pageFolders) {
-                // 兜底：如果点开后前台不是桌面，说明点中的是应用图标（启动器把图标
-                // 也暴露成 clickable RelativeLayout），这种不能当文件夹索引，退回去跳过。
-                String pkg = firstPackage(ax), lp = launcherPkg();
-                if (pkg != null && lp != null && !pkg.equals(lp)) {
-                    dbg("点开的是应用 " + pkg + "，不是文件夹，跳过");
-                    doBack();
-                    waitBackToLauncher(pageFolders);
-                    return null;
-                }
+            // 如果点开后前台不是桌面，说明点中的是应用图标（启动器把图标
+            // 也暴露成 clickable RelativeLayout），这种不能当文件夹索引，先退回桌面。
+            String pkg = firstPackage(ax), lp = launcherPkg();
+            if (pkg != null && lp != null && !pkg.equals(lp)) {
+                dbg("点开的是应用 " + pkg + "，不是文件夹，跳过");
+                doBack();
+                waitBackToLauncher(beforeXml, targetFolder, pageFolders);
+                return null;
+            }
+            java.util.List<Object[]> afterFolders = findFoldersNamed(ax);
+            if (afterFolders.size() < pageFolders) {
+                return ax;
+            }
+            java.util.List<Object[]> afterApps = visibleAppNodes(ax, knownLabels);
+            int newApps = countNewVisibleApps(beforeApps, afterApps);
+            boolean sameTile = sameFolderTile(afterFolders, targetFolder);
+            int[] afterPager = parsePager(ax);
+            boolean pagerMoved = beforePager[1] > 0 && afterPager[1] > 0
+                    && (beforePager[0] != afterPager[0] || beforePager[1] != afterPager[1]);
+            boolean pagerGone = beforePager[1] > 0 && afterPager[1] <= 0;
+            lastFolders = afterFolders.size();
+            lastNewApps = newApps;
+            lastSameTile = sameTile;
+            lastPagerMoved = pagerMoved;
+            lastPagerGone = pagerGone;
+            if (LauncherRead.folderViewOpened(pageFolders, afterFolders.size(), sameTile,
+                    newApps, pagerMoved, pagerGone)) {
+                dbg("文件夹视图已确认: folders=" + pageFolders + "->" + afterFolders.size()
+                        + " newApps=" + newApps + " tile=" + (sameTile ? "same" : "gone")
+                        + " pager=" + (pagerMoved ? "moved" : (pagerGone ? "gone" : "same")));
                 return ax;
             }
         }
+        if (lastFolders >= 0) {
+            dbg("文件夹视图未确认: folders=" + pageFolders + "->" + lastFolders
+                    + " newApps=" + lastNewApps + " tile=" + (lastSameTile ? "same" : "gone")
+                    + " pager=" + (lastPagerMoved ? "moved" : (lastPagerGone ? "gone" : "same")));
+        }
         return null;
+    }
+
+    /** 当前树里可被 indexPage 识别的可见应用节点：{名称, 中心x, 中心y}。 */
+    private static java.util.List<Object[]> visibleAppNodes(String xml, java.util.Set<String> known) {
+        java.util.List<Object[]> out = new java.util.ArrayList<Object[]>();
+        if (xml == null || xml.isEmpty()) return out;
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
+        while (m.find()) {
+            String tag = m.group();
+            String desc = nodeAttr(tag, "content-desc");
+            if (isFolderNode(tag, desc)) continue;
+            int[] bd = visibleBounds(tag);
+            if (bd == null || !iconSize(bd)) continue;
+            String cls = nodeAttr(tag, "class");
+            boolean text = cls != null && cls.endsWith("TextView");
+            boolean isKnown = knownIcon(tag, known);
+            if (!text && !isKnown) continue;
+            String name = iconLabel(tag, known);
+            if (name.isEmpty()) continue;
+            if (!isKnown && !"true".equals(nodeAttr(tag, "clickable"))
+                    && stripBadge(desc).isEmpty()) continue;
+            out.add(new Object[]{name, (bd[0] + bd[2]) / 2, (bd[1] + bd[3]) / 2});
+        }
+        return out;
+    }
+
+    private static int countNewVisibleApps(java.util.List<Object[]> before,
+                                           java.util.List<Object[]> after) {
+        if (before == null || after == null || after.isEmpty()) return 0;
+        int added = 0;
+        for (Object[] a : after) {
+            boolean found = false;
+            for (Object[] b : before) {
+                if (!String.valueOf(a[0]).equals(String.valueOf(b[0]))) continue;
+                int dx = ((Number) a[1]).intValue() - ((Number) b[1]).intValue();
+                int dy = ((Number) a[2]).intValue() - ((Number) b[2]).intValue();
+                if (Math.abs(dx) <= 24 && Math.abs(dy) <= 24) { found = true; break; }
+            }
+            if (!found) added++;
+        }
+        return added;
+    }
+
+    private static boolean sameFolderTile(java.util.List<Object[]> afterFolders,
+                                          Object[] targetFolder) {
+        if (targetFolder == null || targetFolder.length < 7) return true;
+        int[] tb = (int[]) targetFolder[5];
+        String td = (String) targetFolder[6];
+        String tn = (String) targetFolder[2];
+        if (tb == null) return true;
+        for (Object[] af : afterFolders) {
+            int[] ab = (int[]) af[5];
+            if (ab == null || ab.length < 4) continue;
+            if (Math.abs(ab[0] - tb[0]) > 20 || Math.abs(ab[1] - tb[1]) > 20
+                    || Math.abs(ab[2] - tb[2]) > 20 || Math.abs(ab[3] - tb[3]) > 20) continue;
+            String ad = (String) af[6];
+            if (td == null ? ad == null : td.equals(ad)) return true;
+            if (tn != null && !tn.isEmpty() && tn.equals(LauncherRead.folderName(ad))) return true;
+        }
+        return false;
     }
 
     /** 取 XML 里第一个带 package 属性的节点值 */
@@ -1085,17 +1160,29 @@ public class Bridge {
         return m.find() ? m.group(1) : null;
     }
 
-    /** 等 BACK 把文件夹关掉、桌面重新回到前台，避免下一次点击落空 */
-    private void waitBackToLauncher(int pageFolders) {
+    /** 等 BACK 把文件夹关掉、桌面重新回到前台，避免下一次点击落空。 */
+    private void waitBackToLauncher(String homeXml, Object[] targetFolder, int pageFolders) {
         if (!A11yService.ready()) {
             try { Thread.sleep(300); } catch (InterruptedException ignored) { }
             return;
         }
-        for (int i = 0; i < 6; i++) {
+        int[] homePager = homeXml == null || homeXml.isEmpty()
+                ? new int[]{-1, -1} : parsePager(homeXml);
+        for (int i = 0; i < 8; i++) {
             try { Thread.sleep(120); } catch (InterruptedException ignored) { }
             String ax = A11yService.dumpXml();
             if (ax == null) continue;
-            if (findFoldersNamed(ax).size() >= pageFolders) return;
+            String pkg = firstPackage(ax), lp = launcherPkg();
+            if (pkg != null && lp != null && !pkg.equals(lp)) continue;
+            java.util.List<Object[]> afterFolders = findFoldersNamed(ax);
+            if (afterFolders.size() < pageFolders) continue;
+            int[] afterPager = parsePager(ax);
+            if (homePager[1] > 0) {
+                if (afterPager[1] > 0 && afterPager[0] == homePager[0]
+                        && afterPager[1] == homePager[1]) return;
+            } else if (sameFolderTile(afterFolders, targetFolder)) {
+                return;
+            }
         }
     }
 
@@ -1137,10 +1224,63 @@ public class Bridge {
             if (bd == null) continue;
             if (!onScreen(bd[0], bd[1], bd[2], bd[3])) continue;
             int cx = (bd[0] + bd[2]) / 2, cy = (bd[1] + bd[3]) / 2;
-            out.add(new Object[]{cx, cy, desc,
-                    nodeAttr(tag, "class"), nodeAttr(tag, "text")});
+            // [0]cx [1]cy [2]显示名 [3]class [4]text [5]bounds [6]原始 content-desc
+            out.add(new Object[]{cx, cy, LauncherRead.folderName(desc),
+                    nodeAttr(tag, "class"), nodeAttr(tag, "text"), bd, desc});
         }
         return out;
+    }
+
+    /**
+     * 大文件夹会把应用图标直接暴露为可点击子节点；此时点几何中心会点中里面的应用。
+     * 如果文件夹包围盒内存在占比像应用图标的直接子节点，就视为大文件夹/内嵌文件夹。
+     */
+    private boolean folderHasInlineApps(String xml, Object[] folder) {
+        if (xml == null || folder == null || folder.length < 7) return false;
+        int[] fb = (int[]) folder[5];
+        if (fb == null) return false;
+        String fname = (String) folder[2];
+        java.util.regex.Matcher m = HOME_NODE.matcher(xml);
+        while (m.find()) {
+            String tag = m.group();
+            if (!"true".equals(nodeAttr(tag, "clickable"))) continue;
+            int[] bd = visibleBounds(tag);
+            if (bd == null) continue;
+            String desc = nodeAttr(tag, "content-desc");
+            if (desc != null && !desc.isEmpty() && isFolderNode(tag, desc)) continue;
+            String label = LauncherRead.folderName(nodeLabel(tag));
+            if (LauncherRead.inlineChild(fb, bd, label, fname, indexLabels)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 打开当前页上的一个文件夹。无障碍路径优先对文件夹节点本身执行 ACTION_CLICK，
+     * 不依赖几何中心；如果 ACTION_CLICK 不生效，普通文件夹仍可回退中心点击，
+     * 但大文件夹绝不回退中心点击，避免误启动里面的应用。
+     */
+    private String openFolder(String beforeXml, Object[] folder, int folderCount, boolean inline) {
+        if (folder == null || folder.length < 7) return null;
+        int cx = ((Number) folder[0]).intValue();
+        int cy = ((Number) folder[1]).intValue();
+        String rawDesc = (String) folder[6];
+        String cls = (String) folder[3];
+        int[] bounds = (int[]) folder[5];
+        if (inline) dbg("大文件夹（内嵌图标直接可点）: " + folder[2]);
+        if (A11yService.ready()) {
+            boolean clicked = A11yService.clickFolderNode(rawDesc, cls, bounds);
+            if (clicked) {
+                String fx = waitFolderView(beforeXml, folder, folderCount);
+                if (fx != null) return fx;
+                if (inline) return null;
+            } else if (inline) {
+                return null;
+            }
+        } else if (inline) {
+            return null;
+        }
+        doTap(cx, cy);
+        return waitFolderView(beforeXml, folder, folderCount);
     }
 
     /**
@@ -1679,14 +1819,14 @@ public class Bridge {
                 dbg("滑动扫描命中: " + label + " → 第 " + pg + " 页");
                 return hit;
             }
-            // 该页的文件夹：文件夹不展开时里面的图标进不了无障碍树
-            java.util.List<int[]> folders = findFolders(px);
+            // 该页的文件夹：普通文件夹需要打开；大文件夹的图标已直接出现在当前树中。
+            java.util.List<Object[]> folders = findFoldersNamed(px);
             for (int i = 0; i < folders.size() && i < 12; i++) {
                 if (userLeft()) return null;
-                doTap(folders.get(i)[0], folders.get(i)[1]);
-                try { Thread.sleep(450); } catch (InterruptedException ignored) { }
-                String fx = dumpHome(false);
-                if (fx.isEmpty()) return null;
+                Object[] f = folders.get(i);
+                boolean inline = folderHasInlineApps(px, f);
+                String fx = openFolder(px, f, folders.size(), inline);
+                if (fx == null) continue;
                 hit = findNode(fx, label, false);
                 if (hit == null) hit = findNodeLoose(fx, label);
                 if (hit != null) {
@@ -1694,6 +1834,7 @@ public class Bridge {
                     dbg("滑动扫描命中: " + label + " → 第 " + pg + " 页（文件夹内）");
                     return hit;
                 }
+                if (userLeft()) return null;
                 doBack();
                 try { Thread.sleep(280); } catch (InterruptedException ignored) { }
             }
@@ -2062,12 +2203,12 @@ public class Bridge {
                                         if (userLeft()) return o.toString();
                                         if (wantIdx >= 0) {
                                             if (fi != wantIdx) continue;
-                                        } else if (!idxFolder.equals(f[2])) {
+                                        } else if (!idxFolder.equals(f[2]) && !idxFolder.equals(f[6])) {
                                             continue;
                                         }
-                                        doTap(f[0], f[1]);
-                                        try { Thread.sleep(450); } catch (InterruptedException ignored) { }
-                                        String fx = dumpHome(false);
+                                        boolean inline = folderHasInlineApps(px, f);
+                String fx = openFolder(px, f, fs.size(), inline);
+                                        if (fx == null) continue;
                                         real = findNode(fx, label, false);
                                         if (real == null) real = findNodeLoose(fx, label);
                                         if (real != null) break;
@@ -2076,7 +2217,7 @@ public class Bridge {
                                         // 关之前先看用户有没有自己点了东西，别把他的应用一起关掉
                                         if (userLeft()) return o.toString();
                                         doBack();
-                                        try { Thread.sleep(300); } catch (InterruptedException ignored) { }
+                                        waitBackToLauncher(px, f, fs.size());
                                         String bx = dumpHome(false);
                                         if (bx.isEmpty()) return o.toString();   // 用户切走了
                                         if (parsePager(bx)[0] <= 0) {           // 还在文件夹里（编辑态）
@@ -2088,19 +2229,21 @@ public class Bridge {
                                 if (real == null) {
                                     // 兜底（旧索引没有文件夹字段，或同名文件夹都没命中）：
                                     // 这一页的文件夹逐个点开找。每步都能被打断。
-                                    java.util.List<int[]> fs = findFolders(px);
+                                    java.util.List<Object[]> fs = findFoldersNamed(px);
                                     for (int i = 0; i < fs.size() && i < 12; i++) {
                                         if (userLeft()) return o.toString();
-                                        int[] f = fs.get(i);
-                                        doTap(f[0], f[1]);
-                                        try { Thread.sleep(450); } catch (InterruptedException ignored) { }
-                                        real = findNode(dumpHome(false), label, false);
+                                        Object[] f = fs.get(i);
+                                        boolean inline = folderHasInlineApps(px, f);
+                String fx = openFolder(px, f, fs.size(), inline);
+                                        if (fx == null) continue;
+                                        real = findNode(fx, label, false);
+                                        if (real == null) real = findNodeLoose(fx, label);
                                         if (real != null) break;
                                         // 🔴 先看用户有没有自己点了东西：他打开的应用不要被我们按 HOME 顶掉，
                                         //    否则「点哪里都打断不了」（实测投诉）。
                                         if (userLeft()) return o.toString();
-                                        doHome();
-                                        try { Thread.sleep(250); } catch (InterruptedException ignored) { }
+                                        doBack();
+                                        waitBackToLauncher(px, f, fs.size());
                                     }
                                 }
                                 if (real != null) {
@@ -2171,21 +2314,21 @@ public class Bridge {
                             if (hit != null) { hitPage = pg; break; }
                             hit = findNodeLoose(px, label);        // 带角标后缀的再试一次
                             if (hit != null) { hitPage = pg; break; }
-                            // 该页的文件夹：逐个点开找
-                            java.util.List<int[]> folders = findFolders(px);
+                            // 该页的文件夹：逐个打开找；大文件夹走安全节点点击，绝不点中心。
+                            java.util.List<Object[]> folders = findFoldersNamed(px);
                             for (int i = 0; i < folders.size() && i < 12; i++) {
                                 if (userLeft()) return o.toString();
-                                int[] f = folders.get(i);
-                                doTap(f[0], f[1]);
-                                try { Thread.sleep(450); } catch (InterruptedException ignored) { }
-                                String fx = dumpHome(false);
-                                if (fx.isEmpty()) return o.toString();
+                                Object[] f = folders.get(i);
+                                boolean inline = folderHasInlineApps(px, f);
+                String fx = openFolder(px, f, folders.size(), inline);
+                                if (fx == null) continue;
                                 hit = findNode(fx, label, false);
+                                if (hit == null) hit = findNodeLoose(fx, label);
                                 if (hit != null) { hitPage = pg; break; }
                                 // 用 BACK 关文件夹：保留当前页，否则后面的页号判断全错
                                 if (userLeft()) return o.toString();
                                 doBack();
-                                try { Thread.sleep(280); } catch (InterruptedException ignored) { }
+                                waitBackToLauncher(px, f, folders.size());
                                 String bx = dumpHome(false);
                                 if (bx.isEmpty()) return o.toString();
                                 if (parsePager(bx)[0] <= 0) {          // 还在文件夹里（编辑态）
@@ -2638,15 +2781,16 @@ public class Bridge {
                             if (idxStop || touchHit || !isLauncherFront()) {idxStop=true;break;}
                             Object[] f = folders.get(i);
                             String fname = useFolderIndex ? ("#" + i) : (String) f[2];
+                            boolean inline = folderHasInlineApps(xml, f);
                             stage = "folder_" + page + "_" + i;
                             // 🔴 不能「点完就 dump」：MIUI 会丢掉部分快速手势，
                             //    实测 31 个文件夹里有 14 个没打开，每次白等约 1 秒。
                             //    改成「确认读到文件夹内容才算数」，读不到重试一次，仍不行跳过。
                             String fx = null;
-                            for (int attempt = 0; attempt < 2 && fx == null; attempt++) {
+                            int attempts = inline ? 1 : 2;
+                            for (int attempt = 0; attempt < attempts && fx == null; attempt++) {
                                 if(interrupted()||!isLauncherFront()){idxStop=true;break;}
-                                doTap(f[0], f[1]);
-                                fx = waitFolderView(folders.size());
+                fx = openFolder(xml, f, folders.size(), inline);
                                 if (fx == null) {
                                     dbg("文件夹没打开（第 " + (attempt + 1) + " 次）: " + fname);
                                 }
@@ -2654,6 +2798,11 @@ public class Bridge {
                             if(interrupted()||!isLauncherFront()){idxStop=true;break;}
                             if (fx != null) {
                                 added += indexPage(index, fx, recPage, fname);
+                            } else if (inline) {
+                                // 大文件夹的可见图标已由 indexPage 直接索引；
+                                // 不能回退点中心，否则中心坐标可能是内部应用图标。
+                                dbg("大文件夹跳过展开（可见图标已直接索引）: " + fname);
+                                continue;
                             } else {
                                 dbg("文件夹跳过（点不开）: " + fname);
                                 failedFolders++;
@@ -2669,7 +2818,7 @@ public class Bridge {
                             //    BACK 只是关掉文件夹，页面停在原处，一下都不用滑。
                             doBack();
                             // 等桌面真的回来再点下一个，否则下一次点击会落在还没关掉的文件夹上
-                            waitBackToLauncher(folders.size());
+                            waitBackToLauncher(xml, f, folders.size());
                         }
                         // 每页文件夹处理完，确认还停在本页（BACK 万一没关掉文件夹、或用户手动滑过）。
                         // 顺便把 pager 换成实测值：下一轮 jumpToPage 靠 pager[0] 算差值，

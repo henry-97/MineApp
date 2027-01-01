@@ -454,6 +454,59 @@ public class A11yService extends AccessibilityService {
         return sb.toString();
     }
 
+    /**
+     * Click a folder node itself instead of tapping its geometric center.
+     * MIUI/HyperOS large folders expose app icons as clickable children, so a
+     * center tap can launch an app instead of opening the folder.
+     */
+    static boolean clickFolderNode(String rawDesc, String cls, int[] bounds) {
+        A11yService s = inst;
+        if (s == null || rawDesc == null || rawDesc.isEmpty() || bounds == null
+                || bounds.length < 4) return false;
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            try { s.clearCache(); } catch (Throwable ignored) { }
+        }
+        AccessibilityNodeInfo root;
+        try { root = s.getRootInActiveWindow(); }
+        catch (Throwable e) { return false; }
+        if (root == null) return false;
+        return clickFolderNode(root, rawDesc, cls, bounds, 0);
+    }
+
+    private static boolean clickFolderNode(AccessibilityNodeInfo n, String rawDesc,
+                                           String cls, int[] bounds, int depth) {
+        if (n == null || depth > 24) return false;
+        try {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            CharSequence cd = n.getContentDescription();
+            CharSequence cn = n.getClassName();
+            String desc = cd == null ? "" : cd.toString();
+            String name = cn == null ? "" : cn.toString();
+            boolean sameBounds = Math.abs(r.left - bounds[0]) <= 2
+                    && Math.abs(r.top - bounds[1]) <= 2
+                    && Math.abs(r.right - bounds[2]) <= 2
+                    && Math.abs(r.bottom - bounds[3]) <= 2;
+            boolean sameDesc = rawDesc.equals(desc) || rawDesc.equals(esc(desc));
+            if (n.isVisibleToUser() && n.isClickable() && sameBounds
+                    && sameDesc
+                    && (cls == null || cls.isEmpty() || cls.equals(name))
+                    && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true;
+            }
+        } catch (Throwable ignored) { }
+        try {
+            int count = n.getChildCount();
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo child = n.getChild(i);
+                if (child != null && clickFolderNode(child, rawDesc, cls, bounds, depth + 1)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
     private static void walk(AccessibilityNodeInfo n, StringBuilder sb) {
         Rect r = new Rect();
         n.getBoundsInScreen(r);
