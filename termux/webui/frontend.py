@@ -682,7 +682,7 @@ background:var(--bg);color:var(--ink);border:0.5px solid var(--line);cursor:poin
 transition:color .12s}
 #appTitle:active .i-dot{color:var(--ink2)}
 .tip-i{font-style:normal}
-body.no-info .tip-i{display:none}
+body.no-info .tip-i,body.no-info #appTitle .home-chev{display:none}
 /* 白名单面板标题上的 ⓘ 是展开说明的唯一入口，不能跟着界面提示一起隐藏 */
 body.no-info #milletInfo{display:inline-flex}
 /* 设置页的图标选择器 */
@@ -2198,7 +2198,7 @@ var iconKey = (function(){
   var k = localStorage.getItem('iconKey');
   return ICONS.indexOf(k) >= 0 ? k : 'sq_g';
 })();
-/* 三处 ⓘ 提示是否显示 */
+/* 界面提示默认打开；仅当用户明确关闭（localStorage showTip === '0'）时隐藏 */
 var showTip = localStorage.getItem('showTip') !== '0';
 /* 只有装进 APK 才有 Java 桥；Termux 版没有，图标选择器就不显示 */
 var HAS_BRIDGE = (typeof Bridge !== 'undefined');
