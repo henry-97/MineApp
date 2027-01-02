@@ -1,6 +1,6 @@
 # MineApp 应用管理公开档位库 | Public risk library
 
-[在线查询 · 离线 HTML · Excel](https://www.mineapp.download/#risk-library) · [原始 JSON.gz 源码](https://github.com/henry-97/MineApp/releases/download/v7.3.7/pkg-safety-v2.json.gz) · [生成脚本](../appmanager/tools/gen_pkg_safety.py) · [来源与许可](../THIRD-PARTY-NOTICES.md)
+[在线查询 · 离线 HTML · Excel](https://www.mineapp.download/#risk-library) · [原始 JSON.gz 源码](https://github.com/henry-97/MineApp/releases/download/v7.3.8/pkg-safety-v2.json.gz) · [生成脚本](../appmanager/tools/gen_pkg_safety.py) · [来源与许可](../THIRD-PARTY-NOTICES.md)
 
 按 Android 包名查询限制后台、归档或停用应用时的风险。查询页面在浏览器本地匹配，不提交搜索内容。不同设备的系统保护规则、桌面和输入法可能改变实际风险。请以本机保护提示为准。
 
@@ -8,14 +8,14 @@ Search by Android package name before restricting or archiving an app. Search ru
 
 ## 下载 | Downloads
 
-2026-12-14 数据快照，共 105,096 个包名。在线查询、离线 HTML 和 Excel 统一由官网公开档位库提供；GitHub 仅在 7.3.7 发布资产中固定提供原始 JSON.gz 与校验元数据。
+2026-12-14 数据快照，共 105,096 个包名。在线查询、离线 HTML 和 Excel 统一由官网公开档位库提供；GitHub 仅在 7.3.8 发布资产中固定提供原始 JSON.gz 与校验元数据。
 
 | 文件 | 用途 | 获取方式 |
 |---|---|---|
 | HTML | 离线查询。保存后用浏览器打开 | [官网公开档位库](https://www.mineapp.download/#risk-library) |
 | Excel | 通过表头按档位、来源和包名筛选 | [官网公开档位库](https://www.mineapp.download/#risk-library) |
-| JSON.gz | 二次开发用 UTF-8 原始词典，保留中英文说明 | [GitHub 原始直链](https://github.com/henry-97/MineApp/releases/download/v7.3.7/pkg-safety-v2.json.gz) |
-| JSON | 校验值、来源、档位数量和客户端版本要求 | [GitHub 元数据直链](https://github.com/henry-97/MineApp/releases/download/v7.3.7/pkg-safety-meta-v2.json) |
+| JSON.gz | 二次开发用 UTF-8 原始词典，保留中英文说明 | [GitHub 原始直链](https://github.com/henry-97/MineApp/releases/download/v7.3.8/pkg-safety-v2.json.gz) |
+| JSON | 校验值、来源、档位数量和客户端版本要求 | [GitHub 元数据直链](https://github.com/henry-97/MineApp/releases/download/v7.3.8/pkg-safety-meta-v2.json) |
 
 原始 JSON.gz 与校验元数据由 GitHub 固定提供；在线查询、离线 HTML 与 Excel 统一通过官网公开档位库获取。请配对下载。对压缩文件本身计算 SHA-256，核对元数据中的 `sha256` 后再解压。
 

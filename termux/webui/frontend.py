@@ -4403,6 +4403,19 @@ function restrictionReason(r){
   }
   return '';
 }
+function opFailMessage(res){
+  if(res&&res.reason){
+    var r=restrictionReason(res.reason);
+    if(r)return r;
+    if(res.reason==='identity'||res.reason==='unverifiedIdentity')
+      return policyText('无法确认应用身份，未修改','Could not verify this app; nothing changed');
+    if(res.reason==='changed')
+      return policyText('系统状态已变化，请重新核验','System state changed. Check again.');
+    if(res.reason==='notConflict')
+      return policyText('当前策略记录无需清除','The policy record does not need clearing');
+  }
+  return policyText('设置未生效','Setting not applied');
+}
 function policyLabel(k){
   var labels={
     fg_limited:['已限制','Restricted'],
@@ -4918,6 +4931,10 @@ function openAppOps(pkg){
       var ops = d.ops || [];
       var h = '<div class="sf-pkg" style="margin:2px 0 6px">' + escHtml(pkg) + '</div>';
       if(d.policy)h+='<div class="ops-audit">'+policyCard(d.policy)+'</div>';
+      if(d.policy&&d.policy.state==='conflict'){
+        h += '<div class="info-note">' + policyText('本地旧策略记录与当前状态冲突。清除旧记录只删除本应用内的记录，不会修改系统设置，随后可重新核验。','The saved policy record conflicts with the current state. Clearing it removes only MineApp\'s local record without changing system settings, then rechecks.') + '</div>'
+           + '<div class="choice-btns" style="padding:0 0 10px"><button class="choice-btn" id="polClearConflict">' + policyText('清除旧策略记录并重新核验','Clear old policy record and recheck') + '</button></div>';
+      }
       if (d.safe === 'u'){
         h += '<div class="sf-adv u">' + T('opsCritWarn') + '</div>';
       }
@@ -4963,6 +4980,27 @@ function openAppOps(pkg){
       }
       h += '<div class="info-note">' + T('opsNote') + '</div>';
       body.innerHTML = h;
+      var clearPolicy = document.getElementById('polClearConflict');
+      if(clearPolicy)clearPolicy.onclick=function(){
+        if(clearPolicy.disabled)return;
+        clearPolicy.disabled=true;
+        fetch('/api/policyclear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pkg:pkg})})
+          .then(function(r){return r.json();})
+          .then(function(res){
+            if(!res||!res.ok){
+              clearPolicy.disabled=false;
+              toast(opFailMessage(res),3000);
+              return;
+            }
+            invalidatePolicy();
+            toast(T('updDone'));
+            openAppOps(pkg);
+            setTimeout(function(){load(true,true);},350);
+          }).catch(function(){
+            clearPolicy.disabled=false;
+            toast(policyText('未能确认设置','Could not verify the setting'),3000);
+          });
+      };
       body.querySelectorAll('.op-modes button').forEach(function(btn){
         btn.onclick=function(){
           var bar=btn.parentNode,mode=btn.dataset.mode;
@@ -4978,7 +5016,7 @@ function openAppOps(pkg){
               });
             }
             permsData=null;
-            toast(d&&d.ok?T('updDone'):policyText('设置未生效','Setting not applied'));
+            toast(d&&d.ok?T('updDone'):opFailMessage(d),3000);
           }
           fetch('/api/setop',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({pkg:pkg,op:bar.dataset.privacy,allow:mode==='allow',foreground:mode==='foreground'})})
@@ -5018,7 +5056,7 @@ function openAppOps(pkg){
                 }
               } else {
                 el.checked = res&&typeof res.checked==='boolean'?res.checked:!wantAllow;
-                toast(policyText('设置未生效','Setting not applied'));
+                toast(opFailMessage(res),3000);
               }
             })
             .catch(function(err){

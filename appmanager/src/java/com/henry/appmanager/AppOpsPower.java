@@ -51,12 +51,17 @@ public final class AppOpsPower {
     }
 
     private static final Pattern SAFE_PKG = Pattern.compile("^[A-Za-z0-9._]{2,160}$");
+    // Android/HyperOS prints Computed drain with %.3g; values >= 1000 become 3.13e+03.
+    private static final String POWER_NUMBER =
+            "[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?";
     private static final Pattern UID_POWER_LINE = Pattern.compile(
-            "(?i)^\\s*uid\\s+([A-Za-z0-9_]+):\\s*([0-9]+(?:\\.[0-9]+)?)(.*)$");
+            "(?i)^\\s*uid\\s+([A-Za-z0-9_]+):\\s*(" + POWER_NUMBER + ")(.*)$");
     private static final Pattern DETAIL_KV = Pattern.compile(
-            "([a-zA-Z_]+)=([0-9]+(?:\\.[0-9]+)?)");
+            "([a-zA-Z_]+)=(" + POWER_NUMBER + ")");
     private static final Pattern SCREEN_POWER = Pattern.compile(
-            "(?i)^screen:\\s*([0-9]+(?:\\.[0-9]+)?)");
+            "(?i)^screen:\\s*(" + POWER_NUMBER + ")");
+    private static final Pattern COMPUTED_DRAIN = Pattern.compile(
+            "(?i)Computed drain:\\s*(" + POWER_NUMBER + ")");
     private static final Pattern OP_HEADER = Pattern.compile(
             "^(?:Uid\\s+mode:\\s*)?([A-Z0-9_]+):\\s*(allow|ignore|deny|default|foreground)(.*)$");
     private static final Pattern TIME_AGO = Pattern.compile("time=([+-]?[0-9a-zA-Z.]+)\\s+ago");
@@ -355,7 +360,7 @@ public final class AppOpsPower {
                 if (!byUid.isEmpty() || out.computedMah > 0) break;
             }
             if (t.startsWith("Capacity:")) {
-                Matcher cm = Pattern.compile("Computed drain:\\s*([0-9]+(?:\\.[0-9]+)?)").matcher(t);
+                Matcher cm = COMPUTED_DRAIN.matcher(t);
                 if (cm.find()) {
                     try { out.computedMah = Double.parseDouble(cm.group(1)); } catch (Throwable ignored) { }
                 }

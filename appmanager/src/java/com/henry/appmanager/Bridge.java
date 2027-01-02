@@ -5679,6 +5679,15 @@ public class Bridge {
         });
     }
     @JavascriptInterface
+    public void policyclear(final int id,final String arg) {
+        dispatchDiag(id,new Task(){
+            @Override public String run() throws Exception {
+                String p=arg==null?"":arg.trim();
+                return service.policy().clearConflict(p).put("pkg",p).toString();
+            }
+        });
+    }
+    @JavascriptInterface
     public void appops(final int id, final String arg) {
         dispatchDiag(id, new Task() {
             @Override

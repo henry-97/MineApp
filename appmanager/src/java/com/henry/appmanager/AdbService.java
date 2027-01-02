@@ -4236,7 +4236,7 @@ public class AdbService {
             }catch(Exception unavailable){opDiag("baseline archive unverified pkg="+p);}
         }
         if(!targets.commit())return;
-        policy().captureInitial(index,active,count);
+        policy().finishInitial(count);
     }
     private boolean due(String key){
         Long until=deferredRepairs.get(key);

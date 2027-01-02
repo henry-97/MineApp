@@ -43,7 +43,7 @@ SHIM = r"""
       var task = pending[id] = {resolve:resolve,reject:reject};
       if(method==='listnames')task.onNames=onNames;
       if (method==='perf'||(method==='tune'&&/^(powerState$|(perf|save|balanced)=)/.test(arg))) timeout=30000;
-      if (/^(listicon|wirelessPair|chanstate|setchan|perf|tune|opensetting|optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|listnames|requestapproval|list|setop|appops|policycheck|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
+      if (/^(listicon|wirelessPair|chanstate|setchan|perf|tune|opensetting|optimize|bootsetup|recoveradb|bootcheck|bootcopy|liststats|listnames|requestapproval|list|setop|appops|policycheck|policyclear|restrict|unrestrict|freeze|unfreeze|backuprestore)$/.test(method))
         task.timer = setTimeout(function(){
         delete pending[id]; reject(new Error(method+" timeout"));
       }, timeout);
@@ -109,7 +109,7 @@ SHIM = r"""
     else if (ep === 'safetycheck') p = call(ep, pkgs);
     else if (ep === 'safetysync') p = call(ep, body.clear ? 'clear' : '');
     else if (ep === 'safetybrowse') p = call(ep, (body.lang || 'zh') + '|' + (body.level || '') + '|' + (body.offset || 0) + '|' + (body.limit || 60) + '|' + (body.q || ''));
-    else if (ep === 'appops' || ep === 'policycheck') p = call(ep, String(body.pkg || ''));
+    else if (ep === 'appops' || ep === 'policycheck' || ep === 'policyclear') p = call(ep, String(body.pkg || ''));
     else if (ep === 'setop') p = call(ep, (body.pkg || '') + '|' + (body.op || '') + '|' + (body.foreground ? '2' : body.allow ? '1' : '0'));
     else if (ep === 'sharelog') p = call(ep, body.lang || 'zh');
     else if (ep === 'shareapk') p = call(ep, String(body.pkg || '') + '|' + String(body.lang || 'zh'));
