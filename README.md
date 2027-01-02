@@ -22,10 +22,10 @@
 </p>
 
 <p align="center">
-  <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1XV2uz7EnK">Video guide (Chinese)</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>Quark Drive (all versions &amp; risk library)</b></a>
+  <a href="https://www.mineapp.download/?lang=en"><b>Official website</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>Download APKs</b></a> · <a href="https://www.bilibili.com/video/BV1XV2uz7EnK">Video guide (Chinese)</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>Quark Drive (all versions)</b></a>
 </p>
 
-[Public risk library](docs/PUBLIC-RISK.md) · [Search online](https://www.mineapp.download/risk) · [Offline HTML](https://github.com/henry-97/MineApp/releases/download/v7.3.7/MineApp-Public-Risk-20261214.html) · [Excel](https://github.com/henry-97/MineApp/releases/download/v7.3.7/MineApp-Public-Risk-20261214.xlsx) · [JSON.gz](https://github.com/henry-97/MineApp/releases/download/v7.3.7/pkg-safety-v2.json.gz)
+[Public risk library](docs/PUBLIC-RISK.md) · [Search online · Offline HTML · Excel](https://www.mineapp.download/#risk-library) · [Raw JSON.gz source](https://github.com/henry-97/MineApp/releases/download/v7.3.7/pkg-safety-v2.json.gz)
 
 > **Mine App helps you manage background activity and archive unused apps on Android 7.0 and later.** The Classic edition works without root or Shizuku.
 >
