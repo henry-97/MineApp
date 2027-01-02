@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.3.8"><img alt="v7.3.8 APKs under 380 KiB" src="https://img.shields.io/badge/v7.3.8%20APKs-%3C380%20KiB-0F6E56?style=flat-square"></a>
+  <a href="https://github.com/henry-97/MineApp/releases/tag/v7.3.9"><img alt="v7.3.9 APKs under 380 KiB" src="https://img.shields.io/badge/v7.3.9%20APKs-%3C380%20KiB-0F6E56?style=flat-square"></a>
   <img alt="Android 7.0 and later" src="https://img.shields.io/badge/Android-7.0%2B-0F6E56?style=flat-square">
   <img alt="targetSdk 35" src="https://img.shields.io/badge/targetSdk-35-0F6E56?style=flat-square">
 </p>
@@ -25,13 +25,14 @@
   <a href="https://www.mineapp.download/"><b>官网与使用说明</b></a> · <a href="https://github.com/henry-97/MineApp/releases/latest"><b>下载 APK</b></a> · <a href="https://www.bilibili.com/video/BV1XV2uz7EnK">视频教程</a> · <a href="https://pan.quark.cn/s/ccb7b4dfd90d"><b>网盘仓库(所有版本)</b></a>
 </p>
 
-[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询 · 离线 HTML · Excel](https://www.mineapp.download/#risk-library) · [原始 JSON.gz 源码](https://github.com/henry-97/MineApp/releases/download/v7.3.8/pkg-safety-v2.json.gz)
+[公开档位库与开发指南](docs/PUBLIC-RISK.md) · [在线查询 · 离线 HTML · Excel](https://www.mineapp.download/#risk-library) · [原始 JSON.gz 源码](https://github.com/henry-97/MineApp/releases/download/v7.3.9/pkg-safety-v2.json.gz)
 
 > **Mine App（应用管理器）可以限制后台活动、归档闲置应用，支持 Android 7.0 及以上系统。** 经典版无需 Root 或 Shizuku。
 >
-> - **安装包小。** [v7.3.8](https://github.com/henry-97/MineApp/releases/tag/v7.3.8) 经典版为 **357.2 KiB**，多通道版为 **369.2 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
+> - **安装包小。** [v7.3.9](https://github.com/henry-97/MineApp/releases/tag/v7.3.9) 经典版为 **357.2 KiB**，多通道版为 **373.2 KiB**。两个版本均使用系统 API，不含原生 `.so` 库。
 > - **Android 11+ 无线配对。** 在性能调优页点开「重启自恢复 ADB」，可查看配对、权限和上次恢复结果。两个版本分别配对。
 > - **精准解限。** 只恢复本版可核实的修改。刷新列表不会重新施加后台限制。
+> - **[7.3.9](docs/RELEASE-7.3.9.md)** · 规则与权限默认展开，优化吸顶搜索滚动，并改进设置导航。
 > - **[7.3.8](docs/RELEASE-7.3.8.md)** · 修复耗电排行百分比、更新后补回默认限制和权限设置冲突。
 > - **[7.3.7](docs/RELEASE-7.3.7.md)** · 修复大文件夹误启动，完善 MIUI 14 索引和后台通知管理通道。
 > - **[7.3.6](docs/RELEASE-7.3.6.md)** · 修复部分应用无法解限的问题，改进重装后无原值记录时的解限。
@@ -258,8 +259,8 @@ App 内置精简 ADB 客户端（支持 shell v2 传输），用私有目录里�
 
 | 版本 | 包名 / 文件 | 定位与特点 | 适合人群 |
 |---|---|---|---|
-| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.3.8.apk` | 支持无线或本地 ADB，**357.2 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
-| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.3.8-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**369.2 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
+| **经典版（推荐）** | `com.henry.appmanager`<br>`MineApp-7.3.9.apk` | 支持无线或本地 ADB，**357.2 KiB** | 适合大多数用户，无需 Root 或 Shizuku |
+| **多通道版** | `com.henry.appmanager.multi`<br>`MineApp-7.3.9-multi.apk` | 包含经典版功能，可额外选择 Shizuku 或 Root，**373.2 KiB** | 适合已经使用 Shizuku 或 Root 的用户 |
 
    - 两者功能一致、共用版本号，包名互不冲突，详见下文「扩展版本：多通道版」。
 2. 或者从源码自行构建（见下文「从源码构建」）。

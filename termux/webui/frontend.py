@@ -459,9 +459,17 @@ padding:0 11px;min-height:26px;height:26px;border-radius:8px;white-space:nowrap}
 .rule-top{display:flex;align-items:center;gap:8px}
 .rule-auto{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:9px;padding-top:9px;border-top:0.5px solid var(--line);font-size:12.5px;color:var(--ink2)}
 .rule-auto-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-#rules>.sheet-hd{flex-wrap:wrap;gap:9px 0}
+#rules{overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
+#rules.show{display:block}
+#rules.show.opt-mode{display:flex}
+#rules>.safe-top-mask{position:sticky;top:0;z-index:7;height:env(safe-area-inset-top,0px);flex:none;background:var(--bg);margin-bottom:calc(0px - env(safe-area-inset-top,0px));pointer-events:none}
+#rules>.sheet-hd{flex:none;flex-wrap:wrap;gap:9px 0}
+#rules>.rule-card{flex:none}
 #rulesTabs{order:3;width:100%;margin:0}
 #rulesTabs .rtab{flex:1;padding:0 3px;font-size:13px;height:32px}
+#rulesPane,#permsPane{display:block;flex:none;min-height:0;overflow:visible}
+#rulesPane>.pane-head,#permsPane>.pane-head{position:sticky;top:env(safe-area-inset-top,0px);z-index:6;background:var(--bg);padding:10px 0 8px}
+#rulesPane>.pane-head>.msearch,#permsPane>.pane-head>.msearch{padding:0 16px}
 #optScroll{overflow-y:auto;flex:1;min-height:0;padding:14px 16px 32px}
 .opt-box{border:0.5px solid var(--line);background:var(--card);border-radius:14px;padding:14px}
 .opt-line,.opt-report,.opt-row,#optFoot,.opt-stats{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -636,7 +644,10 @@ text-decoration:underline;font-size:12px;white-space:nowrap}
 /* 更新按钮兼作进度条：用背景渐变填充，不改 DOM 结构 */
 .edit.prog{background-image:linear-gradient(to right,#cfe8dc var(--p,0%),transparent var(--p,0%));
   transition:background-image .2s linear}
-#appTitle{cursor:pointer;display:flex;align-items:center;gap:5px;min-width:0}
+#appTitle{position:relative;cursor:pointer;display:flex;align-items:center;gap:5px;min-width:0}
+#appTitle .home-chev{position:absolute;left:-16px;top:50%;width:16px;height:34px;transform:translateY(-50%);
+display:flex;align-items:center;justify-content:center;color:var(--ink3);transition:color .12s}
+#appTitle .home-chev svg{display:block}
 #appNameTx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 三处 ⓘ 提示统一用同一个字符字形，保证视觉大小完全一致（11.5px = 电池行/性能模式行字号） */
 .idx-note{font-size:11.5px;color:var(--ink3);line-height:1.55;margin-top:5px}
@@ -672,9 +683,8 @@ transition:color .12s}
 #appTitle:active .i-dot{color:var(--ink2)}
 .tip-i{font-style:normal}
 body.no-info .tip-i{display:none}
-/* 白名单 / 规则与权限面板标题上的 ⓘ 是展开说明与更新区的唯一入口，不能跟着界面提示一起隐藏 */
-body.no-info #milletInfo,body.no-info #rulesInfo{display:inline-flex}
-#rules #rulesInfo[hidden]{display:none!important}
+/* 白名单面板标题上的 ⓘ 是展开说明的唯一入口，不能跟着界面提示一起隐藏 */
+body.no-info #milletInfo{display:inline-flex}
 /* 设置页的图标选择器 */
 .icon-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:6px}
 .icon-cell{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;
@@ -747,7 +757,7 @@ html.dark .br-cell .br-wait{color:#f2bb62}
 </head>
 <body>
 <header>
-  <div class="hd"><h1 id="appTitle"><span id="appNameTx">Mine App</span><i class="i-dot tip-i" aria-hidden="true">ⓘ</i></h1>
+  <div class="hd"><h1 id="appTitle"><span class="home-chev" aria-hidden="true"><svg viewBox="0 0 12 20" width="8" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 2.8 3 10l6.2 7.2"/></svg></span><span id="appNameTx">Mine App</span><i class="i-dot tip-i" aria-hidden="true">ⓘ</i></h1>
     <span class="sw-group">
       <svg class="bolt" viewBox="0 0 10 14" aria-hidden="true"><path d="M6 0 L0 8 H4 L3 14 L10 5.5 H6 Z"/></svg>
       <label id="perfSwitch" class="switch" style="display:none"><input type="checkbox" id="perfChk" disabled><span class="slider"></span></label>
@@ -820,7 +830,7 @@ html.dark .br-cell .br-wait{color:#f2bb62}
     <button class="close" id="setHistory" aria-label="history" style="margin-left:16px;padding:0;display:flex;align-items:center;justify-content:center">
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
     </button>
-    <button class="close" id="setClose" style="margin-left:16px">×</button></div>
+    <button class="close" id="setClose" aria-label="返回" style="margin-left:16px;padding:0;display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 12 20" width="10" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 2.8 9 10l-6.2 7.2"/></svg></button></div>
   <div class="sheet-body">
     <div class="setrow">
       <span class="setrow-lb" data-t="secName">应用名称</span>
@@ -1012,10 +1022,11 @@ html.dark .br-cell .br-wait{color:#f2bb62}
     <div id="relayList" style="margin-top:4px"></div>
   </div>
 </div>
-<!-- 规则与权限浏览页：从设置页顶部图标进入；点 ⓘ 展开更新与说明，顶栏「规则|权限」切换 -->
+<!-- 规则与权限浏览页：从设置页顶部图标进入；更新说明始终展开，顶栏「规则|权限」切换 -->
 <div id="rules" class="sheet">
+  <div class="safe-top-mask" aria-hidden="true"></div>
   <div class="sheet-hd">
-    <h2><span data-t="rulesTitle">规则与权限</span><i class="i-dot tip-i" id="rulesInfo" role="button" tabindex="0" aria-controls="rulesCard" aria-expanded="true" aria-label="规则更新">ⓘ</i></h2>
+    <h2><span data-t="rulesTitle">规则与权限</span></h2>
     <div class="rules-tabs" id="rulesTabs">
       <button class="rtab on" data-rtab="rules" data-t="rulesTabRules">规则</button>
       <button class="rtab" data-rtab="perms" data-t="rulesTabPerms">权限</button>
@@ -1023,7 +1034,7 @@ html.dark .br-cell .br-wait{color:#f2bb62}
     </div>
     <button class="close" id="rulesClose" style="margin-left:auto">×</button>
   </div>
-  <div class="rule-card" id="rulesCard" style="display:none">
+  <div class="rule-card" id="rulesCard">
     <div class="rule-top">
       <div id="safeState" class="safe-stat">—</div>
       <button class="edit" id="safeClrBtn" data-t="safeClear" style="padding:0 10px;flex:none;display:none">清除</button>
@@ -1042,16 +1053,18 @@ html.dark .br-cell .br-wait{color:#f2bb62}
     <div class="idx-note" data-t="safeNote" style="margin:7px 0 0">内置关键系统防变砖红线（离线生效）；按需从官网下载轻量中文识别库（约 1.7 MB，开源 UAD-ng + TelemetryCleaner，零遥测）。</div>
   </div>
   <div class="rule-pane" id="rulesPane">
-    <div class="msearch"><input type="search" id="rulesQ" data-tp="rulesSearchPh" placeholder="搜索包名或中文/英文说明" autocomplete="off"></div>
-    <div class="sortbar rule-bar" id="rulesBar" style="margin:8px 16px 0;gap:6px">
-      <button class="seg on" data-rlv="" data-t="rulesAll">全部</button>
-      <button class="seg" data-rlv="u" data-t="sfU">红线</button>
-      <button class="seg" data-rlv="e" data-t="sfE">谨慎</button>
-      <button class="seg" data-rlv="a" data-t="sfA">进阶</button>
-      <button class="seg" data-rlv="r" data-t="sfR">可管</button>
+    <div class="pane-head">
+      <div class="msearch"><input type="search" id="rulesQ" data-tp="rulesSearchPh" placeholder="搜索包名或中文/英文说明" autocomplete="off"></div>
+      <div class="sortbar rule-bar" id="rulesBar" style="margin:8px 16px 0;gap:6px">
+        <button class="seg on" data-rlv="" data-t="rulesAll">全部</button>
+        <button class="seg" data-rlv="u" data-t="sfU">红线</button>
+        <button class="seg" data-rlv="e" data-t="sfE">谨慎</button>
+        <button class="seg" data-rlv="a" data-t="sfA">进阶</button>
+        <button class="seg" data-rlv="r" data-t="sfR">可管</button>
+      </div>
+      <div class="rule-sum" id="rulesSum"></div>
     </div>
-    <div class="rule-sum" id="rulesSum"></div>
-    <div id="rulesList" style="flex:1;overflow-y:auto;margin-top:6px;padding-bottom:calc(16px + env(safe-area-inset-bottom))"></div>
+    <div id="rulesList" style="margin-top:6px;padding-bottom:calc(16px + env(safe-area-inset-bottom))"></div>
   </div>
   <div class="rule-pane" id="optPane" style="display:none">
     <div id="optScroll">
@@ -1067,22 +1080,24 @@ html.dark .br-cell .br-wait{color:#f2bb62}
     <div id="optFoot" style="display:none"><button class="ghost" id="optChosen"></button><button class="primary" id="optAll"></button></div>
   </div>
   <div class="rule-pane" id="permsPane" style="display:none">
-    <div class="msearch"><input type="search" id="permsQ" data-tp="permsSearchPh" placeholder="搜索应用名、包名或权限" autocomplete="off"></div>
-    <div class="perm-chips" id="permsBar">
-      <button class="pchip on" data-pcat="" data-t="permsCatAll">全部</button>
-      <button class="pchip" data-pcat="bg_act" data-t="permsCatBgAct">后台调用</button>
-      <button class="pchip" data-pcat="rejected" data-t="permsCatRej">已拦截</button>
-      <button class="pchip" data-pcat="wake" data-t="permsCatWake">唤醒/后台</button>
-      <button class="pchip" data-pcat="loc" data-t="permsCatLoc">定位</button>
-      <button class="pchip" data-pcat="clip" data-t="permsCatClip">剪贴板</button>
-      <button class="pchip" data-pcat="av" data-t="permsCatAv">相机/麦克风</button>
-      <button class="pchip" data-pcat="overlay" data-t="permsCatOverlay">悬浮窗</button>
+    <div class="pane-head">
+      <div class="msearch"><input type="search" id="permsQ" data-tp="permsSearchPh" placeholder="搜索应用名、包名或权限" autocomplete="off"></div>
+      <div class="perm-chips" id="permsBar">
+        <button class="pchip on" data-pcat="" data-t="permsCatAll">全部</button>
+        <button class="pchip" data-pcat="bg_act" data-t="permsCatBgAct">后台调用</button>
+        <button class="pchip" data-pcat="rejected" data-t="permsCatRej">已拦截</button>
+        <button class="pchip" data-pcat="wake" data-t="permsCatWake">唤醒/后台</button>
+        <button class="pchip" data-pcat="loc" data-t="permsCatLoc">定位</button>
+        <button class="pchip" data-pcat="clip" data-t="permsCatClip">剪贴板</button>
+        <button class="pchip" data-pcat="av" data-t="permsCatAv">相机/麦克风</button>
+        <button class="pchip" data-pcat="overlay" data-t="permsCatOverlay">悬浮窗</button>
+      </div>
+      <div class="perm-sum-row">
+        <div class="rule-sum" id="permsSum"></div>
+        <button class="perm-ref" id="permsRefBtn" data-t="pwrRefresh">刷新</button>
+      </div>
     </div>
-    <div class="perm-sum-row">
-      <div class="rule-sum" id="permsSum"></div>
-      <button class="perm-ref" id="permsRefBtn" data-t="pwrRefresh">刷新</button>
-    </div>
-    <div id="permsList" style="flex:1;overflow-y:auto;margin-top:6px;padding-bottom:calc(16px + env(safe-area-inset-bottom))"></div>
+    <div id="permsList" style="margin-top:6px;padding-bottom:calc(16px + env(safe-area-inset-bottom))"></div>
   </div>
 </div>
 <div id="risk" class="risk">
@@ -3862,20 +3877,14 @@ function bindOpt(){
 var rulesTab = 'rules', permsData = null, permsBusy = false, permsCat = '';
 
 function showRulesCard(show){
-  var button=document.getElementById('rulesInfo');
-  document.getElementById('rulesCard').style.display=show?'':'none';
-  button.setAttribute('aria-expanded',String(show));
-  button.setAttribute('aria-label',policyText('规则更新','Rule updates'));
-}
-function rulesCardDefault(){
-  try{return localStorage.getItem('rulesCardCollapsed')!=='1';}catch(e){return true;}
+  var card=document.getElementById('rulesCard');
+  if(card)card.style.display=show?'':'none';
 }
 function setRulesTab(tab,focusDownload){
   rulesTab = tab==='opt' && HAS_BRIDGE ? 'opt' : (tab === 'perms') ? 'perms' : 'rules';
   var optimizing=rulesTab==='opt';
   document.getElementById('optPane').style.display=optimizing?'':'none';
-  document.getElementById('rulesInfo').hidden=optimizing;
-  showRulesCard(!optimizing&&(focusDownload===true||rulesCardDefault()));
+  showRulesCard(!optimizing);
   if(optimizing){
     optRequest({op:'state'});
   }else clearTimeout(optTimer);
@@ -3887,6 +3896,11 @@ function setRulesTab(tab,focusDownload){
   var pp = document.getElementById('permsPane');
   if (rp) rp.style.display = rulesTab === 'rules' ? '' : 'none';
   if (pp) pp.style.display = rulesTab === 'perms' ? '' : 'none';
+  var sheet = document.getElementById('rules');
+  if (sheet){
+    sheet.classList.toggle('opt-mode', optimizing);
+    sheet.scrollTop = 0;
+  }
   if (rulesTab === 'perms'){
     loadPermsSummary(false);
   }
@@ -4222,7 +4236,6 @@ function openSafetyInfo(pkg, allowEx){
   var rq = document.getElementById('rulesQ');
   var rb = document.getElementById('rulesBar');
   var rl = document.getElementById('rulesList');
-  var ri = document.getElementById('rulesInfo');
   var rt = document.getElementById('rulesTabs');
   var pq = document.getElementById('permsQ');
   var pb = document.getElementById('permsBar');
@@ -4231,18 +4244,6 @@ function openSafetyInfo(pkg, allowEx){
   if (pref) pref.addEventListener('click', function(){
     permsData = null;
     loadPermsSummary(true);
-  });
-  if (ri) ri.addEventListener('keydown',function(e){
-    if(e.key==='Enter'||e.key===' '){e.preventDefault();ri.click();}
-  });
-  if (ri) ri.addEventListener('click', function(){
-    if(rulesTab==='opt')return;
-    var card = document.getElementById('rulesCard');
-    if (!card) return;
-    var show = card.style.display === 'none';
-    showRulesCard(show);
-    try{localStorage.setItem('rulesCardCollapsed',show?'0':'1');}catch(e){}
-    if (show) loadSafetyStatus();
   });
   if (rt) rt.addEventListener('click', function(e){
     var b = e.target.closest('[data-rtab]');
